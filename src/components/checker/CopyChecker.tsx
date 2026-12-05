@@ -3,7 +3,7 @@
 // One checker for everything (replaces the separate Test Checker and Assignment Checker pages).
 
 import React, { useEffect, useState } from "react";
-import { ChevronRight, ClipboardCheck, Plus } from "lucide-react";
+import { ChevronRight, ClipboardCheck, Plus, Sparkles } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
 import { useBackToClose } from "@/hooks/useBackToClose";
@@ -73,22 +73,23 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
 
   return (
     <div className="ck-view space-y-5 pb-28 sm:space-y-6 sm:pb-8">
-      <section className="ck-hero relative overflow-hidden rounded-3xl px-5 py-5 sm:px-7 sm:py-7 lg:px-9 lg:py-8">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-4">
-            <span aria-hidden="true" className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.07] sm:flex">
-              <ClipboardCheck size={22} className="text-white/90" />
+      <section className="ck-panel rounded-2xl px-4 py-4 sm:px-6 sm:py-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3.5">
+            <span aria-hidden="true" className="ck-num hidden h-11 w-11 text-gray-900 sm:inline-flex">
+              <Sparkles size={20} />
             </span>
             <div className="max-w-2xl">
-              <h2 className="text-lg font-extrabold tracking-tight sm:text-2xl">Check answer copies with AI</h2>
-              <p className="mt-1.5 text-[13px] leading-5 text-gray-300 sm:text-[15px] sm:leading-6">
+              <p className="ck-eyebrow">Check copies</p>
+              <h2 className="mt-1 text-lg font-bold tracking-tight text-gray-900 sm:text-xl">Check answer copies with AI</h2>
+              <p className="mt-1 text-[13px] leading-5 text-gray-600 sm:text-sm sm:leading-6">
                 Pick the paper once, photograph each student's copy, review and approve. Marks follow your marking scheme.
               </p>
             </div>
           </div>
           {/* phones: the same button sits in the bottom bar, under the thumb */}
           <button onClick={startNew}
-            className="ck-btn ck-btn-light hidden min-h-[50px] shrink-0 rounded-2xl px-6 text-sm sm:inline-flex">
+            className="ck-btn ck-btn-primary hidden min-h-[50px] shrink-0 px-6 text-[15px] sm:inline-flex">
             <Plus size={18} strokeWidth={2.5} aria-hidden="true" /> New check
           </button>
         </div>
@@ -115,28 +116,28 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
             <p className="mt-3 text-[15px] font-bold text-gray-900">No checks yet</p>
             <p className="mt-1 max-w-sm text-sm leading-6 text-gray-600">Start with a test from your Test History, or a photo of any question paper.</p>
             <p className="mt-3 text-xs font-semibold text-gray-500 sm:hidden">Tap “New check” below to start.</p>
-            <button onClick={startNew} className="ck-btn ck-btn-primary mt-5 hidden min-h-[46px] rounded-xl px-5 text-sm sm:inline-flex">
+            <button onClick={startNew} className="ck-btn ck-btn-primary mt-5 hidden min-h-[48px] px-5 text-sm sm:inline-flex">
               <Plus size={17} strokeWidth={2.5} aria-hidden="true" /> New check
             </button>
           </div>
         ) : (
-          <ul className="ck-panel divide-y divide-gray-100 overflow-hidden rounded-2xl">
+          <ul className="space-y-2">
             {rows.map(r => {
               const c = counts[r.id] || { total: 0, approved: 0, review: 0 };
               const pct = c.total ? Math.round(c.approved / c.total * 100) : 0;
               return (
                 <li key={r.id}>
                   <button onClick={() => setView({ name: "session", id: r.id })}
-                    className="ck-row group flex w-full items-center gap-3 px-4 py-4 text-left sm:gap-4 sm:px-5">
-                    <span aria-hidden="true" className="ck-tint hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl text-gray-700 min-[420px]:flex">
+                    className={`ck-card group flex w-full items-center gap-3 px-4 py-3.5 text-left sm:gap-4 sm:px-5 ${c.review > 0 ? "ck-card--warn" : r.rubric_status === "failed" ? "ck-card--fail" : ""}`}>
+                    <span aria-hidden="true" className="ck-num hidden h-11 w-11 text-gray-700 min-[420px]:inline-flex">
                       <ClipboardCheck size={19} />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="line-clamp-2 break-words text-sm font-bold leading-5 text-gray-900 sm:line-clamp-1 sm:text-[15px]" title={r.title}>{r.title}</span>
                       <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-600">
                         <span>{[r.total_marks && `${r.total_marks} marks`, `${c.total} students`, new Date(r.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })].filter(Boolean).join(" · ")}</span>
-                        {c.review > 0 && <span className="rounded-full bg-orange-50 px-2 py-0.5 font-bold text-orange-700 ring-1 ring-inset ring-orange-200">{c.review} to review</span>}
-                        {r.rubric_status === "failed" && <span className="rounded-full bg-red-50 px-2 py-0.5 font-bold text-red-700 ring-1 ring-inset ring-red-200">scheme failed</span>}
+                        {c.review > 0 && <span className="ck-chip ck-chip--amber">{c.review} to review</span>}
+                        {r.rubric_status === "failed" && <span className="ck-chip ck-chip--red">scheme failed</span>}
                       </span>
                       {/* phones: progress under the title */}
                       <span className="mt-2.5 flex items-center gap-2 sm:hidden">

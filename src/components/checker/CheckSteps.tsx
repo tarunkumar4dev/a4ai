@@ -25,33 +25,35 @@ export function currentStep(rubricReady: boolean, sheets: CheckSheet[]): number 
   return 4;
 }
 
-export default function CheckSteps({ step }: { step: number }) {
+/** Side card "Progress": the step list as a checklist (done = green tick), the hint for the current step,
+ *  and optional children (the class counts) under the heading. */
+export default function CheckSteps({ step, children }: { step: number; children?: React.ReactNode }) {
   const total = STEPS.length;
+  const allDone = step > total;
   return (
-    <div className="ck-panel rounded-2xl px-3 pb-3 pt-4 sm:px-5 sm:pb-4 sm:pt-5" aria-label={`Check progress: step ${Math.min(step, total)} of ${total}`}>
-      <ol className="grid grid-cols-4">
+    <section className="ck-panel rounded-2xl p-4 sm:p-5" aria-label={`Check progress: step ${Math.min(step, total)} of ${total}`}>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="ck-eyebrow">Progress</h3>
+        <span className={`ck-chip ${allDone ? "ck-chip--green" : ""}`}>{allDone ? "All done" : `Step ${step} of ${total}`}</span>
+      </div>
+      {children}
+      <ol className="mt-3.5 space-y-2.5">
         {STEPS.map((label, i) => {
           const n = i + 1;
           const done = n < step;
           const active = n === step;
           return (
-            <li key={label} aria-current={active ? "step" : undefined} className="relative flex min-w-0 flex-col items-center gap-1.5 px-1 text-center">
-              {/* connector to the next step (filled once this step is done) */}
-              {n < total && (
-                <span aria-hidden="true" className={`absolute left-[calc(50%+20px)] right-[calc(-50%+20px)] top-[13px] h-[2px] rounded-full ${done ? "bg-emerald-400" : "bg-gray-200"}`} />
-              )}
-              <span className={`ck-step-dot h-7 w-7 text-[12px] ${done ? "ck-step-dot--done" : active ? "ck-step-dot--active" : "ck-step-dot--todo"}`}>
-                {done ? <Check size={14} strokeWidth={3} aria-hidden="true" /> : n}
+            <li key={label} aria-current={active ? "step" : undefined} className="flex items-center gap-2.5">
+              <span className={`ck-tick h-[22px] w-[22px] text-[11px] font-extrabold ${done ? "" : active ? "ck-tick--active" : "ck-tick--todo"}`}>
+                {done ? <Check size={13} strokeWidth={3} aria-hidden="true" /> : n}
                 {done && <span className="sr-only">done</span>}
               </span>
-              <span className={`text-[11px] leading-tight sm:text-[13px] ${active ? "font-extrabold text-gray-900" : done ? "font-semibold text-gray-700" : "font-semibold text-gray-500"}`}>
-                {label}
-              </span>
+              <span className={`text-[13.5px] leading-5 ${active ? "font-bold text-gray-900" : done ? "font-medium text-gray-700" : "font-medium text-gray-500"}`}>{label}</span>
             </li>
           );
         })}
       </ol>
-      <p className={`mt-3.5 rounded-xl px-3 py-2.5 text-center text-[13px] leading-5 ${step > total ? "bg-emerald-50 font-semibold text-emerald-800" : "ck-tint text-gray-700"}`}>{HINT[step]}</p>
-    </div>
+      <p className={`mt-3.5 rounded-xl px-3 py-2.5 text-[13px] leading-5 ${allDone ? "bg-emerald-50 font-semibold text-emerald-800" : "ck-tint text-gray-700"}`}>{HINT[step]}</p>
+    </section>
   );
 }
