@@ -22,13 +22,9 @@
 
 /* ── Surfaces ── */
 .ck-panel {
-  background-color: rgba(255, 255, 255, 0.86);
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.8));
-  border: 1px solid rgba(17, 24, 39, 0.075);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 1px 2px rgba(17, 24, 39, 0.04),
-    0 14px 34px -22px rgba(17, 24, 39, 0.22);
+  background-color: #fff;
+  border: 1px solid rgba(17, 24, 39, 0.08);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 10px 28px -24px rgba(17, 24, 39, 0.28);
 }
 /* A flat surface inside a panel (lists, nested boxes): no second shadow. */
 .ck-inset {
@@ -64,7 +60,7 @@
 @media (min-width: 640px) {
   .ck-dock--float {
     border: 1px solid rgba(17, 24, 39, 0.08);
-    border-radius: 20px;
+    border-radius: 24px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 22px 44px -20px rgba(17, 24, 39, 0.35);
   }
 }
@@ -106,8 +102,37 @@
 }
 /* (button preflight resets weight / letter-spacing with an element selector, so these need class weight) */
 .ck-btn {
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.005em;
+}
+/* Squircle corners everywhere in the checker. The doubled class beats the rounded-* utility on each button, so
+   every button has the same corner. Browsers with corner-shape (Chrome 139+) draw a real squircle (smooth corner,
+   needs a larger radius to look the same size); the rest get a plain rounded corner. */
+.ck-btn.ck-btn {
+  border-radius: 14px;
+}
+.ck-icon-btn.ck-icon-btn {
+  border-radius: 13px;
+}
+@supports (corner-shape: squircle) {
+  .ck-btn.ck-btn,
+  .ck-icon-btn.ck-icon-btn,
+  .ck-num,
+  .ck-card {
+    corner-shape: squircle;
+  }
+  .ck-btn.ck-btn {
+    border-radius: 22px;
+  }
+  .ck-icon-btn.ck-icon-btn {
+    border-radius: 20px;
+  }
+  .ck-num {
+    border-radius: 14px !important;
+  }
+  .ck-card.ck-card {
+    border-radius: 26px;
+  }
 }
 .ck-btn:disabled {
   cursor: not-allowed;
@@ -116,31 +141,38 @@
   transform: translateY(1px) scale(0.99);
 }
 
-/* Primary: the brand ink (#111827) as a lit gradient. */
+/* Primary: glossy black — a lit top edge, a soft sheen at the top and a deep base (same ink as the app). */
 .ck-btn-primary {
   color: #fff;
-  background-color: #111827;
-  background-image: linear-gradient(180deg, #2b3243 0%, #161b27 52%, #0b0f18 100%);
-  border: 1px solid #0b0f18;
+  background-color: #0d0f14;
+  background-image:
+    radial-gradient(120% 90% at 50% -35%, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0) 62%),
+    linear-gradient(180deg, #3a3f4b 0%, #1b1e25 50%, #08090c 100%);
+  border: 1px solid #050608;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
-    0 1px 2px rgba(11, 15, 24, 0.24),
-    0 10px 22px -12px rgba(11, 15, 24, 0.7);
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.35),
+    0 2px 4px -1px rgba(8, 9, 12, 0.3),
+    0 12px 26px -12px rgba(8, 9, 12, 0.7);
 }
 @media (hover: hover) {
   .ck-btn-primary:hover:not(:disabled) {
-    background-image: linear-gradient(180deg, #363e52 0%, #1c2231 52%, #0e131d 100%);
+    background-image:
+      radial-gradient(120% 90% at 50% -35%, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0) 62%),
+      linear-gradient(180deg, #464b58 0%, #22252d 50%, #0c0d11 100%);
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.2),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.35),
-      0 1px 2px rgba(11, 15, 24, 0.24),
-      0 14px 28px -12px rgba(11, 15, 24, 0.75);
+      inset 0 1px 0 rgba(255, 255, 255, 0.3),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+      inset 0 -2px 5px rgba(0, 0, 0, 0.35),
+      0 3px 6px -1px rgba(8, 9, 12, 0.3),
+      0 16px 30px -12px rgba(8, 9, 12, 0.75);
   }
 }
 .ck-btn-primary:active:not(:disabled) {
-  background-image: linear-gradient(180deg, #151a26 0%, #0f141e 100%);
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.45), 0 1px 1px rgba(11, 15, 24, 0.2);
+  background-image: linear-gradient(180deg, #16181e 0%, #0b0c10 100%);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.55), 0 1px 1px rgba(8, 9, 12, 0.2);
 }
 
 .ck-btn-success {
@@ -188,11 +220,11 @@
 }
 
 .ck-btn-secondary {
-  color: #1f2937;
+  color: #111827;
   background-color: #fff;
-  background-image: linear-gradient(180deg, #ffffff 0%, #f7f8fa 100%);
+  background-image: linear-gradient(180deg, #ffffff 0%, #fafafb 100%);
   border: 1px solid rgba(17, 24, 39, 0.12);
-  box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(17, 24, 39, 0.06);
+  box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(17, 24, 39, 0.05);
 }
 @media (hover: hover) {
   .ck-btn-secondary:hover:not(:disabled) {
@@ -263,7 +295,6 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  border-radius: 9999px;
 }
 .ck-icon-btn {
   color: #374151;
@@ -393,7 +424,7 @@ textarea.ck-input {
 }
 .ck-switch:checked {
   background-color: #111827;
-  background-image: linear-gradient(180deg, #2b3243 0%, #0b0f18 100%);
+  background-image: linear-gradient(180deg, #3a3f4b 0%, #08090c 100%);
 }
 .ck-switch:checked::before {
   transform: translateX(18px);
@@ -426,7 +457,7 @@ textarea.ck-input {
   border-radius: 10px;
   pointer-events: none;
   background-color: #111827;
-  background-image: linear-gradient(180deg, #2b3243 0%, #161b27 52%, #0b0f18 100%);
+  background-image: linear-gradient(180deg, #3a3f4b 0%, #1b1e25 50%, #08090c 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 14px -8px rgba(11, 15, 24, 0.7);
 }
 .ck-seg--light .ck-seg-ind {
@@ -495,7 +526,7 @@ textarea.ck-input {
 .ck-tab[aria-selected="true"] {
   color: #fff;
   background-color: #111827;
-  background-image: linear-gradient(180deg, #2b3243 0%, #161b27 52%, #0b0f18 100%);
+  background-image: linear-gradient(180deg, #3a3f4b 0%, #1b1e25 50%, #08090c 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 18px -10px rgba(11, 15, 24, 0.7);
 }
 
@@ -556,7 +587,7 @@ textarea.ck-input {
 .ck-radio--on {
   border-color: #111827;
   background-color: #111827;
-  background-image: linear-gradient(180deg, #2b3243 0%, #0b0f18 100%);
+  background-image: linear-gradient(180deg, #3a3f4b 0%, #08090c 100%);
 }
 
 /* Status pill: the label says it, the dot echoes it. */
@@ -613,7 +644,7 @@ textarea.ck-input {
 .ck-step-dot--active {
   color: #fff;
   background-color: #111827;
-  background-image: linear-gradient(180deg, #2b3243 0%, #0b0f18 100%);
+  background-image: linear-gradient(180deg, #3a3f4b 0%, #08090c 100%);
   box-shadow: 0 0 0 4px rgba(17, 24, 39, 0.1), 0 6px 14px -6px rgba(11, 15, 24, 0.7);
 }
 .ck-step-dot--done {
@@ -625,12 +656,151 @@ textarea.ck-input {
 /* Camera / upload tiles in a student's copy */
 .ck-tile-dark {
   color: #fff;
-  background-color: #111827;
+  background-color: #0d0f14;
   background-image:
-    radial-gradient(14rem 8rem at 100% 0%, rgba(249, 93, 106, 0.22), transparent 70%),
-    linear-gradient(170deg, #2b3243 0%, #161b27 55%, #0b0f18 100%);
-  border: 1px solid #0b0f18;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 28px -16px rgba(11, 15, 24, 0.8);
+    radial-gradient(120% 70% at 50% -20%, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0) 60%),
+    linear-gradient(180deg, #3a3f4b 0%, #1b1e25 50%, #08090c 100%);
+  border: 1px solid #050608;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.35),
+    0 14px 28px -16px rgba(8, 9, 12, 0.8);
+}
+
+/* ── Cards, number badges, chips (the "question card" look) ── */
+/* A clickable card in a list (one student). --ck-accent draws the left bar for rows that need the teacher. */
+.ck-card {
+  --ck-accent: transparent;
+  border-radius: 16px;
+  background-color: #fff;
+  border: 1px solid rgba(17, 24, 39, 0.08);
+  box-shadow: inset 3px 0 0 var(--ck-accent), 0 1px 2px rgba(17, 24, 39, 0.04);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+@media (hover: hover) {
+  .ck-card:hover {
+    border-color: rgba(17, 24, 39, 0.16);
+    box-shadow: inset 3px 0 0 var(--ck-accent), 0 1px 2px rgba(17, 24, 39, 0.04), 0 10px 22px -16px rgba(17, 24, 39, 0.3);
+  }
+  .ck-card:hover .ck-chev {
+    color: #111827;
+    transform: translateX(2px);
+  }
+}
+.ck-card:active {
+  background-color: #fafafb;
+}
+.ck-card .ck-chev {
+  color: #9ca3af;
+}
+.ck-card--warn { --ck-accent: #f59e0b; }
+.ck-card--fail { --ck-accent: #ef4444; }
+.ck-card--busy { --ck-accent: #38bdf8; }
+.ck-card:focus-visible {
+  outline: 2px solid #111827;
+  outline-offset: 2px;
+}
+
+/* Square number badge (roll no, rank, step). */
+:where(.ck-num) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.ck-num {
+  color: #1f2937;
+  background-color: #f1f2f5;
+  border: 1px solid rgba(17, 24, 39, 0.06);
+}
+
+/* Small uppercase label above a title ("MULTIPLE CHOICE" in a question card). */
+.ck-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+
+/* Chips: grey (marks), amber (needs review), green (ready / done), red (failed), file (white, with an icon). */
+:where(.ck-chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.ck-chip {
+  color: #374151;
+  background-color: #f3f4f6;
+  border: 1px solid rgba(17, 24, 39, 0.05);
+}
+.ck-chip--amber {
+  color: #9a3412;
+  background-color: #fff7ed;
+  border-color: #fed7aa;
+}
+.ck-chip--green {
+  color: #047857;
+  background-color: #ecfdf5;
+  border-color: #a7f3d0;
+}
+.ck-chip--red {
+  color: #b91c1c;
+  background-color: #fef2f2;
+  border-color: #fecaca;
+}
+.ck-chip--sky {
+  color: #075985;
+  background-color: #f0f9ff;
+  border-color: #bae6fd;
+}
+.ck-chip--file {
+  color: #1f2937;
+  background-color: #fff;
+  border-color: rgba(17, 24, 39, 0.12);
+  padding: 5px 10px;
+  border-radius: 10px;
+  font-weight: 500;
+}
+
+/* Done tick: solid green circle (marking scheme questions, finished steps). */
+:where(.ck-tick) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 9999px;
+}
+.ck-tick {
+  color: #fff;
+  background-color: #10b981;
+  background-image: linear-gradient(180deg, #22c58f 0%, #0ea271 100%);
+}
+.ck-tick--warn {
+  background-color: #f59e0b;
+  background-image: linear-gradient(180deg, #fbb330 0%, #e58e06 100%);
+}
+.ck-tick--todo {
+  color: #6b7280;
+  background: #fff;
+  border: 1.5px solid #d5d9e0;
+}
+.ck-tick--active {
+  color: #fff;
+  background-color: #111827;
+  background-image: linear-gradient(180deg, #3a3f4b 0%, #08090c 100%);
+  box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.1);
 }
 
 /* Loading placeholders */
@@ -669,7 +839,8 @@ textarea.ck-input {
   .ck-chev,
   .ck-radio,
   .ck-count,
-  .ck-step-dot {
+  .ck-step-dot,
+  .ck-card {
     transition-property: color, background-color, border-color, box-shadow, transform, opacity !important;
     transition-duration: 160ms !important;
     transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1) !important;
@@ -733,7 +904,7 @@ textarea.ck-input {
   cursor: progress;
   color: #fff;
   background-color: #1f2533;
-  background-image: linear-gradient(180deg, #363e52 0%, #1c2231 100%);
+  background-image: linear-gradient(180deg, #3a3f4b 0%, #1b1e25 100%);
   border-color: #0b0f18;
 }
 .ck-btn-success.ck-btn--busy:disabled {
