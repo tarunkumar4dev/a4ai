@@ -155,6 +155,13 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
     }
   };
   const isNotAttempted = q.not_attempted;
+  const toggleExpanded = () => setExpanded(value => !value);
+  const onSummaryKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      toggleExpanded();
+    }
+  };
 
   const marksBg = isNotAttempted ? "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
     : isFull ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
@@ -165,8 +172,9 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
 
   return (
     <div className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors">
-      <div className="px-6 py-3.5 flex items-center gap-3 sm:gap-4 cursor-pointer" onClick={() => setExpanded(!expanded)}>
-        <span className="text-sm font-semibold text-gray-800 dark:text-gray-200 w-10 shrink-0">Q{q.q_no}</span>
+      <div role="button" tabIndex={0} aria-expanded={expanded} onKeyDown={onSummaryKeyDown}
+        className="px-3 py-3.5 sm:px-6 flex flex-wrap items-center gap-2.5 xl:flex-nowrap xl:gap-4 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-700" onClick={toggleExpanded}>
+        <span className="text-sm font-bold text-gray-900 dark:text-gray-200 w-10 shrink-0">Q{q.q_no}</span>
         <span className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${marksBg}`}>
           {got}/{q.max_marks}
         </span>
@@ -176,47 +184,47 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
         )}
         {onOverride && !editing && (
           <button onClick={startEdit} title="Change marks" aria-label={`Change marks for Q${q.q_no}`}
-            className="h-7 w-7 shrink-0 rounded-full text-gray-400 hover:text-gray-800 hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center justify-center"><Pencil size={14} /></button>
+            className="ck-focus -my-1 h-9 w-9 shrink-0 rounded-full text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-900"><Pencil size={14} /></button>
         )}
         {!isNotAttempted && <span className={`w-2 h-2 rounded-full shrink-0 ${confDot}`} title={`Confidence: ${q.confidence}`} />}
-        <span className="text-sm text-gray-600 dark:text-gray-400 truncate flex-1">{q.feedback}</span>
-        <div className="flex gap-1 shrink-0">
+        <span className="order-last basis-full text-sm leading-5 text-gray-700 dark:text-gray-400 xl:order-none xl:basis-auto xl:truncate xl:flex-1">{q.feedback}</span>
+        <div className="flex flex-wrap gap-1 shrink-0">
           {q.needs_review && q.counted !== false && <span className="text-xs bg-orange-100 dark:bg-orange-900/40 text-orange-700 px-2 py-0.5 rounded" title={(q.review_reasons || []).join(" · ")}>Review</span>}
           {q.counted === false && <span className="text-xs bg-gray-100 dark:bg-gray-800 text-gray-500 px-2 py-0.5 rounded">not counted (OR)</span>}
           {q.legibility_issue && <span className="text-xs bg-yellow-100 dark:bg-yellow-900/40 text-yellow-700 px-2 py-0.5 rounded">illegible</span>}
           {isNotAttempted && <span className="text-xs bg-gray-100 dark:bg-gray-800 text-gray-500 px-2 py-0.5 rounded">not attempted</span>}
           {q.has_subparts && <span className="text-xs bg-blue-100 dark:bg-blue-900/40 text-blue-600 px-2 py-0.5 rounded">{q.subpart_grades.length} parts</span>}
         </div>
-        <span className={`text-gray-400 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}><ChevronDown size={16} /></span>
+        <span className={`ck-rotate text-gray-500 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}><ChevronDown size={16} /></span>
       </div>
 
       {editing && (
-        <div className="px-6 pb-3 flex flex-wrap items-center gap-2" onClick={e => e.stopPropagation()}>
+        <div className="px-3 pb-3 sm:px-6 flex flex-wrap items-center gap-2" onClick={e => e.stopPropagation()}>
           <input type="number" inputMode="decimal" step="0.5" min={0} max={q.max_marks} value={draft} autoFocus
             onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === "Enter" && save()}
-            className="w-20 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1.5 text-sm font-bold" />
+            className="min-h-[40px] w-20 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1.5 text-base font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-gray-400 sm:text-sm" />
           <span className="text-xs text-gray-500">/ {q.max_marks}</span>
           <input value={note} onChange={e => setNote(e.target.value)} maxLength={500} placeholder="Note (optional)"
-            className="flex-1 min-w-[140px] rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1.5 text-xs" />
-          <button onClick={save} disabled={saving} className="px-3 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-bold disabled:opacity-50">
+            className="min-h-[40px] flex-1 min-w-[140px] rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2.5 py-1.5 text-base focus:outline-none focus:ring-2 focus:ring-gray-400 sm:text-xs" />
+          <button onClick={save} disabled={saving} className="ck-btn ck-btn-primary min-h-[40px] px-3.5 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-bold disabled:opacity-50">
             {saving ? "Saving…" : "Save"}
           </button>
-          <button onClick={() => setEditing(false)} disabled={saving} className="px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-xs font-bold text-gray-600">Cancel</button>
+          <button onClick={() => setEditing(false)} disabled={saving} className="ck-btn ck-btn-secondary min-h-[40px] px-3.5 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 text-xs font-bold text-gray-700">Cancel</button>
           {editError && <p className="w-full text-xs text-red-600">{editError}</p>}
         </div>
       )}
 
       {expanded && (
-        <div className="px-6 pb-4 space-y-3">
+        <div className="px-3 pb-4 space-y-3 sm:px-6">
           {overridden && q.teacher_note && (
-            <p className="ml-10 text-xs text-blue-700 dark:text-blue-300">Teacher's note: {q.teacher_note}</p>
+            <p className="text-xs text-blue-700 dark:text-blue-300 sm:ml-10">Teacher's note: {q.teacher_note}</p>
           )}
           {q.needs_review && q.review_reasons && q.review_reasons.length > 0 && (
-            <p className="ml-10 text-xs text-orange-600 dark:text-orange-300">Review: {q.review_reasons.join(" · ")}</p>
+            <p className="text-xs text-orange-600 dark:text-orange-300 sm:ml-10">Review: {q.review_reasons.join(" · ")}</p>
           )}
           {/* Sub-parts */}
           {q.has_subparts && q.subpart_grades.length > 0 && (
-            <div className="ml-10 space-y-2">
+            <div className="space-y-2 sm:ml-10">
               {q.subpart_grades.map((sp, i) => {
                 const spFull = sp.marks_awarded >= sp.max_marks;
                 const spZero = sp.marks_awarded === 0;
@@ -246,7 +254,7 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
 
           {/* Answer summary + concepts */}
           {!q.has_subparts && (
-            <div className="ml-10 space-y-2 text-sm">
+            <div className="space-y-2 text-sm sm:ml-10">
               {q.student_answer_summary && (
                 <div>
                   <span className="text-gray-400 text-xs uppercase tracking-wide">Student wrote:</span>

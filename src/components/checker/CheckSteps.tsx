@@ -26,28 +26,32 @@ export function currentStep(rubricReady: boolean, sheets: CheckSheet[]): number 
 }
 
 export default function CheckSteps({ step }: { step: number }) {
+  const total = STEPS.length;
   return (
-    <div className="rounded-2xl bg-white border border-gray-200 px-3 py-3">
-      <ol className="flex items-center gap-1">
+    <div className="ck-panel rounded-2xl px-3 pb-3 pt-4 sm:px-5 sm:pb-4 sm:pt-5" aria-label={`Check progress: step ${Math.min(step, total)} of ${total}`}>
+      <ol className="grid grid-cols-4">
         {STEPS.map((label, i) => {
           const n = i + 1;
           const done = n < step;
           const active = n === step;
           return (
-            <li key={label} className="flex-1 flex items-center gap-1.5 min-w-0">
-              <span className={`h-6 w-6 shrink-0 rounded-full flex items-center justify-center text-[11px] font-black ${
-                done ? "bg-emerald-600 text-white" : active ? "bg-gray-900 text-white" : "bg-gray-100 text-gray-400"}`}>
-                {done ? <Check size={13} strokeWidth={3} /> : n}
+            <li key={label} aria-current={active ? "step" : undefined} className="relative flex min-w-0 flex-col items-center gap-1.5 px-1 text-center">
+              {/* connector to the next step (filled once this step is done) */}
+              {n < total && (
+                <span aria-hidden="true" className={`absolute left-[calc(50%+20px)] right-[calc(-50%+20px)] top-[13px] h-[2px] rounded-full ${done ? "bg-emerald-400" : "bg-gray-200"}`} />
+              )}
+              <span className={`ck-step-dot h-7 w-7 text-[12px] ${done ? "ck-step-dot--done" : active ? "ck-step-dot--active" : "ck-step-dot--todo"}`}>
+                {done ? <Check size={14} strokeWidth={3} aria-hidden="true" /> : n}
+                {done && <span className="sr-only">done</span>}
               </span>
-              <span className={`text-[11px] leading-tight truncate ${active ? "font-black text-gray-900" : done ? "font-bold text-gray-600" : "font-bold text-gray-400"}`}>
+              <span className={`text-[11px] leading-tight sm:text-[13px] ${active ? "font-extrabold text-gray-900" : done ? "font-semibold text-gray-700" : "font-semibold text-gray-500"}`}>
                 {label}
               </span>
-              {n < STEPS.length && <span className={`hidden sm:block flex-1 h-px ${done ? "bg-emerald-300" : "bg-gray-200"}`} />}
             </li>
           );
         })}
       </ol>
-      <p className="mt-2 text-xs text-gray-600">{HINT[step]}</p>
+      <p className={`mt-3.5 rounded-xl px-3 py-2.5 text-center text-[13px] leading-5 ${step > total ? "bg-emerald-50 font-semibold text-emerald-800" : "ck-tint text-gray-700"}`}>{HINT[step]}</p>
     </div>
   );
 }

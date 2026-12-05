@@ -2,8 +2,8 @@
 // Step 1 of "Check Copies": which paper (Test History or photos of the paper + key), which class,
 // how strict. The marking scheme is prepared ONCE here, before any student copy is added.
 
-import { useEffect, useState } from "react";
-import { ArrowLeft, BookOpen, Camera, Check } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { AlertTriangle, ArrowLeft, BookOpen, Camera, Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
@@ -46,6 +46,9 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
   const [batchId, setBatchId] = useState("");
   const [strictness, setStrictness] = useState<Strictness>("medium");
   const [busy, setBusy] = useState<string | null>(null);
+  /** UI only: the test list folds to the chosen test (with "Change") so the next fields are in view. */
+  const [pickingTest, setPickingTest] = useState(!initialTestId);
+  const changeBtn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -124,98 +127,161 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
     }
   }
 
-  const chip = (active: boolean) =>
-    `flex-1 py-3 rounded-xl text-sm font-bold border transition-all ${active ? "bg-[#111827] text-white border-[#111827]" : "bg-white text-gray-600 border-gray-200"}`;
+  const sources = [["test", "From my tests", BookOpen], ["upload", "Photo of paper", Camera]] as const;
+  const strictKeys = Object.keys(STRICTNESS_LABEL) as Strictness[];
+  /** Why "Continue" is not available yet — from the same conditions as canCreate. */
+  const blockedReason = busy ? null
+    : source === "test" && !testId ? "Pick a test from your list to continue."
+    : source === "upload" && !qpFiles.length ? "Add a photo or PDF of the question paper to continue."
+    : !title.trim() ? "Give this check a name to continue."
+    : null;
 
   return (
-    <div className="max-w-xl mx-auto space-y-4 pb-28">
+    <div className="ck-view space-y-4 pb-40 sm:space-y-5 sm:pb-32">
       <div className="flex items-center gap-3">
-        <button onClick={onCancel} className="h-10 w-10 rounded-full bg-white border border-gray-200 text-gray-600 font-bold flex items-center justify-center" aria-label="Back"><ArrowLeft size={18} /></button>
-        <div>
-          <h2 className="text-lg font-black text-gray-900 leading-tight">New check</h2>
-          <p className="text-xs text-gray-500">The marking scheme is prepared once for the whole class</p>
+        <button onClick={onCancel} className="ck-icon-btn h-11 w-11" aria-label="Back"><ArrowLeft size={18} /></button>
+        <div className="min-w-0">
+          <h2 className="text-lg font-extrabold leading-tight tracking-tight text-gray-900 sm:text-xl">New check</h2>
+          <p className="text-[13px] text-gray-600">The marking scheme is prepared once for the whole class</p>
         </div>
       </div>
 
-      {/* 1. Paper */}
-      <section className="space-y-3">
-        <p className="text-[11px] font-black uppercase tracking-wider text-gray-400">1 · Question paper</p>
-        <div className="flex gap-2">
-          <button className={chip(source === "test")} onClick={() => setSource("test")}><span className="inline-flex items-center justify-center gap-1.5"><BookOpen size={15} /> From my tests</span></button>
-          <button className={chip(source === "upload")} onClick={() => setSource("upload")}><span className="inline-flex items-center justify-center gap-1.5"><Camera size={15} /> Photo of paper</span></button>
-        </div>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(20rem,1fr)] lg:gap-5">
+        {/* 1. Paper */}
+        <section aria-labelledby="ncs-paper" className="ck-panel space-y-4 rounded-3xl p-4 sm:p-6">
+          <div className="flex items-center justify-between gap-3">
+            <h3 id="ncs-paper" className="flex items-center gap-2.5 text-[15px] font-bold text-gray-900">
+              <span aria-hidden="true" className="ck-step-dot ck-step-dot--active h-6 w-6 text-[11px]">1</span> Question paper
+            </h3>
+            <span className="text-xs font-semibold text-gray-500">Choose one source</span>
+          </div>
+          <div className="ck-seg" role="group" aria-label="Question paper source"
+            style={{ "--n": 2, "--i": source === "test" ? 0 : 1 } as React.CSSProperties}>
+            <span className="ck-seg-ind" aria-hidden="true" />
+            {sources.map(([k, label, Icon]) => (
+              <button key={k} type="button" aria-pressed={source === k} onClick={() => setSource(k)}
+                className="ck-seg-btn min-h-[46px] px-2 text-sm">
+                <Icon size={16} aria-hidden="true" /> {label}
+              </button>
+            ))}
+          </div>
 
-        {source === "test" ? (
-          <div className="rounded-2xl border border-gray-200 bg-white divide-y divide-gray-100 max-h-72 overflow-y-auto">
-            {testsLoading ? <p className="p-4 text-sm text-gray-400">Loading your tests…</p>
-              : tests.length === 0 ? <p className="p-4 text-sm text-gray-500">No saved tests yet. Generate one, or use “Photo of paper”.</p>
+          {source === "test" ? (
+          !pickingTest && chosenTest ? (
+            /* Chosen: one card + Change */
+            <div className="ck-inset ck-reveal flex items-center gap-3 rounded-2xl px-4 py-3.5" aria-live="polite">
+              <span aria-hidden="true" className="ck-radio ck-radio--on"><Check size={13} strokeWidth={3.5} /></span>
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 break-words text-sm font-bold leading-5 text-gray-900">{chosenTest.exam_title || `${chosenTest.subject || "Test"} test`}</span>
+                <span className="mt-0.5 block text-xs text-gray-600">
+                  {[chosenTest.subject, chosenTest.class_grade && `Class ${chosenTest.class_grade}`, chosenTest.total_marks && `${chosenTest.total_marks} marks`].filter(Boolean).join(" · ")}
+                </span>
+              </span>
+              <button ref={changeBtn} type="button" onClick={() => setPickingTest(true)} className="ck-btn ck-btn-secondary min-h-[44px] shrink-0 rounded-xl px-4 text-[13px]">
+                Change
+              </button>
+            </div>
+          ) : (
+          <div className="ck-inset ck-reveal divide-y divide-gray-100 rounded-2xl lg:max-h-[24rem] lg:overflow-y-auto lg:overscroll-contain" aria-busy={testsLoading}>
+            {testsLoading ? (
+              <div aria-label="Loading your tests">
+                {[0, 1, 2].map(i => (
+                  <div key={i} className="flex items-center gap-3 px-4 py-4">
+                    <div className="ck-skel h-[22px] w-[22px] shrink-0 rounded-full" />
+                    <div className="min-w-0 flex-1 space-y-2"><div className="ck-skel h-3 w-1/2" /><div className="ck-skel h-2.5 w-2/3" /></div>
+                  </div>
+                ))}
+                <p className="sr-only">Loading your tests…</p>
+              </div>
+            )
+              : tests.length === 0 ? <p className="p-5 text-sm leading-6 text-gray-600">No saved tests yet. Generate one, or use “Photo of paper”.</p>
               : tests.map(t => (
-                <button key={t.id} onClick={() => t.usable !== false && setTestId(t.id)} disabled={t.usable === false}
-                  className={`w-full text-left px-4 py-3 flex items-center gap-3 ${testId === t.id ? "bg-gray-900 text-white" : t.usable === false ? "opacity-50" : "active:bg-gray-50"}`}>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold truncate">{t.exam_title || `${t.subject || "Test"} test`}</p>
-                    <p className={`text-xs ${testId === t.id ? "text-gray-300" : "text-gray-400"}`}>
+                <button key={t.id} onClick={() => {
+                  if (t.usable === false) return;
+                  setTestId(t.id);
+                  setPickingTest(false);
+                  requestAnimationFrame(() => changeBtn.current?.focus({ preventScroll: true }));
+                }} disabled={t.usable === false}
+                  aria-pressed={testId === t.id}
+                  className={`ck-option flex min-h-[64px] w-full items-center gap-3 px-4 py-3.5 text-left ${t.usable === false ? "cursor-not-allowed" : ""}`}>
+                  <span aria-hidden="true" className={`ck-radio ${t.usable === false ? "opacity-40" : ""}`}>{testId === t.id && <Check size={13} strokeWidth={3.5} />}</span>
+                  <span className={`min-w-0 flex-1 ${t.usable === false ? "opacity-60" : ""}`}>
+                    <span className="line-clamp-2 break-words text-sm font-bold leading-5 text-gray-900" title={t.exam_title || undefined}>{t.exam_title || `${t.subject || "Test"} test`}</span>
+                    <span className="mt-0.5 block text-xs text-gray-600">
                       {[t.subject, t.class_grade && `Class ${t.class_grade}`, t.total_marks && `${t.total_marks} marks`].filter(Boolean).join(" · ")}
                       {" · "}{new Date(t.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
-                    </p>
-                    {t.usable === false && <p className="text-[11px] font-bold text-amber-700">Questions not saved — use “Photo of paper”</p>}
-                  </div>
-                  {testId === t.id && <Check size={18} className="shrink-0" />}
+                    </span>
+                    {t.usable === false && <span className="mt-1 block text-[11px] font-bold leading-4 text-amber-800 sm:hidden">Questions not saved — use “Photo of paper”</span>}
+                  </span>
+                  {t.usable === false && <span className="hidden max-w-[9.5rem] shrink-0 text-right text-[11px] font-bold leading-4 text-amber-800 sm:block">Questions not saved — use “Photo of paper”</span>}
                 </button>
               ))}
           </div>
-        ) : (
-          <>
+          )
+          ) : (
+          <div className="ck-reveal space-y-3">
             <FilePicker label="Question paper" files={qpFiles} setFiles={setQpFiles} maxFiles={MAX_PAGES} />
             <FilePicker label="Answer key" files={keyFiles} setFiles={setKeyFiles} maxFiles={MAX_PAGES} optional />
             {keyFiles.length === 0 && qpFiles.length > 0 && (
-              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              <p role="status" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
+                <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
                 No answer key: AI will write the answers itself. Check the marking scheme before adding copies.
               </p>
             )}
-          </>
-        )}
-      </section>
+          </div>
+          )}
+        </section>
 
-      {/* 2. Details */}
-      <section className="space-y-3">
-        <p className="text-[11px] font-black uppercase tracking-wider text-gray-400">2 · Details</p>
-        <div className="rounded-2xl border border-gray-200 bg-white p-4 space-y-3">
+        {/* 2. Details */}
+        <section aria-labelledby="ncs-details" className="ck-panel space-y-5 rounded-3xl p-4 sm:p-6">
+          <h3 id="ncs-details" className="flex items-center gap-2.5 text-[15px] font-bold text-gray-900">
+            <span aria-hidden="true" className={`ck-step-dot h-6 w-6 text-[11px] ${canCreate || busy ? "ck-step-dot--active" : "ck-step-dot--todo"}`}>2</span> Details
+          </h3>
           <div>
-            <label className="text-xs font-bold text-gray-500">Name of this check</label>
+            <label htmlFor="check-title" className="flex items-baseline justify-between text-[13px] font-semibold text-gray-800">
+              Name of this check <span aria-hidden="true" className="text-[11px] font-medium text-gray-500">Required</span>
+            </label>
             <input value={title} onChange={e => { setTitle(e.target.value); setTitleEdited(true); }} placeholder="e.g. Unit Test 2 – Science"
-              className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-gray-300" />
+              id="check-title" required aria-required="true" className="ck-input mt-1.5" />
           </div>
           {scope.batches.length > 0 && (
             <div>
-              <label className="text-xs font-bold text-gray-500">Class</label>
+              <label htmlFor="check-batch" className="text-[13px] font-semibold text-gray-800">Class</label>
               <select value={batchId} onChange={e => setBatchId(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-3 text-sm bg-white">
+                id="check-batch" aria-describedby="check-batch-help" className="ck-input mt-1.5">
                 <option value="">Choose later</option>
                 {scope.batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
-              <p className="text-[11px] text-gray-400 mt-1">Next you'll see its students, all ticked — untick anyone absent.</p>
+              <p id="check-batch-help" className="mt-1.5 text-xs leading-5 text-gray-600">Next you'll see its students, all ticked — untick anyone absent.</p>
             </div>
           )}
           <div>
-            <label className="text-xs font-bold text-gray-500">Checking strictness</label>
-            <div className="mt-1 grid grid-cols-4 gap-1.5">
-              {(Object.keys(STRICTNESS_LABEL) as Strictness[]).map(k => (
-                <button key={k} onClick={() => setStrictness(k)}
-                  className={`py-2.5 rounded-xl text-xs font-bold border ${strictness === k ? "bg-[#111827] text-white border-[#111827]" : "bg-white text-gray-600 border-gray-200"}`}>
+            <p id="checking-strictness-label" className="text-[13px] font-semibold text-gray-800">Checking strictness</p>
+            <div className="ck-seg mt-1.5" role="group" aria-labelledby="checking-strictness-label"
+              style={{ "--n": strictKeys.length, "--i": Math.max(0, strictKeys.indexOf(strictness)) } as React.CSSProperties}>
+              <span className="ck-seg-ind" aria-hidden="true" />
+              {strictKeys.map(k => (
+                <button type="button" key={k} onClick={() => setStrictness(k)} aria-pressed={strictness === k}
+                  className="ck-seg-btn min-h-[44px] px-1 text-center text-[12px] leading-tight sm:text-[13px]">
                   {STRICTNESS_LABEL[k]}
                 </button>
               ))}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      {/* Sticky action */}
-      <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-gray-200 p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-        <div className="max-w-xl mx-auto">
-          <button onClick={create} disabled={!canCreate}
-            className="w-full py-4 rounded-2xl bg-[#111827] text-white font-black text-sm disabled:bg-gray-300 active:scale-[0.99]">
+      {/* Sticky action: full-width bar on phones, floating glass island on larger screens */}
+      <div className="fixed inset-x-0 bottom-0 z-40 sm:px-4 sm:pb-4 md:px-8">
+        <div className="ck-dock ck-dock--float ck-blur mx-auto flex w-full max-w-[1216px] flex-col gap-2 p-3 sm:flex-row sm:items-center sm:gap-4 sm:p-2.5 sm:pl-5"
+          style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+          <p className={`min-w-0 flex-1 truncate text-center text-xs font-medium text-gray-600 sm:text-left sm:text-[13px] ${busy || blockedReason ? "" : "hidden sm:block"}`} aria-live="polite">
+            {busy ? "Please keep this page open."
+              : blockedReason || <><span className="font-bold text-gray-900">{title.trim()}</span> · {STRICTNESS_LABEL[strictness]}</>}
+          </p>
+          <button onClick={create} disabled={!canCreate} aria-busy={!!busy}
+            className={`ck-btn ck-btn-primary min-h-[52px] w-full rounded-2xl px-6 text-sm sm:w-auto sm:min-w-[300px] ${busy ? "ck-btn--busy" : ""}`}>
+            {busy && <Loader2 size={17} className="animate-spin" aria-hidden="true" />}
             {busy || "Continue → add students' copies"}
           </button>
         </div>
