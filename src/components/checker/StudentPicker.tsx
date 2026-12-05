@@ -5,7 +5,8 @@
 // database refuse any other student_id, so this is not a UI-only rule.
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Search, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Loader2, Search, X } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 import { useMyScope } from "@/hooks/useMyScope";
 import { humanError } from "./checkerFetch";
@@ -97,62 +98,90 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
 
   const n = [...picked].filter(id => !already.has(id)).length;
 
-  return (
-    <div className="fixed inset-0 z-[60] bg-black/40 flex sm:items-center sm:justify-center" onClick={onClose}>
-      <div className="bg-white w-full h-full sm:h-auto sm:max-h-[88vh] sm:max-w-lg sm:rounded-3xl flex flex-col" onClick={e => e.stopPropagation()}>
-        <div className="px-4 py-3 border-b border-gray-200 flex items-center gap-2">
-          <p className="flex-1 text-sm font-black text-gray-900">Add students</p>
-          <button onClick={onClose} aria-label="Close" className="h-9 w-9 rounded-full bg-gray-100 text-gray-600 flex items-center justify-center"><X size={16} /></button>
+  // Esc closes (unless the teacher is typing in the search box).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || saving) return;
+      if (e.target instanceof HTMLElement && e.target.closest('input:not([type="checkbox"]), textarea, select')) return;
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, saving]);
+
+  // Portal to <body> so the page's sticky header can't cover the sheet.
+  return createPortal(
+    <div className="ck-overlay ck-blur fixed inset-0 z-[60] flex font-halenoir text-[#1B1B1B] sm:items-center sm:justify-center sm:p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-labelledby="student-picker-title"
+        className="ck-sheet flex h-full w-full flex-col bg-[#F5F6F8] sm:h-auto sm:max-h-[88vh] sm:max-w-lg sm:overflow-hidden sm:rounded-3xl sm:shadow-[0_40px_80px_-30px_rgba(10,14,23,0.6)]"
+        onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-3 border-b border-gray-200/80 bg-white px-4 py-3" style={{ paddingTop: "max(12px, env(safe-area-inset-top))" }}>
+          <div className="min-w-0 flex-1">
+            <p id="student-picker-title" className="text-[15px] font-extrabold text-gray-900">Add students</p>
+            <p className="text-xs font-medium text-gray-600">Only the classes you are assigned to are listed.</p>
+          </div>
+          <button onClick={onClose} aria-label="Close" className="ck-icon-btn h-11 w-11"><X size={17} /></button>
         </div>
 
-        <div className="p-4 space-y-3 border-b border-gray-100">
+        <div className="space-y-3 border-b border-gray-200/80 bg-white/70 p-4">
           <div>
-            <label className="text-xs font-bold text-gray-500">Class / section</label>
+            <label htmlFor="student-picker-batch" className="text-[13px] font-semibold text-gray-800">Class / section</label>
             <select value={batchId} onChange={e => setBatchId(e.target.value)} disabled={scope.loading}
-              className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-3 text-sm bg-white">
+              id="student-picker-batch" className="ck-input mt-1.5">
               {scope.batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
-            <p className="text-[11px] text-gray-400 mt-1">Only the classes you are assigned to are listed.</p>
           </div>
           <div className="flex items-center gap-2">
-            <div className="flex-1 flex items-center gap-2 rounded-xl border border-gray-200 px-3">
-              <Search size={14} className="text-gray-400 shrink-0" />
-              <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search name or roll no"
-                className="w-full py-2.5 text-sm outline-none bg-transparent" />
+            <div className="ck-input ck-search flex min-w-0 flex-1 items-center gap-2 px-3">
+              <Search size={15} className="shrink-0 text-gray-500" aria-hidden="true" />
+              <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search name or roll no" aria-label="Search name or roll no"
+                className="min-h-[46px] w-full bg-transparent py-2.5 text-base outline-none placeholder:text-gray-400 sm:text-sm" />
             </div>
             <button onClick={toggleAll} disabled={!pickable.length}
-              className="shrink-0 px-3 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 disabled:opacity-40">
+              className="ck-btn ck-btn-secondary min-h-[48px] shrink-0 rounded-xl px-3.5 text-[13px]">
               {allVisiblePicked ? "Clear all" : "Select all"}
             </button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-gray-100 min-h-[200px]">
-          {students === null ? <p className="p-6 text-center text-sm text-gray-400">Loading students…</p>
-            : loadError ? <p className="p-6 text-center text-sm text-red-600">{loadError}</p>
-            : visible.length === 0 ? <p className="p-6 text-center text-sm text-gray-500">{students.length ? "No match." : "No students in this class yet."}</p>
-            : visible.map(s => {
+        <div className="min-h-[200px] flex-1 overflow-y-auto overscroll-contain bg-white" aria-busy={students === null}>
+          {students === null ? (
+            <div aria-label="Loading students">
+              {[0, 1, 2, 3, 4].map(i => (
+                <div key={i} className="flex items-center gap-3 border-b border-gray-100 px-4 py-4">
+                  <div className="ck-skel h-5 w-5 rounded-md" /><div className="ck-skel h-3 w-8" /><div className="ck-skel h-3 flex-1" />
+                </div>
+              ))}
+              <p className="sr-only">Loading students…</p>
+            </div>
+          )
+            : loadError ? <p className="p-6 text-center text-sm text-red-700" role="alert">{loadError}</p>
+            : visible.length === 0 ? <p className="p-6 text-center text-sm text-gray-600">{students.length ? "No match." : "No students in this class yet."}</p>
+            : <div className="divide-y divide-gray-100">{visible.map(s => {
               const isIn = already.has(s.id);
+              const on = isIn || picked.has(s.id);
               return (
-                <label key={s.id} className={`flex items-center gap-3 px-4 py-3 ${isIn ? "opacity-60" : "cursor-pointer active:bg-gray-50"}`}>
-                  <input type="checkbox" className="h-5 w-5 accent-gray-900 shrink-0" disabled={isIn}
-                    checked={isIn || picked.has(s.id)} onChange={() => toggle(s.id)} />
-                  <span className="w-10 shrink-0 text-xs font-black text-gray-500">{s.roll_no || "—"}</span>
-                  <span className="flex-1 text-sm font-bold text-gray-900 truncate">{s.name}</span>
-                  {isIn && <span className="text-[11px] font-bold text-gray-500">already added</span>}
+                <label key={s.id} className={`ck-row flex min-h-[56px] items-center gap-3 px-4 py-3 ${isIn ? "cursor-default opacity-60" : "cursor-pointer"} ${on && !isIn ? "bg-gray-50" : ""}`}>
+                  <input type="checkbox" className="h-5 w-5 shrink-0 cursor-pointer accent-gray-900 disabled:cursor-default" disabled={isIn}
+                    checked={on} onChange={() => toggle(s.id)} />
+                  <span className="w-10 shrink-0 text-xs font-extrabold tabular-nums text-gray-600">{s.roll_no || "—"}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-bold text-gray-900">{s.name}</span>
+                  {isIn && <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-600">already added</span>}
                 </label>
               );
-            })}
+            })}</div>}
         </div>
 
-        <div className="p-3 border-t border-gray-200 space-y-2" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-          {saveError && <p className="text-xs text-red-600">{saveError}</p>}
+        <div className="ck-dock space-y-2 p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+          {saveError && <p className="text-xs text-red-700" role="alert">{saveError}</p>}
           <button onClick={add} disabled={!n || saving}
-            className="w-full py-3.5 rounded-2xl bg-gray-900 text-white text-sm font-black disabled:bg-gray-300">
+            className={`ck-btn ck-btn-primary min-h-[52px] w-full rounded-2xl text-sm ${saving ? "ck-btn--busy" : ""}`}>
+            {saving && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
             {saving ? "Adding…" : n ? `Add ${n} student${n > 1 ? "s" : ""}` : "Select students"}
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

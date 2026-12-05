@@ -4,7 +4,8 @@
 // Checked copies are reviewed point by point and approved; nothing is final until the teacher approves.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, MoreHorizontal, Trash2, BarChart3, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardList, Download, Eye, EyeOff, FileText, FileUp, RotateCw, ScanSearch, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { AlertTriangle, ArrowLeft, MoreHorizontal, Trash2, BarChart3, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, Eye, EyeOff, FileText, FileUp, Loader2, RotateCw, ScanSearch, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
@@ -22,16 +23,17 @@ import CheckSteps, { currentStep } from "./CheckSteps";
 import { useConfirm } from "./useConfirm";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useMyScope } from "@/hooks/useMyScope";
+import { useBackToClose } from "@/hooks/useBackToClose";
 
 const PARALLEL = 3;
 
 const STATUS: Record<SheetStatus, { label: string; cls: string }> = {
-  pending:  { label: "No copy",   cls: "bg-gray-100 text-gray-500" },
-  uploaded: { label: "Uploaded",  cls: "bg-blue-50 text-blue-600" },
-  checking: { label: "Checking…", cls: "bg-sky-50 text-sky-700" },
-  checked:  { label: "Checked",   cls: "bg-amber-50 text-amber-700" },
-  failed:   { label: "Failed",    cls: "bg-red-50 text-red-600" },
-  approved: { label: "Approved",  cls: "bg-emerald-50 text-emerald-700" },
+  pending:  { label: "No copy",   cls: "bg-gray-100 text-gray-600 ring-1 ring-inset ring-gray-200" },
+  uploaded: { label: "Uploaded",  cls: "bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200" },
+  checking: { label: "Checking…", cls: "bg-sky-50 text-sky-800 ring-1 ring-inset ring-sky-200" },
+  checked:  { label: "Checked",   cls: "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200" },
+  failed:   { label: "Failed",    cls: "bg-red-50 text-red-700 ring-1 ring-inset ring-red-200" },
+  approved: { label: "Approved",  cls: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200" },
 };
 
 type Filter = "all" | "todo" | "review" | "done";
@@ -96,6 +98,10 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const [newName, setNewName] = useState("");
   const [newRoll, setNewRoll] = useState("");
   const [rubricBusy, setRubricBusy] = useState(false);
+
+  // Phone / browser Back closes the open copy / student picker instead of leaving the check.
+  useBackToClose(!!openId, () => setOpenId(null), "ck-copy");
+  useBackToClose(picking, () => { setPicking(false); setPickAll(false); }, "ck-picker");
 
   /** copies whose check request is running in THIS tab (never treated as stuck) */
   const inFlight = useRef<Set<string>>(new Set());
@@ -260,39 +266,104 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       : filter === "review" ? s.status === "checked"
       : s.status === "approved");
 
-  if (loading || !session) return <p className="text-center text-sm text-gray-400 py-16">Loading…</p>;
+  if (loading || !session) return (
+    <div className="space-y-4 py-1" aria-label="Loading check session" aria-busy="true">
+      <div className="flex items-center gap-3">
+        <div className="ck-skel h-11 w-11 shrink-0 rounded-full" />
+        <div className="flex-1 space-y-2"><div className="ck-skel h-4 w-2/5 sm:w-1/4" /><div className="ck-skel h-3 w-1/3 sm:w-1/5" /></div>
+      </div>
+      <div className="ck-skel h-28 rounded-2xl" />
+      <div className="ck-skel h-20 rounded-2xl" />
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="ck-skel h-80 rounded-2xl" />
+        <div className="ck-skel hidden h-48 rounded-2xl lg:block" />
+      </div>
+    </div>
+  );
 
   const open = sheets.find(s => s.id === openId) || null;
   const openIndex = open ? sheets.findIndex(s => s.id === open.id) : -1;
   const rubricReady = session.rubric_status === "ready" && !!session.rubric;
+  const rubricWorking = rubricBusy || session.rubric_status === "building";
+
+  const filters = [["all", "All", counts.total], ["todo", "To upload", counts.todo + counts.uploaded], ["review", "To review", counts.review], ["done", "Approved", counts.done]] as [Filter, string, number][];
+  const stats = [
+    { n: counts.total, l: "Students", dot: "bg-gray-400" },
+    { n: counts.uploaded + counts.checking, l: "In progress", dot: "bg-sky-500" },
+    { n: counts.review, l: "To review", dot: "bg-amber-500" },
+    { n: counts.done, l: "Approved", dot: "bg-emerald-500" },
+  ];
+
+  const rubricWarnings = rubricReady && (!!session.rubric!.marks_mismatch || session.rubric!.questions.some(q => q.scheme_source === "estimated"));
+  const schemeNeedsAttention = !rubricReady || rubricWarnings;
+  const schemeCard = session.rubric_status === "failed" ? (
+      <div className="rounded-2xl border border-red-200 bg-red-50 p-4 sm:p-5" role="alert">
+        <p className="flex items-start gap-2 text-sm leading-5 text-red-800"><AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" /><span><b>Marking scheme failed.</b> {session.rubric_error}</span></p>
+        <button disabled={rubricBusy} onClick={retryRubric} className={`ck-btn ck-btn-danger mt-3 min-h-[44px] w-full rounded-xl px-4 text-[13px] ${rubricBusy ? "ck-btn--busy" : ""}`}>
+          <RotateCw size={14} className={rubricBusy ? "animate-spin" : ""} aria-hidden="true" /> Retry
+        </button>
+      </div>
+    ) : !rubricReady ? (
+      <div className="ck-panel rounded-2xl p-4 sm:p-5">
+        <p className="flex items-center gap-2 text-sm font-semibold leading-5 text-gray-800" aria-live="polite">
+          {rubricWorking ? <Loader2 size={16} className="shrink-0 animate-spin text-gray-500" aria-hidden="true" /> : <ClipboardList size={16} className="shrink-0 text-gray-500" aria-hidden="true" />}
+          Marking scheme not ready yet.
+        </p>
+        <button disabled={rubricBusy} onClick={retryRubric} className={`ck-btn ck-btn-primary mt-3 min-h-[44px] w-full rounded-xl px-4 text-[13px] ${rubricBusy ? "ck-btn--busy" : ""}`}>
+          {rubricBusy ? "Preparing…" : "Prepare"}
+        </button>
+      </div>
+    ) : (
+      <div className="ck-panel rounded-2xl p-2">
+        <button className="ck-btn ck-btn-ghost w-full justify-between gap-3 rounded-xl px-3 py-2.5 text-left" onClick={() => setShowScheme(v => !v)} aria-expanded={showScheme} aria-controls="marking-scheme-details">
+          <span className="flex min-w-0 items-center gap-3">
+            <span aria-hidden="true" className="ck-tint flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-gray-700"><ClipboardList size={17} /></span>
+            <span className="min-w-0">
+              <span className="block text-sm font-bold text-gray-900">Marking scheme</span>
+              <span className="block text-xs font-medium text-gray-600">{session.rubric!.total_questions} questions · {session.rubric!.total_marks} marks</span>
+            </span>
+          </span>
+          <ChevronDown size={17} aria-hidden="true" className={`ck-rotate shrink-0 text-gray-500 ${showScheme ? "rotate-180" : ""}`} />
+        </button>
+        {session.rubric!.marks_mismatch && <p className="mx-3 mb-2 mt-1 flex items-start gap-1.5 text-xs leading-5 text-amber-800"><AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> {session.rubric!.marks_mismatch}</p>}
+        {session.rubric!.questions.some(q => q.scheme_source === "estimated") && (
+          <p className="mx-3 mb-2 mt-1 flex items-start gap-1.5 text-xs leading-5 text-amber-800"><AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> Some marks splits were estimated by AI — open the scheme to check them.</p>
+        )}
+        {showScheme && <div id="marking-scheme-details" className="ck-reveal px-2 pb-2"><SchemeList session={session} /></div>}
+      </div>
+    );
 
   return (
-    <div className="max-w-2xl mx-auto space-y-4 pb-32">
+    <div className="ck-view space-y-4 pb-40 sm:space-y-5 sm:pb-32">
       {dialog}
       {/* Header */}
-      <div className="flex items-start gap-3">
-        <button onClick={onBack} className="h-10 w-10 shrink-0 rounded-full bg-white border border-gray-200 text-gray-600 font-bold flex items-center justify-center" aria-label="Back"><ArrowLeft size={18} /></button>
-        <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-black text-gray-900 leading-tight truncate">{session.title}</h2>
-          <p className="text-xs text-gray-500">
+      <div className="flex items-start gap-2.5 sm:gap-3">
+        <button onClick={onBack} className="ck-icon-btn h-11 w-11" aria-label="Back"><ArrowLeft size={18} /></button>
+        <div className="min-w-0 flex-1 pt-0.5">
+          <h2 className="line-clamp-2 break-words text-lg font-extrabold leading-tight tracking-tight text-gray-900 sm:text-xl" title={session.title}>{session.title}</h2>
+          <p className="mt-0.5 text-[13px] text-gray-600">
             {[session.total_marks && `${session.total_marks} marks`, STRICTNESS_LABEL[session.strictness], session.source === "test" ? "From Test History" : "From photos"].filter(Boolean).join(" · ")}
           </p>
         </div>
         {/* title on a wrapper: disabled buttons get no hover tooltip in some browsers */}
-        <span title={hasResults ? "Download results as Excel" : "Check at least one copy first"}>
-          <button onClick={exportResults} disabled={!hasResults}
-            className="text-xs font-bold text-gray-700 px-2 py-2 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"><Download size={14} /> Export Results</button>
+        <span title={hasResults ? "Download results as Excel" : "Check at least one copy first"} className="hidden shrink-0 sm:block">
+          <button onClick={exportResults} disabled={!hasResults} aria-label="Export Results"
+            className="ck-btn ck-btn-secondary min-h-[44px] min-w-[44px] rounded-xl px-3 text-[13px]"><Download size={15} aria-hidden="true" /><span className="hidden sm:inline">Export Results</span></button>
         </span>
         {/* rare + destructive → behind "⋯". modal={false} and the setTimeout let the menu close before the
             confirm dialog opens (otherwise Radix can leave focus / pointer-events stuck). */}
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <button aria-label="More actions" className="h-10 w-10 shrink-0 rounded-full bg-white border border-gray-200 text-gray-600 flex items-center justify-center">
+            <button aria-label="More actions" className="ck-icon-btn h-11 w-11">
               <MoreHorizontal size={18} />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => setTimeout(() => { void deleteSession(); }, 0)} className="text-red-600 focus:text-red-700 gap-2">
+          <DropdownMenuContent align="end" className="min-w-[13rem] rounded-xl p-1">
+            {/* phones: Export lives here (the header button is hidden to keep the title readable) */}
+            <DropdownMenuItem disabled={!hasResults} onSelect={() => setTimeout(() => { void exportResults(); }, 0)} className="min-h-[44px] gap-2 rounded-lg font-semibold sm:hidden">
+              <Download size={14} /> {hasResults ? "Export Results" : "Export Results (check a copy first)"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setTimeout(() => { void deleteSession(); }, 0)} className="min-h-[44px] gap-2 rounded-lg font-semibold text-red-600 focus:text-red-700">
               <Trash2 size={14} /> Delete check
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -302,118 +373,162 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       {/* What to do next */}
       <CheckSteps step={currentStep(rubricReady, sheets)} />
 
-      {/* Marking scheme status */}
-      <div className={`rounded-2xl border p-4 ${session.rubric_status === "failed" ? "bg-red-50 border-red-200" : rubricReady ? "bg-white border-gray-200" : "bg-emerald-50 border-emerald-200"}`}>
-        {session.rubric_status === "failed" ? (
-          <div className="flex items-center gap-3">
-            <p className="flex-1 text-sm text-red-700"><b>Marking scheme failed.</b> {session.rubric_error}</p>
-            <button disabled={rubricBusy} onClick={retryRubric} className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold">Retry</button>
-          </div>
-        ) : !rubricReady ? (
-          <div className="flex items-center gap-3">
-            <p className="flex-1 text-sm text-emerald-900">Marking scheme not ready yet.</p>
-            <button disabled={rubricBusy} onClick={retryRubric} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-60">
-              {rubricBusy ? "Preparing…" : "Prepare"}
-            </button>
-          </div>
-        ) : (
-          <>
-            <button className="w-full flex items-center justify-between" onClick={() => setShowScheme(v => !v)}>
-              <span className="text-sm font-bold text-gray-800 inline-flex items-center gap-1.5"><ClipboardList size={16} className="text-gray-500" /> Marking scheme · {session.rubric!.total_questions} questions · {session.rubric!.total_marks} marks</span>
-              <span className="text-gray-400 text-sm">{showScheme ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</span>
-            </button>
-            {session.rubric!.marks_mismatch && <p className="mt-2 text-xs text-amber-700 flex items-start gap-1"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> {session.rubric!.marks_mismatch}</p>}
-            {session.rubric!.questions.some(q => q.scheme_source === "estimated") && (
-              <p className="mt-2 text-xs text-amber-700">Some marks splits were estimated by AI — open the scheme to check them.</p>
-            )}
-            {showScheme && <SchemeList session={session} />}
-          </>
-        )}
-      </div>
-
       {/* Progress */}
-      <div className="grid grid-cols-4 gap-2 text-center">
-        {[
-          { n: counts.total, l: "Students" },
-          { n: counts.uploaded + counts.checking, l: "In progress" },
-          { n: counts.review, l: "To review" },
-          { n: counts.done, l: "Approved" },
-        ].map(x => (
-          <div key={x.l} className="rounded-2xl bg-white border border-gray-200 py-2.5">
-            <p className="text-lg font-black text-gray-900">{x.n}</p>
-            <p className="text-[10px] font-bold uppercase text-gray-400">{x.l}</p>
+      <div className="ck-panel grid grid-cols-4 overflow-hidden rounded-2xl">
+        {stats.map((x, i) => (
+          <div key={x.l} className={`border-gray-100 px-1.5 py-2.5 text-center sm:px-5 sm:py-3.5 sm:text-left ${i ? "border-l" : ""}`}>
+            <p className="text-xl font-extrabold tabular-nums leading-tight tracking-tight text-gray-900 sm:text-2xl">{x.n}</p>
+            <p className="mt-0.5 flex items-center justify-center gap-1 text-[11px] font-semibold leading-tight text-gray-600 sm:mt-0 sm:justify-start sm:gap-1.5 sm:text-xs"><span aria-hidden="true" className={`hidden h-1.5 w-1.5 shrink-0 rounded-full sm:inline-block ${x.dot}`} />{x.l}</p>
           </div>
         ))}
       </div>
 
-      {/* Class analytics — once at least 2 copies are approved */}
-      {counts.done >= 2 && (
-        <div className="rounded-2xl bg-white border border-gray-200 p-4">
-          <button className="w-full flex items-center justify-between" onClick={() => setShowAnalytics(v => !v)}>
-            <span className="text-sm font-bold text-gray-800 inline-flex items-center gap-1.5"><BarChart3 size={16} className="text-gray-500" /> Class analytics · {counts.done} approved</span>
-            <span className="text-gray-400 text-sm">{showAnalytics ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</span>
-          </button>
-          {showAnalytics && (
-            <CheckSessionAnalytics session={session} sheets={sheets} nameOf={nameOf} onOpen={setOpenId} />
+      {/* Marking scheme that needs the teacher (failed / not ready / estimated marks): above everything else */}
+      {schemeNeedsAttention && schemeCard}
+
+      <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        {/* Class list */}
+        <div className="min-w-0 space-y-3 lg:col-start-1 lg:row-start-1">
+          {/* Filters */}
+          <div className="ck-seg ck-seg--light" role="group" aria-label="Filter students"
+            style={{ "--n": filters.length, "--i": Math.max(0, filters.findIndex(([k]) => k === filter)) } as React.CSSProperties}>
+            <span className="ck-seg-ind" aria-hidden="true" />
+            {filters.map(([k, l, n]) => (
+              <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k}
+                className="ck-seg-btn min-h-[52px] flex-col gap-1 px-1 text-[11.5px] leading-none sm:min-h-[42px] sm:flex-row sm:gap-1.5 sm:text-[13px]">
+                <span className="truncate">{l}</span><span className="ck-count">{n}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Students */}
+          <div className="ck-panel overflow-hidden rounded-2xl">
+            {visible.length === 0 && (
+              <p className="px-6 py-10 text-center text-sm leading-6 text-gray-600">
+                {sheets.length === 0 ? (noClassAssigned ? "No students yet." : "Add your students below, then photograph each copy.") : "Nobody here."}
+              </p>
+            )}
+            {visible.length > 0 && (
+              <ul className="divide-y divide-gray-100">
+                {visible.map(s => (
+                  <li key={s.id}>
+                    <button onClick={() => setOpenId(s.id)} className="ck-row flex min-h-[72px] w-full items-center gap-3 px-3.5 py-3 text-left sm:px-5">
+                      <span className="ck-tint flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-gray-700">
+                        {blind ? sheets.findIndex(x => x.id === s.id) + 1 : s.roll_no || (s.student_name[0] || "?").toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-bold text-gray-900" title={blind ? undefined : s.student_name}>{nameOf(s)}</span>
+                        <span className="block text-xs text-gray-600">
+                          {s.pages.length ? `${s.pages.length} page${s.pages.length > 1 ? "s" : ""}` : "No pages yet"}
+                          {s.status === "checked" && (s.ai_result?.needs_review_count || 0) > 0 && <span className="font-semibold text-orange-700"> · {s.ai_result!.needs_review_count} to review</span>}
+                        </span>
+                      </span>
+                      {(s.status === "checked" || s.status === "approved") && (
+                        <span className="shrink-0 text-sm font-extrabold tabular-nums text-gray-900">{s.status === "approved" ? s.final_marks : s.ai_result ? effectiveTotal(s.ai_result) : s.ai_marks}<span className="text-xs font-bold text-gray-500">/{s.max_marks}</span></span>
+                      )}
+                      <span className={`ck-pill shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${s.status === "checking" ? "ck-pill--spin" : ""} ${STATUS[s.status].cls}`}>
+                        {s.status === "checking" && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}
+                        {STATUS[s.status].label}
+                      </span>
+                      <ChevronRight size={16} aria-hidden="true" className="ck-chev hidden shrink-0 sm:block" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Add students — institute teachers pick from their own classes */}
+          {noClassAssigned && (
+            <div className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-5 text-amber-900">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" /> No class is assigned to you yet. Ask your admin to assign one.
+            </div>
+          )}
+          {usePicker && (
+            <button onClick={() => setPicking(true)} className="ck-btn ck-btn-dashed min-h-[54px] w-full rounded-2xl text-sm">
+              <UserPlus size={17} aria-hidden="true" /> Add students from your class
+            </button>
+          )}
+
+          {/* Add student by name — only individual teachers (no institute); institute teachers use their classes */}
+          {scope.loading || inInstitute ? null : adding ? (
+            <div className="ck-panel ck-reveal space-y-3 rounded-2xl p-4">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_120px]">
+                <input autoFocus value={newName} onChange={e => setNewName(e.target.value)} placeholder="Student name" aria-label="Student name"
+                  className="ck-input" onKeyDown={e => e.key === "Enter" && addStudent()} />
+                <input value={newRoll} onChange={e => setNewRoll(e.target.value)} placeholder="Roll no" aria-label="Roll no"
+                  className="ck-input" onKeyDown={e => e.key === "Enter" && addStudent()} />
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => setAdding(false)} className="ck-btn ck-btn-secondary min-h-[48px] flex-1 rounded-xl text-sm">Cancel</button>
+                <button onClick={addStudent} disabled={!newName.trim()} className="ck-btn ck-btn-primary min-h-[48px] flex-[2] rounded-xl text-sm"><Camera size={16} aria-hidden="true" /> Add & open camera</button>
+              </div>
+            </div>
+          ) : (
+            <button onClick={() => setAdding(true)} className="ck-btn ck-btn-dashed min-h-[54px] w-full rounded-2xl text-sm">
+              <UserPlus size={17} aria-hidden="true" /> Add student
+            </button>
           )}
         </div>
-      )}
 
-      {/* Blind grading */}
-      <label className="flex items-center justify-between gap-3 rounded-2xl bg-white border border-gray-200 px-4 py-3 cursor-pointer">
-        <span>
-          <span className="flex items-center gap-1.5 text-sm font-bold text-gray-800"><EyeOff size={15} className="text-gray-500" /> Hide student names during review</span>
-          <span className="block text-[11px] text-gray-400">Shows "Student 1, 2…" here only — names stay saved and appear in the Excel export.</span>
-        </span>
-        <input type="checkbox" checked={blind} onChange={toggleBlind} className="h-5 w-5 accent-gray-900 shrink-0" />
-      </label>
+        {/* Side column on desktop (marking scheme, analytics, blind grading); below the class list on phones */}
+        <div className="min-w-0 space-y-4 lg:col-start-2 lg:row-start-1">
+          {!schemeNeedsAttention && schemeCard}
+          {/* Class analytics — once at least 2 copies are approved */}
+          {counts.done >= 2 && (
+            <div className="ck-panel rounded-2xl p-2">
+              <button className="ck-btn ck-btn-ghost w-full justify-between gap-3 rounded-xl px-3 py-2.5 text-left" onClick={() => setShowAnalytics(v => !v)} aria-expanded={showAnalytics} aria-controls="class-analytics-details">
+                <span className="flex min-w-0 items-center gap-3">
+                  <span aria-hidden="true" className="ck-tint flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-gray-700"><BarChart3 size={17} /></span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-bold text-gray-900">Class analytics</span>
+                    <span className="block text-xs font-medium text-gray-600">{counts.done} approved</span>
+                  </span>
+                </span>
+                <ChevronDown size={17} aria-hidden="true" className={`ck-rotate shrink-0 text-gray-500 ${showAnalytics ? "rotate-180" : ""}`} />
+              </button>
+              {showAnalytics && <div id="class-analytics-details" className="ck-reveal px-3 pb-3"><CheckSessionAnalytics session={session} sheets={sheets} nameOf={nameOf} onOpen={setOpenId} /></div>}
+            </div>
+          )}
 
-      {/* Filters */}
-      <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-        {([["all", `All ${counts.total}`], ["todo", `To upload ${counts.todo + counts.uploaded}`], ["review", `To review ${counts.review}`], ["done", `Approved ${counts.done}`]] as [Filter, string][]).map(([k, l]) => (
-          <button key={k} onClick={() => setFilter(k)}
-            className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-bold border ${filter === k ? "bg-[#111827] text-white border-[#111827]" : "bg-white text-gray-600 border-gray-200"}`}>{l}</button>
-        ))}
+          {/* Blind grading */}
+          <label className="ck-panel flex min-h-[72px] cursor-pointer items-center justify-between gap-4 rounded-2xl px-4 py-3.5">
+            <span className="min-w-0">
+              <span className="flex items-center gap-1.5 text-sm font-bold text-gray-900"><EyeOff size={15} className="shrink-0 text-gray-500" aria-hidden="true" /> Hide student names during review</span>
+              <span className="mt-0.5 block text-xs leading-5 text-gray-600">Shows "Student 1, 2…" here only — names stay saved and appear in the Excel export.</span>
+            </span>
+            <input type="checkbox" role="switch" checked={blind} onChange={toggleBlind} className="ck-switch" aria-label="Hide student names during review" />
+          </label>
+        </div>
       </div>
 
-      {/* Students */}
-      <div className="rounded-2xl bg-white border border-gray-200 divide-y divide-gray-100 overflow-hidden">
-        {visible.length === 0 && (
-          <p className="p-6 text-center text-sm text-gray-500">
-            {sheets.length === 0 ? (noClassAssigned ? "No students yet." : "Add your students below, then photograph each copy.") : "Nobody here."}
-          </p>
-        )}
-        {visible.map(s => (
-          <button key={s.id} onClick={() => setOpenId(s.id)} className="w-full flex items-center gap-3 px-4 py-3.5 text-left active:bg-gray-50">
-            <div className="h-10 w-10 shrink-0 rounded-xl bg-gray-100 flex items-center justify-center font-black text-gray-500 text-sm">
-              {blind ? sheets.findIndex(x => x.id === s.id) + 1 : s.roll_no || (s.student_name[0] || "?").toUpperCase()}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-gray-900 truncate">{nameOf(s)}</p>
-              <p className="text-xs text-gray-400">
-                {s.pages.length ? `${s.pages.length} page${s.pages.length > 1 ? "s" : ""}` : "No pages yet"}
-                {s.status === "checked" && (s.ai_result?.needs_review_count || 0) > 0 && <span className="text-orange-600"> · {s.ai_result!.needs_review_count} to review</span>}
-              </p>
-            </div>
-            {(s.status === "checked" || s.status === "approved") && (
-              <span className="text-sm font-black text-gray-900">{s.status === "approved" ? s.final_marks : s.ai_result ? effectiveTotal(s.ai_result) : s.ai_marks}<span className="text-gray-400 font-bold text-xs">/{s.max_marks}</span></span>
+      {/* Sticky actions: full-width bar on phones, floating glass island on larger screens */}
+      {(counts.uploaded > 0 || counts.clean > 0) && (
+        <div className="fixed inset-x-0 bottom-0 z-40 sm:px-4 sm:pb-4 md:px-8">
+          <div className="mx-auto flex max-w-[1216px] justify-end">
+          <div className="ck-dock ck-dock--float ck-blur flex w-full flex-col gap-2 p-3 sm:w-auto sm:max-w-full sm:flex-row sm:items-center sm:p-2.5"
+            style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+            {counts.uploaded > 0 && !rubricReady && (
+              <p className="text-center text-xs font-medium text-gray-600 sm:max-w-[18rem] sm:pl-3 sm:text-left sm:text-[13px]">Checking starts once the marking scheme is ready.</p>
             )}
-            <span className={`shrink-0 text-[11px] font-bold px-2 py-1 rounded-lg ${STATUS[s.status].cls}`}>{STATUS[s.status].label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Add students — institute teachers pick from their own classes */}
-      {noClassAssigned && (
-        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900">
-          No class is assigned to you yet. Ask your admin to assign one.
+            <div className="flex gap-2">
+              {counts.uploaded > 0 && (
+                <button disabled={!rubricReady} onClick={() => enqueue(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
+                  className="ck-btn ck-btn-primary min-h-[52px] flex-1 whitespace-nowrap rounded-2xl px-3 text-sm sm:min-w-[220px] sm:px-5">
+                  <ScanSearch size={16} aria-hidden="true" /> Check {counts.uploaded} uploaded
+                </button>
+              )}
+              {counts.clean > 0 && (
+                <button onClick={approveAllClean} className="ck-btn ck-btn-success min-h-[52px] flex-1 whitespace-nowrap rounded-2xl px-3 text-sm sm:min-w-[220px] sm:px-5">
+                  <Check size={16} aria-hidden="true" /> Approve {counts.clean} clean
+                </button>
+              )}
+            </div>
+          </div>
+          </div>
         </div>
       )}
-      {usePicker && (
-        <button onClick={() => setPicking(true)} className="w-full py-3.5 rounded-2xl border-2 border-dashed border-gray-300 text-sm font-bold text-gray-600 active:bg-gray-50">
-          + Add students from your class
-        </button>
-      )}
+
       {picking && (
         <StudentPicker
           session={session}
@@ -428,45 +543,6 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             toast.success(`${rows.length} student${rows.length > 1 ? "s" : ""} added`);
           }}
         />
-      )}
-
-      {/* Add student by name — only individual teachers (no institute); institute teachers use their classes */}
-      {scope.loading || inInstitute ? null : adding ? (
-        <div className="rounded-2xl bg-white border border-gray-200 p-4 space-y-2">
-          <div className="grid grid-cols-[1fr_90px] gap-2">
-            <input autoFocus value={newName} onChange={e => setNewName(e.target.value)} placeholder="Student name"
-              className="rounded-xl border border-gray-200 px-3 py-3 text-sm" onKeyDown={e => e.key === "Enter" && addStudent()} />
-            <input value={newRoll} onChange={e => setNewRoll(e.target.value)} placeholder="Roll no"
-              className="rounded-xl border border-gray-200 px-3 py-3 text-sm" onKeyDown={e => e.key === "Enter" && addStudent()} />
-          </div>
-          <div className="flex gap-2">
-            <button onClick={() => setAdding(false)} className="flex-1 py-3 rounded-xl bg-gray-100 text-sm font-bold text-gray-600">Cancel</button>
-            <button onClick={addStudent} disabled={!newName.trim()} className="flex-[2] py-3 rounded-xl bg-[#111827] text-white text-sm font-bold disabled:bg-gray-300">Add & open camera</button>
-          </div>
-        </div>
-      ) : (
-        <button onClick={() => setAdding(true)} className="w-full py-3.5 rounded-2xl border-2 border-dashed border-gray-300 text-sm font-bold text-gray-500 active:bg-gray-50">
-          + Add student
-        </button>
-      )}
-
-      {/* Sticky actions */}
-      {(counts.uploaded > 0 || counts.clean > 0) && (
-        <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-gray-200 p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-          <div className="max-w-2xl mx-auto flex gap-2">
-            {counts.uploaded > 0 && (
-              <button disabled={!rubricReady} onClick={() => enqueue(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
-                className="flex-1 py-3.5 rounded-2xl bg-gray-900 text-white text-sm font-black disabled:bg-gray-300">
-                <span className="inline-flex items-center justify-center gap-1.5"><ScanSearch size={16} /> Check {counts.uploaded} uploaded</span>
-              </button>
-            )}
-            {counts.clean > 0 && (
-              <button onClick={approveAllClean} className="flex-1 py-3.5 rounded-2xl bg-emerald-600 text-white text-sm font-black">
-                <span className="inline-flex items-center justify-center gap-1.5"><Check size={16} /> Approve {counts.clean} clean</span>
-              </button>
-            )}
-          </div>
-        </div>
       )}
 
       {open && user && (
@@ -494,22 +570,22 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 /* ── Read-only marking scheme ── */
 function SchemeList({ session }: { session: CheckSession }) {
   return (
-    <div className="mt-3 space-y-2 max-h-96 overflow-y-auto">
+    <div className="mt-1 max-h-96 space-y-2 overflow-y-auto overscroll-contain pr-1">
       {session.rubric!.questions.map(q => {
         const pts = q.subparts.length ? q.subparts.flatMap(s => s.points.map(p => ({ ...p, sub: s.sub_id }))) : q.points.map(p => ({ ...p, sub: "" }));
         return (
-          <div key={q.q_no} className="rounded-xl bg-gray-50 px-3 py-2">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-black text-gray-800">Q{q.q_no}</span>
-              <span className="text-[11px] font-bold text-gray-500">{q.marks} marks</span>
-              {q.scheme_source === "estimated" && <span className="text-[10px] font-bold text-amber-700 bg-amber-100 rounded px-1.5">estimated</span>}
-              {q.or_group && <span className="text-[10px] font-bold text-gray-500 bg-gray-200 rounded px-1.5">OR</span>}
+          <div key={q.q_no} className="ck-tint rounded-xl px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold text-gray-900">Q{q.q_no}</span>
+              <span className="text-[11px] font-semibold text-gray-600">{q.marks} marks</span>
+              {q.scheme_source === "estimated" && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">estimated</span>}
+              {q.or_group && <span className="rounded-full bg-gray-200 px-1.5 py-0.5 text-[10px] font-bold text-gray-700">OR</span>}
             </div>
-            <ul className="mt-1 space-y-0.5">
+            <ul className="mt-1.5 space-y-1">
               {pts.map(p => (
-                <li key={p.id} className="text-[11px] text-gray-600 flex gap-2">
-                  <span className="font-bold text-gray-800 shrink-0">{p.marks}</span>
-                  <span>{p.sub && <b>{p.sub}: </b>}{p.expected || p.text}</span>
+                <li key={p.id} className="flex gap-2 text-xs leading-5 text-gray-700">
+                  <span className="w-6 shrink-0 font-extrabold tabular-nums text-gray-900">{p.marks}</span>
+                  <span className="min-w-0">{p.sub && <b>{p.sub}: </b>}{p.expected || p.text}</span>
                 </li>
               ))}
             </ul>
@@ -536,6 +612,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, canCheck, pos
   const [viewer, setViewer] = useState<string | null>(null);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const { ask, dialog } = useConfirm();
+  // Phone Back closes the full-screen page viewer first.
+  useBackToClose(!!viewer, () => setViewer(null), "ck-viewer");
 
   useEffect(() => {
     const missing = sheet.pages.filter(p => !urls[p] && !p.endsWith(".pdf"));
@@ -645,64 +723,102 @@ function StudentCopy({ sheet, displayName, blind, session, userId, canCheck, pos
   }
 
   const r = sheet.ai_result;
+  const pageCount = sheet.pages.length;
+
+  // Keyboard: Esc closes the page viewer, then the copy; ← / → turn pages in the viewer.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="alertdialog"]')) return;   // a confirm dialog handles its own keys
+      // typing in marks / feedback / a question's note: Esc must not throw away unsaved edits
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (viewer) {
+        if (e.key === "Escape") setViewer(null);
+        else if (e.key === "ArrowLeft" && viewerIndex > 0) setViewer(imagePages[viewerIndex - 1]);
+        else if (e.key === "ArrowRight" && viewerIndex < imagePages.length - 1) setViewer(imagePages[viewerIndex + 1]);
+        return;
+      }
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewer, viewerIndex, imagePages, onClose]);
 
   return (
     <>
     {/* outside the overlay: portal clicks bubble through React, and the overlay closes the copy on click */}
     {dialog}
-    <div className="fixed inset-0 z-[60] bg-black/40 flex sm:items-center sm:justify-center" onClick={onClose}>
+    {/* Portal to <body>: inside the page, the sticky page header (z-50) sat on top of this sheet's top bar. */}
+    {createPortal(
+    <div className="ck-overlay ck-blur fixed inset-0 z-[60] flex font-halenoir text-[#1B1B1B] sm:items-center sm:justify-center sm:p-4" onClick={onClose}>
       {/* Phone: one scrolling column. Desktop (md+): scan on the left (40%), AI result on the right (60%), each scrolls on its own. */}
-      <div className="bg-[#F9FAFB] w-full h-full sm:h-auto sm:max-h-[92vh] sm:max-w-xl sm:rounded-3xl overflow-y-auto md:max-w-6xl md:h-[92vh] md:max-h-none md:overflow-hidden md:flex md:flex-col" onClick={e => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={`${displayName} — copy`}
+        className="ck-sheet flex h-full w-full flex-col overflow-y-auto overscroll-contain bg-[#F5F6F8] sm:h-auto sm:max-h-[92vh] sm:max-w-xl sm:rounded-3xl sm:shadow-[0_40px_80px_-30px_rgba(10,14,23,0.6)] md:flex md:h-[92vh] md:max-h-none md:max-w-6xl md:flex-col md:overflow-hidden"
+        onClick={e => e.stopPropagation()}>
         {/* Top bar */}
-        <div className="sticky top-0 z-10 bg-white border-b border-gray-200 px-3 py-2.5 flex items-center gap-2">
-          <button onClick={onClose} className="h-10 w-10 rounded-full bg-gray-100 font-bold text-gray-600 flex items-center justify-center" aria-label="Close"><X size={18} /></button>
+        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-gray-200/80 bg-white/95 px-3 py-2.5 sm:px-4"
+          style={{ paddingTop: "max(10px, env(safe-area-inset-top))" }}>
+          <button onClick={onClose} className="ck-icon-btn h-11 w-11" aria-label="Close"><X size={18} /></button>
           <div className="min-w-0 flex-1 text-center">
-            <p className="text-sm font-black text-gray-900 truncate">{displayName}</p>
-            <p className="text-[11px] text-gray-400">{sheet.roll_no && !blind ? `Roll ${sheet.roll_no} · ` : ""}{position}</p>
+            <p className="truncate text-[15px] font-extrabold text-gray-900">{displayName}</p>
+            <p className="text-xs font-medium text-gray-600">{sheet.roll_no && !blind ? `Roll ${sheet.roll_no} · ` : ""}{position}</p>
           </div>
-          <button disabled={!onPrev} onClick={onPrev} className="h-10 w-10 rounded-full bg-gray-100 font-bold text-gray-600 disabled:opacity-30 flex items-center justify-center" aria-label="Previous student"><ChevronLeft size={18} /></button>
-          <button disabled={!onNext} onClick={onNext} className="h-10 w-10 rounded-full bg-gray-100 font-bold text-gray-600 disabled:opacity-30 flex items-center justify-center" aria-label="Next student"><ChevronRight size={18} /></button>
+          <button disabled={!onPrev} onClick={onPrev} className="ck-icon-btn h-11 w-11" aria-label="Previous student"><ChevronLeft size={18} /></button>
+          <button disabled={!onNext} onClick={onNext} className="ck-icon-btn h-11 w-11" aria-label="Next student"><ChevronRight size={18} /></button>
         </div>
 
-        <div className="md:flex-1 md:min-h-0 md:grid md:grid-cols-[2fr_3fr]">
+        <div className="flex-1 md:grid md:min-h-0 md:grid-cols-[2fr_3fr]">
         {/* Left: the scanned copy (+ its own lightbox on desktop) */}
         <div className="relative md:min-h-0 md:border-r md:border-gray-200">
-        <div className="p-4 pb-0 md:pb-4 md:h-full md:overflow-y-auto">
+        <div className="p-4 pb-0 sm:p-5 sm:pb-0 md:h-full md:overflow-y-auto md:overscroll-contain md:pb-5">
           {/* Pages */}
           <div>
-            <p className="text-[11px] font-black uppercase tracking-wider text-gray-400 mb-2">
-              Copy · {sheet.pages.length} page{sheet.pages.length === 1 ? "" : "s"}{uploading > 0 && ` · uploading ${uploading}…`}
-            </p>
-            <div className="grid grid-cols-3 md:grid-cols-2 gap-2">
-              {sheet.pages.map((p, i) => (
-                <div key={p} className="relative aspect-[3/4] rounded-xl overflow-hidden bg-gray-200 border border-gray-200">
-                  {p.endsWith(".pdf")
-                    ? <div className="h-full flex items-center justify-center text-gray-400"><FileText size={32} /></div>
-                    : urls[p] ? <img src={urls[p]} alt={`Page ${i + 1}`} className="h-full w-full object-cover cursor-zoom-in" onClick={() => setViewer(p)} />
-                    : <div className="h-full flex items-center justify-center text-xs text-gray-400">…</div>}
-                  <span className="absolute bottom-1 left-1 text-[10px] font-black bg-black/60 text-white rounded px-1.5">{i + 1}</span>
-                  {!locked && (
-                    <button onClick={() => removePage(p)} className="absolute top-1 right-1 h-7 w-7 rounded-full bg-black/60 text-white flex items-center justify-center" aria-label="Remove page"><X size={14} /></button>
-                  )}
-                </div>
-              ))}
+            <div className="mb-2.5 flex items-baseline justify-between gap-2">
+              <h3 className="text-sm font-bold text-gray-900">Copy</h3>
+              <p className="text-xs font-medium text-gray-600" aria-live="polite">
+                {pageCount} page{pageCount === 1 ? "" : "s"}{uploading > 0 && ` · uploading ${uploading}…`}
+              </p>
             </div>
-            {sheet.pages.length === 0 && (
-              <p className="text-xs text-gray-500 mb-2">
+            {(pageCount > 0 || uploading > 0) && (
+              <div className="grid grid-cols-3 gap-2.5 md:grid-cols-2">
+                {sheet.pages.map((p, i) => (
+                  <div key={p} className="relative aspect-[3/4] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                    {p.endsWith(".pdf")
+                      ? <div className="flex h-full flex-col items-center justify-center gap-1 text-gray-500"><FileText size={30} aria-hidden="true" /><span className="text-[11px] font-bold">PDF</span></div>
+                      : urls[p] ? (
+                        <button type="button" onClick={() => setViewer(p)} className="ck-focus block h-full w-full cursor-zoom-in" aria-label={`Open page ${i + 1}`}>
+                          <img src={urls[p]} alt={`Page ${i + 1}`} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                        </button>
+                      )
+                      : <div className="ck-skel h-full w-full rounded-none" aria-label="Loading page" />}
+                    <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-extrabold text-white">{i + 1}</span>
+                    {!locked && (
+                      <button onClick={() => removePage(p)} className="ck-focus absolute right-1 top-1 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80" aria-label={`Remove page ${i + 1}`}><X size={14} /></button>
+                    )}
+                  </div>
+                ))}
+                {Array.from({ length: uploading }, (_, i) => (
+                  <div key={`up-${i}`} className="ck-skel flex aspect-[3/4] items-center justify-center rounded-xl" aria-hidden="true">
+                    <Loader2 size={18} className="animate-spin text-gray-400" />
+                  </div>
+                ))}
+              </div>
+            )}
+            {pageCount === 0 && (
+              <p className="mb-3 rounded-xl border border-dashed border-gray-300 bg-white/70 px-3 py-3 text-xs leading-5 text-gray-600">
                 Photograph each page of the copy, or upload a scanned PDF (all pages in one file is fine).
               </p>
             )}
-            {sheet.pages.length < MAX_PAGES && !locked && (
-              <div className="grid grid-cols-2 gap-2 mt-2">
+            {pageCount < MAX_PAGES && !locked && (
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5">
                 <button onClick={() => cam.current?.click()}
-                  className="py-4 rounded-2xl bg-[#111827] text-white flex flex-col items-center justify-center active:scale-[0.98]">
-                  <Camera size={24} />
-                  <span className="text-xs font-bold mt-1">{sheet.pages.length ? "Take next page" : "Take photo"}</span>
+                  className="ck-btn ck-tile-dark min-h-[112px] flex-col gap-1.5 rounded-2xl px-2 py-4 text-xs">
+                  <Camera size={26} aria-hidden="true" />
+                  <span>{pageCount ? "Take next page" : "Take photo"}</span>
                 </button>
                 <button onClick={() => pick.current?.click()}
-                  className="py-4 rounded-2xl bg-white border-2 border-gray-200 text-gray-800 flex flex-col items-center justify-center active:scale-[0.98]">
-                  <FileUp size={24} />
-                  <span className="text-xs font-bold mt-1">Upload PDF / images</span>
+                  className="ck-btn ck-btn-secondary min-h-[112px] flex-col gap-1.5 rounded-2xl px-2 py-4 text-xs">
+                  <FileUp size={26} aria-hidden="true" />
+                  <span>Upload PDF / images</span>
                 </button>
               </div>
             )}
@@ -713,107 +829,128 @@ function StudentCopy({ sheet, displayName, blind, session, userId, canCheck, pos
 
           {/* Page viewer: full screen on phones, inside the left panel on desktop (the result stays visible) */}
           {viewer && urls[viewer] && (
-            <div className="fixed inset-0 z-[70] bg-black flex items-center justify-center md:absolute md:z-20 md:bg-black/90"
+            <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black md:absolute md:z-20 md:bg-black/90"
+              role="dialog" aria-label={`Page ${viewerIndex + 1} of ${imagePages.length}`}
               onClick={e => { e.stopPropagation(); setViewer(null); }}>
               <img src={urls[viewer]} alt="Page" className="max-h-full max-w-full object-contain" />
-              <div className="absolute top-3 inset-x-3 flex items-center justify-between" onClick={e => e.stopPropagation()}>
-                <span className="text-xs font-bold text-white bg-black/60 rounded-full px-3 py-1.5">
+              <div className="absolute inset-x-3 top-3 flex items-center justify-between" style={{ top: "max(12px, env(safe-area-inset-top))" }} onClick={e => e.stopPropagation()}>
+                <span className="rounded-full bg-black/60 px-3 py-1.5 text-xs font-bold text-white">
                   Page {viewerIndex + 1} / {imagePages.length}
                 </span>
-                <button onClick={() => setViewer(null)} className="h-9 w-9 rounded-full bg-black/60 text-white flex items-center justify-center" aria-label="Close"><X size={16} /></button>
+                <button onClick={() => setViewer(null)} className="ck-focus flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80" aria-label="Close"><X size={18} /></button>
               </div>
               {viewerIndex > 0 && (
                 <button onClick={e => { e.stopPropagation(); setViewer(imagePages[viewerIndex - 1]); }}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 h-11 w-11 rounded-full bg-black/60 text-white flex items-center justify-center" aria-label="Previous page"><ChevronLeft size={22} /></button>
+                  className="ck-focus absolute left-3 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80" aria-label="Previous page"><ChevronLeft size={22} /></button>
               )}
               {viewerIndex < imagePages.length - 1 && (
                 <button onClick={e => { e.stopPropagation(); setViewer(imagePages[viewerIndex + 1]); }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 h-11 w-11 rounded-full bg-black/60 text-white flex items-center justify-center" aria-label="Next page"><ChevronRight size={22} /></button>
+                  className="ck-focus absolute right-3 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80" aria-label="Next page"><ChevronRight size={22} /></button>
               )}
             </div>
           )}
         </div>
 
         {/* Right: AI result, marks, feedback */}
-        <div className="p-4 space-y-4 pb-32 md:pb-6 md:min-h-0 md:overflow-y-auto">
+        <div className="space-y-4 p-4 pb-32 sm:p-5 sm:pb-32 md:min-h-0 md:overflow-y-auto md:overscroll-contain md:pb-6">
           {/* Status / result */}
           {sheet.status === "checking" && (
-            <div className="rounded-2xl bg-sky-50 border border-sky-200 p-4 text-sm text-sky-800 flex items-center gap-3">
-              <span className="inline-block h-5 w-5 rounded-full border-2 border-sky-300 border-t-sky-600 animate-spin" />
+            <div className="flex items-center gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm leading-5 text-sky-900" role="status">
+              <Loader2 size={20} className="shrink-0 animate-spin text-sky-600" aria-hidden="true" />
               AI is checking this copy… you can move to the next student.
             </div>
           )}
           {sheet.status === "failed" && (
-            <div className="rounded-2xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">
-              <b>Check failed.</b> {sheet.error}
-              <button onClick={onCheck} className="block mt-2 px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold">Retry</button>
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm leading-5 text-red-800" role="alert">
+              <p className="flex items-start gap-2"><AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" /><span><b>Check failed.</b> {sheet.error}</span></p>
+              <button onClick={onCheck} className="ck-btn ck-btn-danger mt-3 min-h-[44px] rounded-xl px-4 text-[13px]"><RotateCw size={14} aria-hidden="true" /> Retry</button>
+            </div>
+          )}
+          {!r && (sheet.status === "pending" || sheet.status === "uploaded") && (
+            <div className="hidden rounded-2xl border border-dashed border-gray-300 bg-white/60 p-6 text-center text-sm leading-6 text-gray-600 md:block">
+              <ScanSearch size={22} className="mx-auto mb-2 text-gray-400" aria-hidden="true" />
+              The AI's marks will show here. Checking starts when you tap Done.
             </div>
           )}
 
           {r && (sheet.status === "checked" || sheet.status === "approved") && (
             <>
-              <div className="rounded-2xl bg-white border border-gray-200 p-4">
-                <div className="flex items-baseline gap-2 flex-wrap">
-                  <span className="text-3xl font-black text-gray-900">{effectiveTotal(r)}</span>
-                  <span className="text-gray-400 font-bold">/ {r.max_marks}</span>
+              <div className="ck-panel rounded-2xl p-4 sm:p-5">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="text-4xl font-extrabold tabular-nums tracking-tight text-gray-900">{effectiveTotal(r)}</span>
+                  <span className="text-lg font-bold text-gray-500">/ {r.max_marks}</span>
                   {r.teacher_total != null
-                    ? <span className="text-sm font-bold text-blue-700">with your changes · AI gave {r.total_marks_awarded}</span>
-                    : <span className="text-sm font-bold text-gray-500">AI · {r.percentage}%</span>}
+                    ? <span className="ml-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 ring-1 ring-inset ring-blue-200">with your changes · AI gave {r.total_marks_awarded}</span>
+                    : <span className="ml-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-bold text-gray-700">AI · {r.percentage}%</span>}
                 </div>
-                {r.overall_remarks && <p className="text-xs text-gray-600 mt-1">{r.overall_remarks}</p>}
+                <div className="ck-bar ck-bar--ink mt-3 h-1.5" aria-hidden="true">
+                  <span style={{ "--p": r.max_marks ? Math.min(1, effectiveTotal(r) / r.max_marks) : 0 } as React.CSSProperties} />
+                </div>
+                {r.overall_remarks && <p className="mt-3 text-[13px] leading-5 text-gray-700">{r.overall_remarks}</p>}
                 {(r.needs_review_count || 0) > 0 && (
-                  <p className="text-xs text-orange-600 font-bold mt-2 flex items-center gap-1.5"><Eye size={14} /> {r.needs_review_count} answer(s) marked “Review” — please look before approving.</p>
+                  <p className="mt-3 flex items-start gap-1.5 rounded-xl bg-orange-50 px-3 py-2 text-xs font-bold leading-5 text-orange-800 ring-1 ring-inset ring-orange-200"><Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> {r.needs_review_count} answer(s) marked “Review” — please look before approving.</p>
                 )}
               </div>
-              <div className="rounded-2xl bg-white border border-gray-200 overflow-hidden">
+              <div className="ck-panel overflow-hidden rounded-2xl">
                 <AiQuestionList questions={r.graded_questions || []} onOverride={overrideQuestion} />
               </div>
               {markedCopyPages(sheet).length > 0 && (
                 <button onClick={downloadMarked} disabled={downloadBusy}
-                  className="w-full py-3 rounded-2xl border border-gray-200 bg-white text-sm font-bold text-gray-700 inline-flex items-center justify-center gap-1.5 disabled:opacity-50">
-                  <FileText size={15} /> {downloadBusy ? "Generating PDF…" : "Download marked copy"}
+                  className={`ck-btn ck-btn-secondary min-h-[48px] w-full rounded-2xl text-sm ${downloadBusy ? "cursor-progress" : ""}`}>
+                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <FileText size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : "Download marked copy"}
                 </button>
               )}
-              <div className="rounded-2xl bg-white border border-gray-200 p-4 space-y-2">
-                <label className="text-xs font-bold text-gray-500">Final marks (edit if needed)</label>
-                <input type="number" inputMode="decimal" step="0.5" min="0" value={marks} onChange={e => setMarks(e.target.value)}
-                  className="w-full rounded-xl border border-gray-200 px-3 py-3 text-lg font-black" />
-                <label className="text-xs font-bold text-gray-500">Feedback for the student</label>
-                <textarea rows={4} value={feedback} onChange={e => setFeedback(e.target.value)}
-                  className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm" />
+              <div className="ck-panel space-y-3 rounded-2xl p-4 sm:p-5">
+                <div>
+                  <label htmlFor="final-marks" className="text-[13px] font-semibold text-gray-800">Final marks (edit if needed)</label>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <input type="number" inputMode="decimal" step="0.5" min="0" value={marks} onChange={e => setMarks(e.target.value)}
+                      id="final-marks" className="ck-input ck-input--score max-w-[10rem]" />
+                    {sheet.max_marks != null && <span className="text-base font-bold text-gray-500">/ {sheet.max_marks}</span>}
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="student-feedback" className="text-[13px] font-semibold text-gray-800">Feedback for the student</label>
+                  <textarea rows={4} value={feedback} onChange={e => setFeedback(e.target.value)}
+                    id="student-feedback" className="ck-input mt-1.5" />
+                </div>
               </div>
             </>
           )}
 
-          <button onClick={deleteStudent} className="text-xs font-bold text-red-500">Remove student from this check</button>
+          <button onClick={deleteStudent} className="ck-btn ck-btn-link-danger min-h-[44px] rounded-xl px-2 text-xs"><Trash2 size={14} aria-hidden="true" /> Remove student from this check</button>
         </div>
         </div>
 
         {/* Bottom action */}
-        <div className="sticky bottom-0 bg-white border-t border-gray-200 p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+        <div className="ck-dock sticky bottom-0 flex flex-col gap-2 p-3 md:flex-row md:items-center md:justify-end md:gap-4 md:px-5" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+          {sheet.pages.length === 0 && uploading === 0 && (sheet.status === "pending" || sheet.status === "uploaded") && (
+            <p className="text-center text-xs font-medium text-gray-600 md:flex-1 md:text-left md:text-[13px]">Take at least one photo of the copy.</p>
+          )}
           {sheet.status === "checked" ? (
-            <button onClick={approve} disabled={saving} className="w-full py-4 rounded-2xl bg-emerald-600 text-white font-black text-sm">
-              {saving ? "Saving…" : <span className="inline-flex items-center justify-center gap-1.5"><Check size={16} /> {`Approve ${marks || 0}/${sheet.max_marks}${onNext ? " & next" : ""}`}</span>}
+            <button onClick={approve} disabled={saving} className={`ck-btn ck-btn-success min-h-[52px] w-full rounded-2xl px-6 text-sm md:w-auto md:min-w-[320px] ${saving ? "ck-btn--busy" : ""}`}>
+              {saving ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" /> Saving…</> : <><Check size={16} aria-hidden="true" /> {`Approve ${marks || 0}/${sheet.max_marks}${onNext ? " & next" : ""}`}</>}
             </button>
           ) : sheet.status === "approved" ? (
-            <button onClick={approve} disabled={saving} className="w-full py-4 rounded-2xl bg-gray-900 text-white font-black text-sm">
-              {saving ? "Saving…" : "Save changes"}
+            <button onClick={approve} disabled={saving} className={`ck-btn ck-btn-primary min-h-[52px] w-full rounded-2xl px-6 text-sm md:w-auto md:min-w-[320px] ${saving ? "ck-btn--busy" : ""}`}>
+              {saving ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" /> Saving…</> : "Save changes"}
             </button>
           ) : sheet.status === "failed" ? (
             <button onClick={onCheck} disabled={uploading > 0 || sheet.pages.length === 0}
-              className="w-full py-4 rounded-2xl bg-red-600 text-white font-black text-sm disabled:bg-gray-300">
-              <span className="inline-flex items-center justify-center gap-1.5"><RotateCw size={15} /> Retry check</span>
+              className="ck-btn ck-btn-danger min-h-[52px] w-full rounded-2xl px-6 text-sm md:w-auto md:min-w-[320px]">
+              <RotateCw size={15} aria-hidden="true" /> Retry check
             </button>
           ) : (
             <button onClick={doneAndNext} disabled={locked || uploading > 0 || sheet.pages.length === 0}
-              className="w-full py-4 rounded-2xl bg-[#111827] text-white font-black text-sm disabled:bg-gray-300">
+              className={`ck-btn ck-btn-primary min-h-[52px] w-full rounded-2xl px-6 text-sm md:w-auto md:min-w-[320px] ${uploading > 0 || locked ? "ck-btn--busy" : ""}`}>
+              {(uploading > 0 || locked) && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
               {uploading > 0 ? "Uploading…" : sheet.status === "uploaded" || sheet.status === "pending" ? `Done — check this copy${onNext ? " & next" : ""}` : "Checking…"}
             </button>
           )}
         </div>
       </div>
-
-    </div>
+    </div>,
+    document.body)}
     </>
   );
 }

@@ -1,0 +1,756 @@
+/* src/components/checker/checker.css
+   Design layer for "Check Copies" (Test Generator → Check Answer Sheets) and the page's tab bar.
+   Imported by TestGeneratorPage, which is lazy-loaded, so none of this reaches the main bundle.
+
+   Speed contract (read with src/styles/lite.css, which switches off blur and motion app-wide for the
+   Play Store WebView):
+   - Frosted-glass blur runs only on mouse / trackpad devices (hover: hover, pointer: fine). Phones, tablets and
+     the WebView get the same surfaces as near-opaque "frosted" white, so nothing is re-blurred while scrolling.
+   - Gradients and glows are static background paint: no filter, no extra layers.
+   - Motion is short (120–240 ms), animates transform / opacity / colour only, and runs only without
+     prefers-reduced-motion. It needs !important to get past lite.css (same pattern as .a4-net-banner).
+   Sizing and layout stay in Tailwind classes; these classes only set colour, surface, shadow and motion. */
+
+/* ── Page canvas (Check tab only): soft brand washes so the glass has something to sit on ── */
+.ck-canvas {
+  background-color: #f4f5f8;
+  background-image:
+    radial-gradient(46rem 22rem at 0% 0%, rgba(249, 93, 106, 0.075), transparent 65%),
+    radial-gradient(44rem 24rem at 100% 0%, rgba(99, 102, 241, 0.075), transparent 65%),
+    radial-gradient(40rem 22rem at 50% 100%, rgba(16, 185, 129, 0.045), transparent 70%);
+}
+
+/* ── Surfaces ── */
+.ck-panel {
+  background-color: rgba(255, 255, 255, 0.86);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.8));
+  border: 1px solid rgba(17, 24, 39, 0.075);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(17, 24, 39, 0.04),
+    0 14px 34px -22px rgba(17, 24, 39, 0.22);
+}
+/* A flat surface inside a panel (lists, nested boxes): no second shadow. */
+.ck-inset {
+  background-color: #fff;
+  border: 1px solid rgba(17, 24, 39, 0.08);
+}
+.ck-tint {
+  background-color: rgba(17, 24, 39, 0.035);
+}
+/* Bars that float over content: the tab track, sticky docks, sheet headers. */
+.ck-glass {
+  background-color: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(17, 24, 39, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 8px 24px -18px rgba(17, 24, 39, 0.3);
+}
+.ck-hero {
+  color: #fff;
+  background-color: #111827;
+  background-image:
+    radial-gradient(30rem 14rem at 100% 0%, rgba(249, 93, 106, 0.26), transparent 70%),
+    radial-gradient(24rem 14rem at 0% 120%, rgba(99, 102, 241, 0.24), transparent 70%),
+    linear-gradient(160deg, #1f2535 0%, #111827 48%, #0a0e17 100%);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 48px -28px rgba(10, 14, 23, 0.6);
+}
+
+/* Sticky action dock: full-width bar on phones, floating island from 640 px. */
+.ck-dock {
+  background-color: rgba(255, 255, 255, 0.95);
+  border-top: 1px solid rgba(17, 24, 39, 0.08);
+  box-shadow: 0 -12px 30px -20px rgba(17, 24, 39, 0.3);
+}
+@media (min-width: 640px) {
+  .ck-dock--float {
+    border: 1px solid rgba(17, 24, 39, 0.08);
+    border-radius: 20px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 22px 44px -20px rgba(17, 24, 39, 0.35);
+  }
+}
+
+.ck-overlay {
+  background-color: rgba(15, 23, 42, 0.44);
+}
+
+/* Real frosted glass, mouse / trackpad devices only. */
+@media (hover: hover) and (pointer: fine) {
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .ck-blur {
+      -webkit-backdrop-filter: blur(18px) saturate(165%) !important;
+      backdrop-filter: blur(18px) saturate(165%) !important;
+    }
+    .ck-glass.ck-blur,
+    .ck-dock.ck-blur {
+      background-color: rgba(255, 255, 255, 0.7);
+    }
+    .ck-overlay.ck-blur {
+      -webkit-backdrop-filter: blur(6px) !important;
+      backdrop-filter: blur(6px) !important;
+    }
+  }
+}
+
+/* ── Buttons ── (size, padding and radius come from Tailwind on each button).
+   Layout defaults sit in :where() (zero specificity) so Tailwind classes on a button can still override them. */
+:where(.ck-btn) {
+  position: relative;
+  touch-action: manipulation;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* (button preflight resets weight / letter-spacing with an element selector, so these need class weight) */
+.ck-btn {
+  font-weight: 800;
+  letter-spacing: -0.005em;
+}
+.ck-btn:disabled {
+  cursor: not-allowed;
+}
+.ck-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.99);
+}
+
+/* Primary: the brand ink (#111827) as a lit gradient. */
+.ck-btn-primary {
+  color: #fff;
+  background-color: #111827;
+  background-image: linear-gradient(180deg, #2b3243 0%, #161b27 52%, #0b0f18 100%);
+  border: 1px solid #0b0f18;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    0 1px 2px rgba(11, 15, 24, 0.24),
+    0 10px 22px -12px rgba(11, 15, 24, 0.7);
+}
+@media (hover: hover) {
+  .ck-btn-primary:hover:not(:disabled) {
+    background-image: linear-gradient(180deg, #363e52 0%, #1c2231 52%, #0e131d 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.2),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+      0 1px 2px rgba(11, 15, 24, 0.24),
+      0 14px 28px -12px rgba(11, 15, 24, 0.75);
+  }
+}
+.ck-btn-primary:active:not(:disabled) {
+  background-image: linear-gradient(180deg, #151a26 0%, #0f141e 100%);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.45), 0 1px 1px rgba(11, 15, 24, 0.2);
+}
+
+.ck-btn-success {
+  color: #fff;
+  background-color: #059669;
+  background-image: linear-gradient(180deg, #16b386 0%, #059669 55%, #04785a 100%);
+  border: 1px solid #04785a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 10px 22px -12px rgba(4, 120, 87, 0.75);
+}
+@media (hover: hover) {
+  .ck-btn-success:hover:not(:disabled) {
+    background-image: linear-gradient(180deg, #1cc192 0%, #07a271 55%, #04805f 100%);
+  }
+}
+.ck-btn-success:active:not(:disabled) {
+  background-image: linear-gradient(180deg, #058a62 0%, #047857 100%);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.25);
+}
+
+.ck-btn-danger {
+  color: #fff;
+  background-color: #dc2626;
+  background-image: linear-gradient(180deg, #ef4444 0%, #dc2626 55%, #b91c1c 100%);
+  border: 1px solid #b91c1c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 10px 22px -12px rgba(185, 28, 28, 0.7);
+}
+@media (hover: hover) {
+  .ck-btn-danger:hover:not(:disabled) {
+    background-image: linear-gradient(180deg, #f05252 0%, #e02d2d 55%, #c21f1f 100%);
+  }
+}
+
+/* Disabled stays readable: grey surface, dark-grey label, no glow. */
+.ck-btn-primary:disabled,
+.ck-btn-success:disabled,
+.ck-btn-danger:disabled {
+  color: #6b7280;
+  background-color: #e8eaee;
+  background-image: none;
+  border-color: #e1e4e9;
+  box-shadow: none;
+}
+
+.ck-btn-secondary {
+  color: #1f2937;
+  background-color: #fff;
+  background-image: linear-gradient(180deg, #ffffff 0%, #f7f8fa 100%);
+  border: 1px solid rgba(17, 24, 39, 0.12);
+  box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(17, 24, 39, 0.06);
+}
+@media (hover: hover) {
+  .ck-btn-secondary:hover:not(:disabled) {
+    border-color: rgba(17, 24, 39, 0.24);
+    background-image: linear-gradient(180deg, #ffffff 0%, #f1f3f6 100%);
+  }
+}
+.ck-btn-secondary:disabled {
+  color: #9ca3af;
+  box-shadow: none;
+}
+
+.ck-btn-ghost {
+  color: #374151;
+  background-color: transparent;
+}
+@media (hover: hover) {
+  .ck-btn-ghost:hover:not(:disabled) {
+    background-color: rgba(17, 24, 39, 0.06);
+    color: #111827;
+  }
+}
+.ck-btn-ghost:disabled {
+  color: #9ca3af;
+}
+
+/* Light button on the dark hero. */
+.ck-btn-light {
+  color: #111827;
+  background-color: #fff;
+  background-image: linear-gradient(180deg, #ffffff 0%, #eef0f4 100%);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: inset 0 -1px 0 rgba(17, 24, 39, 0.08), 0 10px 24px -12px rgba(0, 0, 0, 0.6);
+}
+@media (hover: hover) {
+  .ck-btn-light:hover:not(:disabled) {
+    background-image: linear-gradient(180deg, #ffffff 0%, #f6f7f9 100%);
+  }
+}
+
+/* "Add …" rows: dashed, quiet, clearly clickable. */
+.ck-btn-dashed {
+  color: #374151;
+  background-color: rgba(255, 255, 255, 0.55);
+  border: 1.5px dashed rgba(17, 24, 39, 0.22);
+}
+@media (hover: hover) {
+  .ck-btn-dashed:hover:not(:disabled) {
+    color: #111827;
+    background-color: #fff;
+    border-color: rgba(17, 24, 39, 0.4);
+  }
+}
+
+.ck-btn-link-danger {
+  color: #b91c1c;
+}
+@media (hover: hover) {
+  .ck-btn-link-danger:hover {
+    color: #991b1b;
+    background-color: rgba(220, 38, 38, 0.06);
+  }
+}
+
+/* Round icon buttons (back, close, prev / next, more). */
+:where(.ck-icon-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 9999px;
+}
+.ck-icon-btn {
+  color: #374151;
+  background-color: #fff;
+  border: 1px solid rgba(17, 24, 39, 0.1);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.06);
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) {
+  .ck-icon-btn:hover:not(:disabled) {
+    color: #111827;
+    border-color: rgba(17, 24, 39, 0.24);
+  }
+}
+.ck-icon-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.ck-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* ── Focus: one visible ring for every control ── */
+.ck-btn:focus-visible,
+.ck-icon-btn:focus-visible,
+.ck-seg-btn:focus-visible,
+.ck-tab:focus-visible,
+.ck-row:focus-visible,
+.ck-option:focus-visible,
+.ck-focus:focus-visible {
+  outline: 2px solid #111827;
+  outline-offset: 2px;
+}
+.ck-row:focus-visible,
+.ck-option:focus-visible {
+  outline-offset: -2px;
+}
+.ck-hero .ck-btn:focus-visible {
+  outline-color: #fff;
+}
+
+/* ── Inputs ── 16 px text on phones so iOS does not zoom into the field */
+/* (input preflight resets padding / font-size with an element selector, so these need class weight) */
+.ck-input {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 12px;
+  padding: 0 14px;
+  font-size: 16px;
+}
+@media (min-width: 640px) {
+  .ck-input {
+    font-size: 14px;
+  }
+}
+.ck-input {
+  border: 1px solid #dde1e7;
+  background-color: #fff;
+  color: #111827;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
+}
+.ck-input::placeholder {
+  color: #9ca3af;
+}
+@media (hover: hover) {
+  .ck-input:hover:not(:disabled) {
+    border-color: #c5cbd3;
+  }
+}
+.ck-input:focus {
+  outline: none;
+  border-color: #111827;
+  box-shadow: 0 0 0 4px rgba(17, 24, 39, 0.09);
+}
+.ck-input:disabled {
+  background-color: #f3f4f6;
+  color: #6b7280;
+}
+select.ck-input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 40px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  cursor: pointer;
+}
+textarea.ck-input {
+  padding: 12px 14px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.ck-input--score {
+  font-size: 22px !important;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+/* Search box: the wrapper carries the field look. */
+.ck-search:focus-within {
+  border-color: #111827;
+  box-shadow: 0 0 0 4px rgba(17, 24, 39, 0.09);
+}
+
+/* Switch (checkbox underneath: same keyboard + form behaviour). */
+.ck-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 28px;
+  border-radius: 9999px;
+  background-color: #d5d9e0;
+  box-shadow: inset 0 1px 2px rgba(17, 24, 39, 0.18);
+  cursor: pointer;
+}
+.ck-switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.35);
+}
+.ck-switch:checked {
+  background-color: #111827;
+  background-image: linear-gradient(180deg, #2b3243 0%, #0b0f18 100%);
+}
+.ck-switch:checked::before {
+  transform: translateX(18px);
+}
+.ck-switch:focus-visible {
+  outline: 2px solid #111827;
+  outline-offset: 2px;
+}
+
+/* ── Segmented control with a sliding indicator ──
+   <div class="ck-seg" style="--n:4;--i:1"><span class="ck-seg-ind"/> <button class="ck-seg-btn" aria-pressed> …</div> */
+.ck-seg {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: 4px;
+  border-radius: 14px;
+  background-color: rgba(17, 24, 39, 0.05);
+  border: 1px solid rgba(17, 24, 39, 0.06);
+  box-shadow: inset 0 1px 2px rgba(17, 24, 39, 0.05);
+}
+.ck-seg-ind {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / var(--n, 2));
+  transform: translateX(calc(var(--i, 0) * 100%));
+  border-radius: 10px;
+  pointer-events: none;
+  background-color: #111827;
+  background-image: linear-gradient(180deg, #2b3243 0%, #161b27 52%, #0b0f18 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 14px -8px rgba(11, 15, 24, 0.7);
+}
+.ck-seg--light .ck-seg-ind {
+  background-color: #fff;
+  background-image: none;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.1), 0 4px 10px -6px rgba(17, 24, 39, 0.25);
+}
+.ck-seg-btn {
+  position: relative;
+  z-index: 1;
+}
+:where(.ck-seg-btn) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  border-radius: 10px;
+  -webkit-tap-highlight-color: transparent;
+}
+.ck-seg-btn {
+  color: #4b5563;
+  font-weight: 700;
+}
+@media (hover: hover) {
+  .ck-seg-btn:hover:not([aria-pressed="true"]) {
+    color: #111827;
+  }
+}
+.ck-seg-btn[aria-pressed="true"] {
+  color: #fff;
+}
+.ck-seg--light .ck-seg-btn[aria-pressed="true"] {
+  color: #111827;
+}
+:where(.ck-count) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  background-color: rgba(17, 24, 39, 0.08);
+  color: #374151;
+}
+.ck-seg-btn[aria-pressed="true"] .ck-count {
+  background-color: #111827;
+  color: #fff;
+}
+
+/* ── Page tab bar (Test Generator) ── */
+.ck-tab {
+  color: #4b5563;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) {
+  .ck-tab:hover:not([aria-selected="true"]) {
+    color: #111827;
+    background-color: rgba(255, 255, 255, 0.9);
+  }
+}
+.ck-tab[aria-selected="true"] {
+  color: #fff;
+  background-color: #111827;
+  background-image: linear-gradient(180deg, #2b3243 0%, #161b27 52%, #0b0f18 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 18px -10px rgba(11, 15, 24, 0.7);
+}
+
+/* ── Lists ── */
+.ck-row {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+@media (hover: hover) {
+  .ck-row:hover {
+    background-color: rgba(17, 24, 39, 0.028);
+  }
+}
+.ck-row:active {
+  background-color: rgba(17, 24, 39, 0.05);
+}
+.ck-row .ck-chev {
+  color: #9ca3af;
+}
+@media (hover: hover) {
+  .ck-row:hover .ck-chev {
+    color: #111827;
+    transform: translateX(2px);
+  }
+}
+
+/* Selectable option (test list): radio mark + ring when chosen. */
+.ck-option {
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) {
+  .ck-option:hover:not(:disabled):not([aria-pressed="true"]) {
+    background-color: rgba(17, 24, 39, 0.03);
+  }
+}
+.ck-option[aria-pressed="true"] {
+  background-color: rgba(17, 24, 39, 0.045);
+  box-shadow: inset 3px 0 0 #111827;
+}
+.ck-radio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  border: 2px solid #c5cbd3;
+  background: #fff;
+  color: #fff;
+}
+@media (hover: hover) {
+  .ck-option:hover:not(:disabled) .ck-radio {
+    border-color: #6b7280;
+  }
+}
+.ck-option[aria-pressed="true"] .ck-radio,
+.ck-radio--on {
+  border-color: #111827;
+  background-color: #111827;
+  background-image: linear-gradient(180deg, #2b3243 0%, #0b0f18 100%);
+}
+
+/* Status pill: the label says it, the dot echoes it. */
+:where(.ck-pill) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ck-pill:not(.ck-pill--spin)::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  opacity: 0.8;
+}
+
+/* Progress bar: fill is scaled, not resized, so it never reflows. --p is 0…1. */
+.ck-bar {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: rgba(17, 24, 39, 0.07);
+}
+.ck-bar > span {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transform-origin: left center;
+  transform: scaleX(var(--p, 0));
+  background-color: #10b981;
+  background-image: linear-gradient(90deg, #34d399, #059669);
+}
+.ck-bar--ink > span {
+  background-color: #111827;
+  background-image: linear-gradient(90deg, #4b5563, #111827);
+}
+
+/* Step tracker */
+:where(.ck-step-dot) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 9999px;
+  font-weight: 800;
+}
+.ck-step-dot--todo {
+  color: #6b7280;
+  background-color: #fff;
+  border: 1.5px solid #d5d9e0;
+}
+.ck-step-dot--active {
+  color: #fff;
+  background-color: #111827;
+  background-image: linear-gradient(180deg, #2b3243 0%, #0b0f18 100%);
+  box-shadow: 0 0 0 4px rgba(17, 24, 39, 0.1), 0 6px 14px -6px rgba(11, 15, 24, 0.7);
+}
+.ck-step-dot--done {
+  color: #fff;
+  background-color: #059669;
+  background-image: linear-gradient(180deg, #16b386 0%, #04785a 100%);
+}
+
+/* Camera / upload tiles in a student's copy */
+.ck-tile-dark {
+  color: #fff;
+  background-color: #111827;
+  background-image:
+    radial-gradient(14rem 8rem at 100% 0%, rgba(249, 93, 106, 0.22), transparent 70%),
+    linear-gradient(170deg, #2b3243 0%, #161b27 55%, #0b0f18 100%);
+  border: 1px solid #0b0f18;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 28px -16px rgba(11, 15, 24, 0.8);
+}
+
+/* Loading placeholders */
+.ck-skel {
+  background-color: #eceef2;
+  border-radius: 8px;
+}
+
+/* ── Motion (only without prefers-reduced-motion; !important beats lite.css) ── */
+@keyframes ck-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ck-rise {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ck-pop {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ck-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ck-btn,
+  .ck-icon-btn,
+  .ck-tab,
+  .ck-row,
+  .ck-option,
+  .ck-seg-btn,
+  .ck-input,
+  .ck-search,
+  .ck-chev,
+  .ck-radio,
+  .ck-count,
+  .ck-step-dot {
+    transition-property: color, background-color, border-color, box-shadow, transform, opacity !important;
+    transition-duration: 160ms !important;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  }
+  .ck-switch,
+  .ck-switch::before {
+    transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 200ms ease !important;
+  }
+  .ck-seg-ind {
+    transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  }
+  .ck-bar > span {
+    transition: transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  }
+  .ck-rotate {
+    transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  }
+  /* View change (list → new check → class list): a quick fade. Opacity only, so the fixed docks inside a view
+     stay pinned to the screen while it runs. */
+  .ck-view {
+    animation: ck-fade 200ms ease-out both !important;
+    animation-duration: 200ms !important;
+  }
+  /* Content that appears after a tap (expanded scheme, analytics, add-student form). */
+  .ck-reveal {
+    animation: ck-pop 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both !important;
+    animation-duration: 200ms !important;
+  }
+  .ck-overlay {
+    animation: ck-fade 180ms ease-out both !important;
+    animation-duration: 180ms !important;
+  }
+  .ck-sheet {
+    animation: ck-rise 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both !important;
+    animation-duration: 240ms !important;
+  }
+  @media (min-width: 640px) {
+    .ck-sheet {
+      animation-name: ck-pop !important;
+    }
+  }
+  /* Loading placeholders breathe so a wait never looks frozen (lite.css keeps loaders moving too). */
+  .ck-skel {
+    animation: ck-pulse 1.4s ease-in-out infinite !important;
+    animation-duration: 1.4s !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
+/* The tab track scrolls sideways on phones, so its focus ring sits inside the pill. */
+.ck-tab:focus-visible {
+  outline-offset: -2px;
+}
+.ck-tab[aria-selected="true"]:focus-visible {
+  outline-color: #fff;
+  outline-offset: -4px;
+}
+
+/* Working (request in flight): keep the lit look, show the wait cursor. */
+.ck-btn-primary.ck-btn--busy:disabled {
+  cursor: progress;
+  color: #fff;
+  background-color: #1f2533;
+  background-image: linear-gradient(180deg, #363e52 0%, #1c2231 100%);
+  border-color: #0b0f18;
+}
+.ck-btn-success.ck-btn--busy:disabled {
+  cursor: progress;
+  color: #fff;
+  background-color: #059669;
+  background-image: linear-gradient(180deg, #16b386 0%, #04785a 100%);
+  border-color: #04785a;
+}
+
+/* Touch feedback (phones have no hover: the press itself must show) */
+.ck-option:active:not(:disabled) {
+  background-color: rgba(17, 24, 39, 0.06);
+}
+.ck-tab:active:not([aria-selected="true"]) {
+  background-color: rgba(17, 24, 39, 0.06);
+}
+.ck-seg-btn:active {
+  transform: scale(0.97);
+}
