@@ -9,7 +9,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
 import { useMyScope } from "@/hooks/useMyScope";
 import { humanError } from "./checkerFetch";
-import { buildRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, type Strictness } from "./copyCheckerApi";
+import { requestRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, type Strictness } from "./copyCheckerApi";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
 import FilePicker from "./FilePicker";
 
@@ -112,11 +112,12 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
         if (uErr) throw uErr;
       }
 
-      setBusy(source === "test" ? "Preparing marking scheme…" : "Reading the paper and preparing the marking scheme…");
+      // The server prepares the scheme in the background: the teacher goes straight on to the students.
+      setBusy("Starting the marking scheme…");
       try {
-        await buildRubric(s.id);
+        await requestRubric(s.id);
       } catch {
-        // shown once, in the session view's marking-scheme banner (with Retry) — no toast here
+        // the session view shows the scheme as not ready, with a Prepare button — no toast here
       }
       // Students are added in the session view: the picker opens for this class with everyone ticked,
       // so the teacher can untick absentees instead of every student being added silently.

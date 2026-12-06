@@ -1,6 +1,8 @@
 // src/components/checker/CheckSessionView.tsx
-// Step 2 of "Check Copies" (phone-first): the class list. Tap a student → photograph the copy page by
-// page → "Done & next" queues the AI check (3 at a time, in the background) and opens the next student.
+// Step 2 of "Check Copies" (phone-first): the class list. Add / tap a student → photograph the copy page by
+// page → "Done & next" queues the AI check on the server (check_jobs, migration 46) and opens the next student.
+// The marking scheme and the copies are done by the server worker, so the page can be closed meanwhile;
+// this view only reads their state (every few seconds while something is pending).
 // Checked copies are reviewed point by point and approved; nothing is final until the teacher approves.
 // The view has three states:
 //   setup    – nothing sent for checking yet: class list + a "leaderboard comes here" placeholder
@@ -15,8 +17,8 @@ import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
 import { AiQuestionList, effectiveTotal, feedbackFromAi } from "./AiGradeBreakdown";
 import {
-  buildRubric, checkSheet, overrideMarks, removeFiles, signedUrls, uploadPage,
-  MAX_PAGES, STRICTNESS_LABEL, type CheckSession, type CheckSheet, type SheetStatus,
+  enqueueChecks, overrideMarks, removeFiles, requestRubric, sessionJobs, signedUrls, uploadPage,
+  MAX_PAGES, STRICTNESS_LABEL, type CheckJob, type CheckSession, type CheckSheet, type SheetStatus,
 } from "./copyCheckerApi";
 import { exportSessionResults, sheetTotal } from "./checkerExport";
 import { humanError } from "./checkerFetch";
@@ -28,8 +30,6 @@ import { useConfirm } from "./useConfirm";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useMyScope } from "@/hooks/useMyScope";
 import { useBackToClose } from "@/hooks/useBackToClose";
-
-const PARALLEL = 3;
 
 const STATUS: Record<SheetStatus, { label: string; cls: string; dot: string; tone: string }> = {
   pending:  { label: "No copy",   cls: "bg-gray-100 text-gray-600 ring-1 ring-inset ring-gray-200",         dot: "bg-gray-400",    tone: "text-gray-500" },
@@ -44,24 +44,43 @@ const SCHEME_PREVIEW = 6;
 
 type Filter = "all" | "todo" | "review" | "done";
 
-/** A copy still "checking" this long after it started lost its request (e.g. the 300 s server limit) —
- *  nothing will finish it, so it is shown as failed with Retry instead of staying locked. */
+/** While the scheme is being prepared or copies are being checked, the server state is re-read this often. */
+const POLL_MS = 5_000;
+/** Only copies held by the daily limit are left: they run tomorrow, so look rarely. */
+const POLL_SLOW_MS = 60_000;
+/** A copy "checking" with no server job (checked the old way, from a browser that went away) is stuck:
+ *  after this long it is shown as failed with Retry instead of staying locked. */
 const STUCK_AFTER_MS = 6 * 60 * 1000;
-const STUCK_MESSAGE = "Checking took too long and stopped. Tap Retry.";
-/** Copies "checking" in another tab / device (or before a reload) are re-read this often until they finish. */
-const POLL_MS = 10_000;
+const STUCK_MESSAGE = "Checking stopped before it finished. Tap Retry.";
+/** Job states in which the server still works on a copy (or will, tomorrow). */
+const ACTIVE_JOB = new Set<CheckJob["state"]>(["queued", "running", "failed_retryable", "paused", "blocked_quota"]);
 
-function unstick(list: CheckSheet[], inFlight: Set<string>): CheckSheet[] {
+/** Copy jobs by sheet id + the marking-scheme job. */
+interface Jobs { copies: Map<string, CheckJob>; rubric: CheckJob | null }
+
+function unstick(list: CheckSheet[], jobs: Jobs | null): CheckSheet[] {
+  if (!jobs) return list;   // jobs not read (yet): nothing can be called stuck
   const now = Date.now();
   let changed = false;
   const out = list.map(s => {
-    if (s.status === "checking" && !inFlight.has(s.id) && now - Date.parse(s.updated_at) > STUCK_AFTER_MS) {
+    const job = jobs.copies.get(s.id);
+    if (s.status === "checking" && !(job && ACTIVE_JOB.has(job.state)) && now - Date.parse(s.updated_at) > STUCK_AFTER_MS) {
       changed = true;
       return { ...s, status: "failed" as SheetStatus, error: STUCK_MESSAGE };
     }
     return s;
   });
   return changed ? out : list;
+}
+
+function toJobs(rows: CheckJob[]): Jobs {
+  const copies = new Map<string, CheckJob>();
+  let rubric: CheckJob | null = null;
+  for (const j of rows) {
+    if (j.idempotency_key.startsWith("srubric:")) rubric = j;
+    else if (j.sheet_id) copies.set(j.sheet_id, j);
+  }
+  return { copies, rubric };
 }
 
 /** Blind grading is a per-session, per-browser preference (UI only — names are still saved). */
@@ -111,45 +130,65 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   useBackToClose(!!openId, () => setOpenId(null), "ck-copy");
   useBackToClose(picking, () => { setPicking(false); setPickAll(false); }, "ck-picker");
 
-  /** copies whose check request is running in THIS tab (never treated as stuck) */
-  const inFlight = useRef<Set<string>>(new Set());
+  /** server queue state of this check; null until read (or when it cannot be read) */
+  const [jobs, setJobs] = useState<Jobs | null>(null);
+  const jobsRef = useRef<Jobs | null>(null);
+  const sessionRef = useRef<CheckSession | null>(null);
+  useEffect(() => { sessionRef.current = session; }, [session]);
+
+  const readJobs = useCallback(async () => {
+    const rows = await sessionJobs(sessionId);
+    const next = rows ? toJobs(rows) : null;
+    jobsRef.current = next;
+    setJobs(next);
+    return next;
+  }, [sessionId]);
 
   const load = useCallback(async () => {
-    const [{ data: s }, { data: sh }] = await Promise.all([
+    const [{ data: s }, { data: sh }, j] = await Promise.all([
       supabase.from("check_sessions").select("*").eq("id", sessionId).single(),
       supabase.from("check_sheets").select("*").eq("session_id", sessionId).order("roll_no", { nullsFirst: false }).order("created_at"),
+      readJobs(),
     ]);
     setSession(s as CheckSession);
-    setSheets(unstick((sh || []) as CheckSheet[], inFlight.current));
+    setSheets(unstick((sh || []) as CheckSheet[], j));
     setLoading(false);
-  }, [sessionId]);
+  }, [sessionId, readJobs]);
 
   useEffect(() => { load(); }, [load]);
 
-  // a copy that gets stuck while the page is open (checked from another tab/device) is released too
-  useEffect(() => {
-    const t = setInterval(() => setSheets(prev => unstick(prev, inFlight.current)), 60_000);
-    return () => clearInterval(t);
-  }, []);
-
-  // Copies "checking" that this tab is not waiting on (started on another device, or before a reload) are
-  // re-read until they finish, so the waiting screen turns into the leaderboard on its own.
+  /** Re-reads what the server may have changed: the scheme while it is not ready, and the copies being checked. */
   const sheetsRef = useRef<CheckSheet[]>([]);
   useEffect(() => { sheetsRef.current = sheets; }, [sheets]);
+  const refresh = useCallback(async () => {
+    const schemePending = sessionRef.current?.rubric_status !== "ready";
+    const ids = sheetsRef.current.filter(s => s.status === "checking").map(s => s.id);
+    const [sRes, shRes, j] = await Promise.all([
+      schemePending
+        ? supabase.from("check_sessions").select("rubric,rubric_status,rubric_error,total_marks").eq("id", sessionId).maybeSingle()
+        : Promise.resolve({ data: null }),
+      ids.length ? supabase.from("check_sheets").select("*").in("id", ids) : Promise.resolve({ data: null }),
+      readJobs(),
+    ]);
+    if (sRes.data) setSession(prev => prev && { ...prev, ...(sRes.data as Partial<CheckSession>) });
+    const fresh = new Map(((shRes.data || []) as CheckSheet[]).map(d => [d.id, d]));
+    // only copies still "checking" here are replaced: a copy open in the camera keeps its local pages
+    setSheets(prev => unstick(prev.map(s => s.status === "checking" && fresh.has(s.id) ? fresh.get(s.id)! : s), j));
+  }, [sessionId, readJobs]);
+
+  /** Copies sent for checking that the server is working on now (not held by the daily limit). */
+  const activeWaiting = sheets.filter(s => s.status === "checking" && jobs?.copies.get(s.id)?.state !== "blocked_quota").length;
   const anyChecking = sheets.some(s => s.status === "checking");
+  const schemeBuilding = session?.rubric_status === "building";
+  const pollEvery = activeWaiting > 0 || schemeBuilding ? POLL_MS : anyChecking ? POLL_SLOW_MS : null;
   useEffect(() => {
-    if (!anyChecking) return;
-    const t = setInterval(async () => {
-      const ids = sheetsRef.current.filter(s => s.status === "checking" && !inFlight.current.has(s.id)).map(s => s.id);
-      if (!ids.length) return;
-      const { data } = await supabase.from("check_sheets").select("*").in("id", ids);
-      if (!data?.length) return;
-      const fresh = new Map((data as CheckSheet[]).map(d => [d.id, d]));
-      setSheets(prev => unstick(prev.map(s =>
-        s.status === "checking" && !inFlight.current.has(s.id) && fresh.has(s.id) ? fresh.get(s.id)! : s), inFlight.current));
-    }, POLL_MS);
-    return () => clearInterval(t);
-  }, [anyChecking]);
+    if (!pollEvery) return;
+    const tick = () => { if (!document.hidden) void refresh(); };
+    const t = setInterval(tick, pollEvery);
+    // back on the tab (phone unlocked, other app closed): read at once instead of waiting for the next tick
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+  }, [pollEvery, refresh]);
 
   useEffect(() => {
     if (startWithPicker && usePicker && !loading && !autoPicked.current) {
@@ -162,54 +201,28 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const patchSheet = (id: string, fields: Partial<CheckSheet>) =>
     setSheets(prev => prev.map(s => s.id === id ? { ...s, ...fields } : s));
 
-  /* ── Background check queue (3 parallel). Each copy = one backend request. ── */
-  const queue = useRef<string[]>([]);
-  const running = useRef(0);
-  /** copies waiting in the queue (not started yet) — state, so the "being checked" screen counts them */
-  const [queued, setQueued] = useState<string[]>([]);
-  const pump = useCallback(() => {
-    while (running.current < PARALLEL && queue.current.length) {
-      const id = queue.current.shift()!;
-      running.current++;
-      inFlight.current.add(id);
-      patchSheet(id, { status: "checking", error: null });
-      checkSheet(id)
-        .then(({ sheet }) => patchSheet(id, sheet))
-        .catch((e: Error) => {
-          patchSheet(id, { status: "failed", error: humanError(e) });
-          if (/daily limit|session expired/i.test(e.message)) { queue.current = []; toast.error(e.message); }
-        })
-        .finally(() => { running.current--; inFlight.current.delete(id); pump(); });
+  /** Sends copies to the server queue. They show "checking" at once; on an error they go back as they were. */
+  const enqueue = useCallback(async (ids: string[]) => {
+    if (!ids.length) return;
+    const before = new Map(sheetsRef.current.filter(s => ids.includes(s.id)).map(s => [s.id, s]));
+    const now = new Date().toISOString();   // fresh updated_at: a just-queued copy is never "stuck"
+    setSheets(prev => prev.map(s => before.has(s.id) ? { ...s, status: "checking", error: null, updated_at: now } : s));
+    try {
+      await enqueueChecks(ids);
+      void refresh();
+    } catch (e) {
+      setSheets(prev => prev.map(s => before.has(s.id) && s.status === "checking" ? before.get(s.id)! : s));
+      toast.error(humanError(e));
     }
-    setQueued([...queue.current]);
-  }, []);
-  // Closing / reloading the tab while copies are queued or checking stops the queue (it runs in this
-  // page) — ask first. Browsers show their own text; the message is for those that still use it.
-  useEffect(() => {
-    const warn = (e: BeforeUnloadEvent) => {
-      if (running.current === 0 && queue.current.length === 0) return;
-      const msg = "Copies check ho rahi hain, page band karne se checking ruk jayegi.";
-      e.preventDefault();
-      e.returnValue = msg;
-      return msg;
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, []);
-
-  const enqueue = useCallback((ids: string[]) => {
-    const fresh = ids.filter(id => !queue.current.includes(id));
-    queue.current.push(...fresh);
-    pump();
-  }, [pump]);
+  }, [refresh]);
 
   async function retryRubric() {
     setRubricBusy(true);
     setSession(s => s && { ...s, rubric_status: "building", rubric_error: null });
     try {
-      const r = await buildRubric(sessionId, true);
-      setSession(s => s && { ...s, rubric: r.full_rubric, rubric_status: "ready", rubric_error: null, total_marks: r.rubric.total_marks });
-    } catch (e: any) {
+      await requestRubric(sessionId, true);
+      await load();   // copies that failed only for the scheme are queued again: read them too
+    } catch (e) {
       setSession(s => s && { ...s, rubric_status: "failed", rubric_error: humanError(e) }); // banner only, no toast
     }
     setRubricBusy(false);
@@ -296,8 +309,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       : filter === "review" ? s.status === "checked"
       : s.status === "approved");
 
-  /** Copies sent for checking without a result yet: running now, or waiting in this tab's queue. */
-  const waiting = sheets.filter(s => s.status === "checking" || queued.includes(s.id)).length;
+  /** Copies sent for checking that the server is working on (activeWaiting) or holds until tomorrow (daily limit). */
+  const waiting = activeWaiting;
+  const quotaHeld = sheets.filter(s => s.status === "checking" && jobs?.copies.get(s.id)?.state === "blocked_quota").length;
   const scored = sheets.filter(s => (s.status === "checked" || s.status === "approved") && sheetTotal(s) != null).length;
   const phase: "setup" | "checking" | "results" = waiting > 0 ? "checking" : scored > 0 ? "results" : "setup";
   const failedCount = sheets.filter(s => s.status === "failed").length;
@@ -333,10 +347,27 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
   const open = sheets.find(s => s.id === openId) || null;
   const openIndex = open ? sheets.findIndex(s => s.id === open.id) : -1;
-  /** "Done" on a copy goes to the next student who still has no copy (or back to this screen). */
+  /** "Done" on a copy goes to the next student who still has no copy; with nobody left, an individual teacher
+   *  gets the "add student" form (add → photograph → Done → add the next one), others go back to this screen. */
   const nextCopy = open ? nextWithoutCopy(openIndex) : undefined;
+  const canAddByName = !scope.loading && !inInstitute;
   const rubricReady = session.rubric_status === "ready" && !!session.rubric;
-  const rubricWorking = rubricBusy || session.rubric_status === "building";
+  /** "building" with no scheme job on the server = left over from the old in-browser way: nothing will finish it */
+  const rubricStale = session.rubric_status === "building" && !rubricBusy && !!jobs && !jobs.rubric;
+  const rubricWorking = rubricBusy || (session.rubric_status === "building" && !rubricStale);
+
+  /** What a copy that is "checking" is waiting for, in a few words (list row) and a sentence (open copy). */
+  const checkingState = (s: CheckSheet): { label: string; note: string; held: boolean } => {
+    const job = jobs?.copies.get(s.id);
+    if (job?.state === "blocked_quota") return { label: "Checks tomorrow", held: true,
+      note: job.error || "Today's AI check limit is reached. This copy is checked tomorrow, on its own." };
+    if (!rubricReady) return { label: "Waiting for scheme", held: false,
+      note: "Waiting for the marking scheme. This copy is checked as soon as it is ready — you can close this page." };
+    if (job?.state === "failed_retryable") return { label: "Retrying…", held: false,
+      note: "The first try did not finish. The server is trying again — you can close this page." };
+    return { label: "Checking…", held: false,
+      note: "Being checked on the server. Move on to the next student, or close this page — it keeps going." };
+  };
 
   const filters = [["all", "All", counts.total], ["todo", "To upload", counts.todo + counts.uploaded], ["review", "To review", counts.review], ["done", "Approved", counts.done]] as [Filter, string, number][];
   const stats = [
@@ -353,11 +384,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const schemeStatus = session.rubric_status === "failed" && !rubricBusy ? (
     <p className="flex items-start gap-2 text-sm font-semibold leading-5 text-red-700"><AlertTriangle size={17} className="mt-px shrink-0" aria-hidden="true" /> Marking scheme failed</p>
   ) : rubricReady ? (
-    <p className="flex items-start gap-2 text-sm font-semibold leading-5 text-emerald-700"><CheckCircle2 size={17} className="mt-px shrink-0" aria-hidden="true" /> {session.rubric!.total_questions} questions · marking scheme ready</p>
+    <p className="flex items-start gap-2 text-sm font-semibold leading-5 text-emerald-700"><CheckCircle2 size={17} className="mt-px shrink-0" aria-hidden="true" /> {session.rubric!.total_questions} question{session.rubric!.total_questions === 1 ? "" : "s"} · marking scheme ready</p>
   ) : (
     <p className="flex items-start gap-2 text-sm font-semibold leading-5 text-gray-600" aria-live="polite">
       {rubricWorking ? <Loader2 size={17} className="mt-px shrink-0 animate-spin" aria-hidden="true" /> : <ClipboardList size={17} className="mt-px shrink-0" aria-hidden="true" />}
-      {rubricWorking ? "Preparing the marking scheme…" : "Marking scheme not ready yet"}
+      {rubricWorking ? "Preparing the marking scheme in the background" : "Marking scheme not ready yet"}
     </p>
   );
 
@@ -373,11 +404,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       <div className="ck-panel rounded-2xl p-4 sm:p-5">
         <p className="flex items-center gap-2 text-sm font-semibold leading-5 text-gray-800" aria-live="polite">
           {rubricWorking ? <Loader2 size={16} className="shrink-0 animate-spin text-gray-500" aria-hidden="true" /> : <ClipboardList size={16} className="shrink-0 text-gray-500" aria-hidden="true" />}
-          Marking scheme not ready yet.
+          {rubricWorking ? "Preparing the marking scheme…" : "Marking scheme not ready yet."}
         </p>
-        <button disabled={rubricBusy} onClick={retryRubric} className={`ck-btn ck-btn-primary mt-3 min-h-[46px] w-full px-4 text-sm ${rubricBusy ? "ck-btn--busy" : ""}`}>
-          {rubricBusy ? "Preparing…" : "Prepare"}
-        </button>
+        {rubricWorking ? (
+          <p className="mt-1.5 text-[13px] leading-5 text-gray-600">
+            This runs on the server and can take a few minutes. Add students and photograph copies meanwhile — they are checked as soon as it is ready, even if you close this page.
+          </p>
+        ) : (
+          <button onClick={retryRubric} className="ck-btn ck-btn-primary mt-3 min-h-[46px] w-full px-4 text-sm">Prepare</button>
+        )}
       </div>
     ) : (
       /* Ready: the questions as a checklist (like a list of outcomes), the full points behind "Show" */
@@ -421,7 +456,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const studentRow = (s: CheckSheet) => {
     const review = s.status === "checked" ? (s.ai_result?.needs_review_count || 0) : 0;
     const scored = s.status === "checked" || s.status === "approved";
-    const accent = s.status === "failed" ? "ck-card--fail" : review ? "ck-card--warn" : s.status === "checking" ? "ck-card--busy" : "";
+    const wait = s.status === "checking" ? checkingState(s) : null;
+    const accent = s.status === "failed" ? "ck-card--fail" : review || wait?.held ? "ck-card--warn" : wait ? "ck-card--busy" : "";
     return (
       <li key={s.id}>
         <button onClick={() => setOpenId(s.id)} className={`ck-card ${accent} flex min-h-[70px] w-full items-center gap-3 px-3.5 py-3 text-left sm:px-4`}>
@@ -429,11 +465,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             {blind ? sheets.findIndex(x => x.id === s.id) + 1 : s.roll_no || (s.student_name[0] || "?").toUpperCase()}
           </span>
           <span className="min-w-0 flex-1">
-            <span className={`ck-eyebrow flex items-center gap-1.5 truncate ${STATUS[s.status].tone}`}>
-              {s.status === "checking"
+            <span className={`ck-eyebrow flex items-center gap-1.5 truncate ${wait?.held ? "text-amber-700" : STATUS[s.status].tone}`}>
+              {wait && !wait.held
                 ? <Loader2 size={11} className="shrink-0 animate-spin" aria-hidden="true" />
-                : <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS[s.status].dot}`} />}
-              {STATUS[s.status].label}
+                : <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${wait?.held ? "bg-amber-500" : STATUS[s.status].dot}`} />}
+              {wait ? wait.label : STATUS[s.status].label}
               <span className="text-gray-400">· {s.pages.length ? `${s.pages.length} page${s.pages.length > 1 ? "s" : ""}` : "no pages"}</span>
             </span>
             <span className="mt-0.5 block truncate text-[15px] font-semibold text-gray-900" title={blind ? undefined : s.student_name}>{nameOf(s)}</span>
@@ -469,6 +505,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   );
 
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const copies = (n: number) => n === 1 ? "1 copy" : `${n} copies`;
   const meta = [session.class_grade && `Class ${session.class_grade}`, session.subject, session.total_marks && `${session.total_marks} marks`].filter(Boolean).join(" · ");
 
   return (
@@ -522,9 +559,13 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             <span aria-hidden="true" className="ck-num h-14 w-14 text-gray-800">
               <Loader2 size={26} className="animate-spin" />
             </span>
-            <h3 className="mt-4 text-lg font-extrabold tracking-tight text-gray-900 sm:text-xl">The papers are being checked…</h3>
+            <h3 className="mt-4 text-lg font-extrabold tracking-tight text-gray-900 sm:text-xl">
+              {rubricReady ? "The papers are being checked…" : "Preparing the marking scheme…"}
+            </h3>
             <p className="mt-1.5 max-w-sm text-sm leading-6 text-gray-600">
-              <span className="font-bold tabular-nums text-gray-900">{scored} of {scored + waiting}</span> checked. The leaderboard with scores shows up here when all are done.
+              {rubricReady
+                ? <><span className="font-bold tabular-nums text-gray-900">{scored} of {scored + waiting}</span> checked. The leaderboard with scores shows up here when all are done.</>
+                : <><span className="font-bold tabular-nums text-gray-900">{copies(waiting)}</span> will be checked as soon as it is ready.</>}
             </p>
             <div className="ck-bar ck-bar--ink mt-5 h-2 w-full max-w-xs" aria-hidden="true">
               <span style={{ "--p": scored / (scored + waiting) } as React.CSSProperties} />
@@ -534,7 +575,12 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
                 <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> {failedCount} {failedCount > 1 ? "papers" : "paper"} could not be checked. You can retry once this finishes.
               </p>
             )}
-            <p className="mt-4 text-xs font-medium text-gray-500">Keep this page open until checking finishes.</p>
+            {quotaHeld > 0 && (
+              <p className="mt-4 flex items-start gap-1.5 text-left text-xs font-semibold leading-5 text-amber-800">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> Today's AI check limit is reached: {copies(quotaHeld)} will be checked tomorrow, on their own.
+              </p>
+            )}
+            <p className="mt-4 text-xs font-medium text-gray-500">You can close this page — checking continues on the server. Come back any time for the scores.</p>
           </section>
           {adding && addStudentForm}
         </div>
@@ -634,7 +680,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             <div className="px-1">{schemeStatus}</div>
             <div className="hidden flex-col gap-2 lg:flex">
               {counts.uploaded > 0 ? (
-                <button disabled={!rubricReady} onClick={() => enqueue(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
+                <button onClick={() => enqueue(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
                   className="ck-btn ck-btn-primary min-h-[50px] w-full px-4 text-[15px]">
                   <ScanSearch size={17} aria-hidden="true" /> Check {counts.uploaded} uploaded
                 </button>
@@ -645,7 +691,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
                 </button>
               ) : null}
               {counts.uploaded > 0 && !rubricReady && (
-                <p className="px-1 text-xs font-medium text-gray-600">Checking starts once the marking scheme is ready.</p>
+                <p className="px-1 text-xs font-medium text-gray-600">Copies sent now wait for the marking scheme and are checked as soon as it is ready.</p>
               )}
               {counts.clean > 0 && (
                 <button onClick={approveAllClean} className="ck-btn ck-btn-success min-h-[50px] w-full px-4 text-[15px]">
@@ -661,7 +707,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           </div>
           {/* Progress: under the actions on desktop, under the class list on phones (so the list stays near the top) */}
           <div className="order-4">
-            <CheckSteps step={currentStep(rubricReady, sheets)}>
+            <CheckSteps step={currentStep(rubricReady || rubricWorking, sheets)}>
               <div className="mt-3 grid grid-cols-4 gap-1.5">
                 {stats.map(x => (
                   <div key={x.l} className="ck-tint rounded-xl px-1 py-2 text-center">
@@ -721,11 +767,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           <div className="ck-dock ck-dock--float ck-blur flex w-full flex-col gap-2 p-3 sm:w-auto sm:max-w-full sm:flex-row sm:items-center sm:p-2.5"
             style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
             {counts.uploaded > 0 && !rubricReady && (
-              <p className="text-center text-xs font-medium text-gray-600 sm:max-w-[18rem] sm:pl-3 sm:text-left sm:text-[13px]">Checking starts once the marking scheme is ready.</p>
+              <p className="text-center text-xs font-medium text-gray-600 sm:max-w-[18rem] sm:pl-3 sm:text-left sm:text-[13px]">They wait for the marking scheme, then get checked.</p>
             )}
             <div className="flex gap-2">
               {counts.uploaded > 0 && (
-                <button disabled={!rubricReady} onClick={() => enqueue(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
+                <button onClick={() => enqueue(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
                   className="ck-btn ck-btn-primary min-h-[52px] flex-1 whitespace-nowrap px-3 text-sm sm:min-w-[220px] sm:px-5">
                   <ScanSearch size={16} aria-hidden="true" /> Check {counts.uploaded} uploaded
                 </button>
@@ -781,14 +827,16 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           blind={blind}
           session={session}
           userId={user.id}
-          canCheck={rubricReady}
+          checkingNote={open.status === "checking" ? checkingState(open).note : ""}
           position={`${openIndex + 1} / ${sheets.length}`}
           onClose={() => setOpenId(null)}
           onPrev={openIndex > 0 ? () => setOpenId(sheets[openIndex - 1].id) : undefined}
           onNext={openIndex < sheets.length - 1 ? () => setOpenId(sheets[openIndex + 1].id) : undefined}
-          onNextCopy={nextCopy ? () => setOpenId(nextCopy.id) : undefined}
+          onNextCopy={nextCopy ? () => setOpenId(nextCopy.id)
+            : canAddByName ? () => { setOpenId(null); setAdding(true); } : undefined}
+          nextIsNew={!nextCopy && canAddByName}
           onChange={fields => patchSheet(open.id, fields)}
-          onCheck={() => enqueue([open.id])}
+          onCheck={() => void enqueue([open.id])}
           onDeleted={() => { setSheets(prev => prev.filter(s => s.id !== open.id)); setOpenId(null); }}
         />
       )}
@@ -902,11 +950,16 @@ function SchemeList({ session }: { session: CheckSession }) {
 }
 
 /* ── One student's copy: camera → pages → check → review → approve ── */
-function StudentCopy({ sheet, displayName, blind, session, userId, canCheck, position, onClose, onPrev, onNext, onNextCopy, onChange, onCheck, onDeleted }: {
-  sheet: CheckSheet; displayName: string; blind: boolean; session: CheckSession; userId: string; canCheck: boolean; position: string;
+function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onDeleted }: {
+  sheet: CheckSheet; displayName: string; blind: boolean; session: CheckSession; userId: string;
+  /** while "checking": what the copy waits for (scheme / server / daily limit) */
+  checkingNote: string;
+  position: string;
   onClose: () => void; onPrev?: () => void; onNext?: () => void;
-  /** after "Done": the next student who has no copy yet (none → back to the "being checked" screen) */
+  /** after "Done": the next student who has no copy yet, or the "add student" form (nextIsNew);
+   *  none → back to the class screen */
   onNextCopy?: () => void;
+  nextIsNew?: boolean;
   onChange: (f: Partial<CheckSheet>) => void; onCheck: () => void; onDeleted: () => void;
 }) {
   const cam = useRef<HTMLInputElement>(null);
@@ -992,10 +1045,10 @@ function StudentCopy({ sheet, displayName, blind, session, userId, canCheck, pos
     onChange({ pages, status });
   }
 
+  /** Queues this copy on the server (it waits there for the marking scheme if needed) and moves on. */
   function doneAndNext() {
     if (!sheet.pages.length) return toast.error("Take at least one photo of the copy.");
-    if (!canCheck) toast.info("Saved. Checking starts once the marking scheme is ready.");
-    else onCheck();
+    onCheck();
     if (onNextCopy) onNextCopy(); else onClose();
   }
 
@@ -1164,7 +1217,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, canCheck, pos
           {sheet.status === "checking" && (
             <div className="flex items-center gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm leading-5 text-sky-900" role="status">
               <Loader2 size={20} className="shrink-0 animate-spin text-sky-600" aria-hidden="true" />
-              AI is checking this copy… you can move to the next student.
+              {checkingNote}
             </div>
           )}
           {sheet.status === "failed" && (
@@ -1176,7 +1229,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, canCheck, pos
           {!r && (sheet.status === "pending" || sheet.status === "uploaded") && (
             <div className="hidden rounded-2xl border border-dashed border-gray-300 bg-white/60 p-6 text-center text-sm leading-6 text-gray-600 md:block">
               <ScanSearch size={22} className="mx-auto mb-2 text-gray-400" aria-hidden="true" />
-              The AI's marks will show here. Checking starts when you tap Done.
+              The AI's marks will show here. Tap Done — the copy is checked on the server.
             </div>
           )}
 
@@ -1251,7 +1304,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, canCheck, pos
             <button onClick={doneAndNext} disabled={locked || uploading > 0 || sheet.pages.length === 0}
               className={`ck-btn ck-btn-primary min-h-[52px] w-full rounded-2xl px-6 text-sm md:w-auto md:min-w-[320px] ${uploading > 0 || locked ? "ck-btn--busy" : ""}`}>
               {(uploading > 0 || locked) && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
-              {uploading > 0 ? "Uploading…" : sheet.status === "uploaded" || sheet.status === "pending" ? `Done — check this copy${onNextCopy ? " & next" : ""}` : "Checking…"}
+              {uploading > 0 ? "Uploading…" : sheet.status === "uploaded" || sheet.status === "pending"
+                ? `Done — check this copy${onNextCopy ? (nextIsNew ? " & add next student" : " & next") : ""}` : "Checking…"}
             </button>
           )}
         </div>

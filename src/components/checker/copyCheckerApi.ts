@@ -1,6 +1,7 @@
 // src/components/checker/copyCheckerApi.ts
 // Data + calls for "Check Copies". Rows: check_sessions / check_sheets (owner-only RLS, migration 12).
-// Files: private bucket "answer-sheets" under <teacher uid>/<session>/… . AI work: backend /copy-checker.
+// Files: private bucket "answer-sheets" under <teacher uid>/<session>/… . AI work: the server queue
+// (check_jobs, migration 46) builds the marking scheme and checks copies, even with this page closed.
 
 import { supabase } from "@/lib/supabaseClient";
 import { compressImage } from "@/lib/imageCompress";
@@ -46,11 +47,66 @@ const request = (method: "POST" | "PATCH", path: string, body?: unknown) => chec
 
 const post = (path: string, body?: unknown) => request("POST", path, body);
 
-export const buildRubric = (sessionId: string, force = false) =>
+/** Old direct calls: the browser waits for the result. Used only while the server has no migration 46. */
+const buildRubric = (sessionId: string, force = false) =>
   post(`/sessions/${sessionId}/rubric`, { force }) as Promise<{ rubric: { status: string; total_marks: number }; full_rubric: Rubric }>;
-
-export const checkSheet = (sheetId: string) =>
+const checkSheet = (sheetId: string) =>
   post(`/sheets/${sheetId}/check`) as Promise<{ sheet: CheckSheet }>;
+
+/** PostgREST: the function is not in the schema cache (migration 46 not run yet). */
+const missingRpc = (e: { code?: string; message?: string } | null) =>
+  !!e && (e.code === "PGRST202" || /could not find the function/i.test(e.message || ""));
+
+/** Queues the marking scheme of a check on the server (migration 46) and returns at once: the worker builds
+ *  it even if this page is closed. "ready" = it already was. Without 46: the old call, which waits. */
+export async function requestRubric(sessionId: string, force = false): Promise<{ status: "ready" | "building" }> {
+  const { data, error } = await supabase.rpc("request_check_rubric", { p_session_id: sessionId, p_force: force });
+  if (missingRpc(error)) {
+    await buildRubric(sessionId, force);
+    return { status: "ready" };
+  }
+  if (error) throw new Error(humanError(error));
+  return data as { status: "ready" | "building" };
+}
+
+/** Queues copies for checking on the server (one job each, max 200 a call). A copy whose marking scheme is
+ *  not ready waits for it there. Without migration 46: this tab checks them the old way, 3 at a time. */
+export async function enqueueChecks(sheetIds: string[]): Promise<{ queued: number }> {
+  if (!sheetIds.length) return { queued: 0 };
+  const { data, error } = await supabase.rpc("enqueue_check_sheets", { p_sheet_ids: sheetIds });
+  if (missingRpc(error)) {
+    legacyCheck(sheetIds);
+    return { queued: sheetIds.length };
+  }
+  if (error) throw new Error(humanError(error));
+  return data as { queued: number };
+}
+
+/** The backend writes the result (or the error) on the copy row; the page reads it from there. */
+function legacyCheck(ids: string[]) {
+  const queue = [...ids];
+  const worker = async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) {
+      await checkSheet(id).catch(e => console.warn("[checker] copy check failed", id, humanError(e)));
+    }
+  };
+  for (let i = 0; i < Math.min(3, queue.length); i++) void worker();
+}
+
+/** Server queue rows of one check (teachers may read their own jobs, migration 18). */
+export interface CheckJob {
+  sheet_id: string | null;
+  state: "queued" | "running" | "done" | "failed" | "blocked_quota" | "cancelled" | "paused" | "failed_retryable";
+  error: string | null;
+  idempotency_key: string;
+}
+/** The copy jobs (copy:<sheet>) and the marking-scheme job (srubric:<session>) of a check. null = could not read. */
+export async function sessionJobs(sessionId: string): Promise<CheckJob[] | null> {
+  const { data, error } = await supabase.from("check_jobs")
+    .select("sheet_id,state,error,idempotency_key").eq("session_id", sessionId).limit(1000);
+  if (error) return null;
+  return (data as CheckJob[]).filter(j => j.idempotency_key.startsWith("copy:") || j.idempotency_key.startsWith("srubric:"));
+}
 
 /** Teacher sets one question's marks (AI marks are kept for comparison; every change is audit-logged). */
 export const overrideMarks = (sheetId: string, qNo: string, marks: number, note?: string) =>
