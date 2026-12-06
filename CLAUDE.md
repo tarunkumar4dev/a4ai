@@ -647,6 +647,26 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - Known after v2: question-wise data isn't refetched by Refresh (re-open the tab); Students list renders 50 rows at a
   time; still not checked with a real teacher login.
 
+- [x] Check Copies on the server queue (6 Dec, branch testchecker/ui, uncommitted; backend worktree
+  /home/deepin/RAG-check-copies-bg branch feat/check-copies-background, uncommitted). Before: the browser waited 1-3 min
+  for the marking scheme and checked copies itself (3 parallel) → closing the tab stopped everything. Now both are
+  check_jobs rows run by the same worker as assignment-link copies. `46_check_copies_background.sql` (+ rollback, NOT
+  applied): request_check_rubric(session, force) → job `srubric:<session>`; enqueue_check_sheets(ids ≤ 200) → job
+  `copy:<sheet>` each; a copy waits for its scheme without using retries; scheme failure fails its copies (KEY_MISSING),
+  Retry on the scheme reopens them; trigger check_jobs_direct_sync shows sweep-failed jobs on the copy / session.
+  Backend: job_worker `_session_rubric_job` (test source = saved answers, no AI) / `_direct_copy` (one call, ≤ 30 pages,
+  files only from `<teacher>/<session>/sheets/<sheet>/`), job_store `COPY_JOB_SQL` (daily limit counts direct copies),
+  chain kick when a run is out of time. 12 integration tests (`tests/integration/test_check_copies_pg.py`).
+  Frontend: copyCheckerApi requestRubric / enqueueChecks (fall back to the old blocking calls on PGRST202, i.e. without
+  46) + sessionJobs; NewCheckSession no longer waits for the scheme; CheckSessionView has no browser queue / beforeunload
+  — polls session + checking copies + check_jobs every 5 s (60 s when only daily-limit copies are left), copies can be
+  sent before the scheme is ready, "Checks tomorrow" for blocked_quota, Done with nobody left → add-student form
+  (individual teachers), "checking" without a server job for 6 min → failed + Retry. e2e `tests/e2e/check-copies.spec.ts` (5).
+- [ ] Deploy order: run 46 + VERIFY on live → merge/deploy backend feat/check-copies-background → deploy frontend.
+  (Frontend first also works — it falls back to the old in-browser checking until 46 exists.)
+- Known after the server queue: a direct copy is graded in one AI call (no chunking like assignment copies); the
+  daily-limit message comes from the worker (job.error); FloatingMic overlaps the bottom dock on phones (pre-existing).
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

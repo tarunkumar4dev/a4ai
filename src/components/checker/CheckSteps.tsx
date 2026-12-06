@@ -11,14 +11,15 @@ const STEPS = ["Marking scheme", "Students", "Copies", "Review & approve"];
 const HINT: Record<number, string> = {
   1: "Prepare the marking scheme first — every copy is checked against it.",
   2: "Add the students whose copies you will check.",
-  3: "Open a student and photograph their copy. Checking starts when you tap Done.",
+  3: "Open a student, photograph their copy and tap Done. It is checked on the server, even if you close this page.",
   4: "Look at answers marked Review, change marks if needed, then approve.",
   5: "All copies approved. Export the results or look at the class analytics.",
 };
 
-/** 1-4 = current step, 5 = everything done. */
-export function currentStep(rubricReady: boolean, sheets: CheckSheet[]): number {
-  if (!rubricReady) return 1;
+/** 1-4 = current step, 5 = everything done. `schemeOk` = ready or being prepared on the server (copies can be
+ *  added meanwhile, so it does not hold the teacher at step 1). */
+export function currentStep(schemeOk: boolean, sheets: CheckSheet[]): number {
+  if (!schemeOk) return 1;
   if (!sheets.length) return 2;
   if (!sheets.some(s => s.status === "checked" || s.status === "approved")) return 3;
   if (sheets.every(s => s.status === "approved")) return 5;
