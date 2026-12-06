@@ -648,7 +648,7 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   time; still not checked with a real teacher login.
 
 - [x] Check Copies on the server queue (6 Dec, branch testchecker/ui, uncommitted; backend worktree
-  /home/deepin/RAG-check-copies-bg branch feat/check-copies-background, uncommitted). Before: the browser waited 1-3 min
+  /home/deepin/RAG branch testchecker/ui off origin/main 5ee80dc, uncommitted). Before: the browser waited 1-3 min
   for the marking scheme and checked copies itself (3 parallel) → closing the tab stopped everything. Now both are
   check_jobs rows run by the same worker as assignment-link copies. `46_check_copies_background.sql` (+ rollback, NOT
   applied): request_check_rubric(session, force) → job `srubric:<session>`; enqueue_check_sheets(ids ≤ 200) → job
@@ -662,10 +662,40 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   — polls session + checking copies + check_jobs every 5 s (60 s when only daily-limit copies are left), copies can be
   sent before the scheme is ready, "Checks tomorrow" for blocked_quota, Done with nobody left → add-student form
   (individual teachers), "checking" without a server job for 6 min → failed + Retry. e2e `tests/e2e/check-copies.spec.ts` (5).
-- [ ] Deploy order: run 46 + VERIFY on live → merge/deploy backend feat/check-copies-background → deploy frontend.
+- [ ] Deploy order: run 46 + VERIFY on live → merge/deploy backend testchecker/ui (RAG) → deploy frontend.
   (Frontend first also works — it falls back to the old in-browser checking until 46 exists.)
+- [x] Check Copies actions (6 Dec, same branch, uncommitted, no migration — owner RLS of 12 already allows these):
+  `ActionsMenu.tsx` (⋯ menu) + `useEditDialog.tsx` (form in AlertDialog). List of checks: ⋯ Rename / Delete (Delete hidden
+  for assignment-link checks). Open check: ✎ next to the title, ⋯ Rename / Retry N failed / Export (phones) / Delete,
+  "Retry N failed" button (side column / phone dock; not while the scheme itself failed). Student row + leaderboard row:
+  ⋯ Edit name & roll no / Check this copy / Check again (confirm: replaces marks, one more AI check) / Retry /
+  Mark as not approved (status checked, final_marks + approved_at null) / Remove. Open copy: tap the name to edit,
+  buttons Edit name / Check again / Mark as not approved / Remove student. deleteCheckSession deletes the row first
+  (sheets + jobs cascade), then the photos (removeFiles in chunks of 500). e2e check-copies.spec.ts now 10.
+- [x] Check Copies: final marks + grace (6 Dec, same branch, uncommitted). "Mark as not approved", Approve / Approve all,
+  ✎ per question (overrideMarks) and the Final-marks box are GONE: the AI's marks can't be edited. `47_check_copies_final_grace.sql`
+  (+ rollback, NOT applied): check_sheets.grace_marks (0-100, half steps); trigger check_sheets_final on direct copies
+  (submission_id null): checked + ai_result → approved at once, final_marks = AI marks (ai_result.teacher_total ?? ai_marks)
+  + grace, grace that takes the total above max_marks = error 22023 for the app (a re-check lowers it instead); backfill
+  checked → approved. Assignment-link copies untouched. 46 edited: enqueue_check_sheets also accepts approved copies
+  (Check again). Frontend: checkerExport isChecked / graceOf / baseTotal / sheetTotal / marksText ("27+2*", shown on the
+  leaderboard, the copy, the marked PDF, toasts; Excel has Marks + Grace Marks + Total columns); ⋯ Give / Change grace
+  marks (setGraceMarks → server returns final_marks), ⋯ Download checked copy (only checked copies with page images);
+  leaderboard + Add student come before the marking scheme (phones: scheme card order-6; failed / building scheme
+  under the list). copyCheckerApi.removeSheetOutputs also deletes a copy's norm/ + rendered/ files on Remove / Delete.
+  Backend worktree tests updated for 47 (+2 grace tests). e2e check-copies.spec.ts 13, vitest 702.
+- [ ] Run 46 → 47 (+ both VERIFY blocks) on live before/with the backend deploy. Without 47: grace can't be saved
+  (friendly error), copies stay 'checked' in the DB, so Teacher / Institute Analytics (approved + final_marks) miss them.
 - Known after the server queue: a direct copy is graded in one AI call (no chunking like assignment copies); the
   daily-limit message comes from the worker (job.error); FloatingMic overlaps the bottom dock on phones (pre-existing).
+- [x] Check Copies: big PDF auto-compress (6 Dec, same branch, uncommitted; frontend only — no migration, no backend change).
+  A PDF over 15 MB (answer-sheets bucket limit) is rebuilt in the browser before upload: `src/lib/pdfCompress.ts` (pdf.js draws
+  each page at 150 dpi, long edge ≤ 2000 px = the backend's preprocess.py; JPEG q .8, stepped down per page to fit a 14 MB
+  budget; jsPDF keeps page sizes + order). `prepareUpload` in copyCheckerApi (copy: max 30 pages, paper/key: max 60);
+  NewCheckSession prepares the files BEFORE it creates the check. A typed PDF loses its text layer (pages become images).
+  Not on the backend on purpose: Vercel takes ≤ 4.5 MB request bodies and the original would still have to be uploaded.
+  Tests: pdfCompress.test.ts (13), e2e "a PDF over 15 MB is compressed…" (23.3 MB → 0.7 MB; RAG normalize_sources reads it).
+  Known: the student upload link (/s/:token, 10 MB limit) still refuses big PDFs instead of compressing them.
 
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.

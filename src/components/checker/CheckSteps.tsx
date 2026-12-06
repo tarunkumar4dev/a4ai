@@ -1,19 +1,20 @@
 // src/components/checker/CheckSteps.tsx
-// "Where am I?" for a check: 1 Marking scheme → 2 Students → 3 Copies → 4 Review & approve.
+// "Where am I?" for a check: 1 Marking scheme → 2 Students → 3 Copies → 4 Results (checked = final, no approval).
 // The current step is derived from the data, so a new teacher always sees what to do next.
 
 import React from "react";
 import { Check } from "lucide-react";
 import type { CheckSheet } from "./copyCheckerApi";
+import { isChecked } from "./checkerExport";
 
-const STEPS = ["Marking scheme", "Students", "Copies", "Review & approve"];
+const STEPS = ["Marking scheme", "Students", "Copies", "Results"];
 
 const HINT: Record<number, string> = {
   1: "Prepare the marking scheme first — every copy is checked against it.",
   2: "Add the students whose copies you will check.",
   3: "Open a student, photograph their copy and tap Done. It is checked on the server, even if you close this page.",
-  4: "Look at answers marked Review, change marks if needed, then approve.",
-  5: "All copies approved. Export the results or look at the class analytics.",
+  4: "Scores show up as copies are checked. Add grace marks where you want, or check a copy again.",
+  5: "Every copy is checked. Export the results or look at the class analytics.",
 };
 
 /** 1-4 = current step, 5 = everything done. `schemeOk` = ready or being prepared on the server (copies can be
@@ -21,8 +22,8 @@ const HINT: Record<number, string> = {
 export function currentStep(schemeOk: boolean, sheets: CheckSheet[]): number {
   if (!schemeOk) return 1;
   if (!sheets.length) return 2;
-  if (!sheets.some(s => s.status === "checked" || s.status === "approved")) return 3;
-  if (sheets.every(s => s.status === "approved")) return 5;
+  if (!sheets.some(isChecked)) return 3;
+  if (sheets.every(isChecked)) return 5;
   return 4;
 }
 

@@ -14,6 +14,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { BUCKET, signedUrls } from "./copyCheckerApi";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
 import { effectiveTotal } from "./AiGradeBreakdown";
+import { graceOf, marksText } from "./checkerExport";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
   type LayoutFonts, type Measure, type Note, layoutMargin, reviewFlags, summaryRows, wrapText,
@@ -296,7 +297,9 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     byPage.set(0, [...(byPage.get(0) || []), ...unplaced.map((q, i): Unplaced => ({ ...q, unplaced: true, y_start: Math.min(950, 120 + i * 45) }))]);
   }
 
-  const totalText = `${effectiveTotal(r)}/${r.max_marks}`;
+  // with grace marks: "27+2*/40" on the copy, and the * explained on the summary page
+  const totalText = `${marksText(sheet) ?? effectiveTotal(r)}/${r.max_marks}`;
+  const summaryTotal = graceOf(sheet) ? `${totalText}  (* grace marks)` : totalText;
   const notes = sheetNotes(r.sheet_flags);
   let pdf: InstanceType<typeof jsPDF> | null = null;
   const addCanvas = (canvas: HTMLCanvasElement) => {
@@ -318,7 +321,7 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     nextMarker += markersUsed;
     addCanvas(canvas);
   }
-  for (const c of renderSummary(sheet, r.graded_questions || [], totalText, options.blind, session.title)) addCanvas(c);
+  for (const c of renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title)) addCanvas(c);
 
   return pdf!.output("blob");
 }

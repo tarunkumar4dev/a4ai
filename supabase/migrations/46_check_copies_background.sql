@@ -96,12 +96,13 @@ begin
     raise exception 'At most 200 copies at a time.' using errcode = '22023';
   end if;
 
-  -- only the caller's own copies, of their own Check Copies sessions, with pages, not approved
+  -- only the caller's own copies, of their own Check Copies sessions, with pages ("Check again" may re-check an
+  -- approved one: with 47 every checked copy is approved at once)
   select coalesce(array_agg(sh.id), '{}') into v_ids
     from check_sheets sh join check_sessions ss on ss.id = sh.session_id
    where sh.id = any(p_sheet_ids) and sh.teacher_id = auth.uid() and ss.teacher_id = auth.uid()
      and ss.assignment_id is null and sh.submission_id is null
-     and cardinality(sh.pages) > 0 and sh.status in ('uploaded', 'failed', 'checking', 'checked');
+     and cardinality(sh.pages) > 0 and sh.status in ('uploaded', 'failed', 'checking', 'checked', 'approved');
   if cardinality(v_ids) = 0 then
     return jsonb_build_object('queued', 0);
   end if;
