@@ -3,16 +3,22 @@
 // One checker for everything (replaces the separate Test Checker and Assignment Checker pages).
 
 import React, { useEffect, useState } from "react";
-import { ChevronRight, ClipboardCheck, Plus, Sparkles } from "lucide-react";
+import { ClipboardCheck, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
 import { useBackToClose } from "@/hooks/useBackToClose";
 import NewCheckSession from "./NewCheckSession";
 import CheckSessionView from "./CheckSessionView";
+import ActionsMenu from "./ActionsMenu";
+import { deleteCheckSession, renameCheckSession } from "./copyCheckerApi";
+import { humanError } from "./checkerFetch";
+import { useConfirm } from "./useConfirm";
+import { useEditDialog } from "./useEditDialog";
 import "./checker.css";
 
-type Row = { id: string; title: string; total_marks: number | null; created_at: string; rubric_status: string; source: string };
-type Counts = Record<string, { total: number; approved: number; review: number }>;
+type Row = { id: string; title: string; total_marks: number | null; created_at: string; rubric_status: string; source: string; assignment_id: string | null };
+type Counts = Record<string, { total: number; checked: number }>;
 
 export default function CopyChecker({ initialTestId, onConsumeTestId }: {
   initialTestId?: string | null;
@@ -24,6 +30,8 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
   const [rows, setRows] = useState<Row[]>([]);
   const [counts, setCounts] = useState<Counts>({});
   const [loading, setLoading] = useState(true);
+  const { ask, dialog } = useConfirm();
+  const { edit, dialog: editDialog } = useEditDialog();
 
   useEffect(() => {
     if (initialTestId) { setView({ name: "new", testId: initialTestId }); onConsumeTestId?.(); }
@@ -40,17 +48,16 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
     (async () => {
       setLoading(true);
       const { data } = await supabase.from("check_sessions")
-        .select("id, title, total_marks, created_at, rubric_status, source")
+        .select("id, title, total_marks, created_at, rubric_status, source, assignment_id")
         .order("created_at", { ascending: false }).limit(50);
       const list = (data || []) as Row[];
       const c: Counts = {};
       if (list.length) {
         const { data: sh } = await supabase.from("check_sheets").select("session_id, status").in("session_id", list.map(r => r.id));
         (sh || []).forEach(s => {
-          c[s.session_id] = c[s.session_id] || { total: 0, approved: 0, review: 0 };
+          c[s.session_id] = c[s.session_id] || { total: 0, checked: 0 };
           c[s.session_id].total++;
-          if (s.status === "approved") c[s.session_id].approved++;
-          if (s.status === "checked") c[s.session_id].review++;
+          if (s.status === "approved" || s.status === "checked") c[s.session_id].checked++;   // checked = final
         });
       }
       if (!cancelled) { setRows(list); setCounts(c); setLoading(false); }
@@ -71,8 +78,39 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
 
   const startNew = () => setView({ name: "new" });
 
+  async function rename(r: Row) {
+    const v = await edit({ title: "Rename check", fields: [{ name: "title", label: "Name of this check", value: r.title, maxLength: 200, required: true }] });
+    if (!v || v.title === r.title) return;
+    try {
+      await renameCheckSession(r.id, v.title);
+    } catch (e) {
+      return toast.error(humanError(e));
+    }
+    setRows(prev => prev.map(x => x.id === r.id ? { ...x, title: v.title } : x));
+    toast.success("Renamed");
+  }
+
+  async function remove(r: Row) {
+    const n = counts[r.id]?.total || 0;
+    if (!(await ask({
+      title: `Delete “${r.title}”?`,
+      description: `${n ? `${n} student${n === 1 ? "" : "s"}, their marks and photos` : "This check"} will be deleted. This cannot be undone.`,
+      confirmLabel: "Delete",
+      destructive: true,
+    }))) return;
+    try {
+      await deleteCheckSession(r.id);
+    } catch (e) {
+      return toast.error(humanError(e));
+    }
+    setRows(prev => prev.filter(x => x.id !== r.id));
+    toast.success("Deleted");
+  }
+
   return (
     <div className="ck-view space-y-5 pb-28 sm:space-y-6 sm:pb-8">
+      {dialog}
+      {editDialog}
       <section className="ck-panel rounded-2xl px-4 py-4 sm:px-6 sm:py-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3.5">
@@ -83,7 +121,7 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
               <p className="ck-eyebrow">Check copies</p>
               <h2 className="mt-1 text-lg font-bold tracking-tight text-gray-900 sm:text-xl">Check answer copies with AI</h2>
               <p className="mt-1 text-[13px] leading-5 text-gray-600 sm:text-sm sm:leading-6">
-                Pick the paper once, photograph each student's copy, review and approve. Marks follow your marking scheme.
+                Pick the paper once, photograph each student's copy and get the scores. Marks follow your marking scheme.
               </p>
             </div>
           </div>
@@ -123,12 +161,12 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
         ) : (
           <ul className="space-y-2">
             {rows.map(r => {
-              const c = counts[r.id] || { total: 0, approved: 0, review: 0 };
-              const pct = c.total ? Math.round(c.approved / c.total * 100) : 0;
+              const c = counts[r.id] || { total: 0, checked: 0 };
+              const pct = c.total ? Math.round(c.checked / c.total * 100) : 0;
               return (
-                <li key={r.id}>
+                <li key={r.id} className="relative">
                   <button onClick={() => setView({ name: "session", id: r.id })}
-                    className={`ck-card group flex w-full items-center gap-3 px-4 py-3.5 text-left sm:gap-4 sm:px-5 ${c.review > 0 ? "ck-card--warn" : r.rubric_status === "failed" ? "ck-card--fail" : ""}`}>
+                    className={`ck-card group flex w-full items-center gap-3 py-3.5 pl-4 pr-14 text-left sm:gap-4 sm:pl-5 sm:pr-16 ${r.rubric_status === "failed" ? "ck-card--fail" : ""}`}>
                     <span aria-hidden="true" className="ck-num hidden h-11 w-11 text-gray-700 min-[420px]:inline-flex">
                       <ClipboardCheck size={19} />
                     </span>
@@ -136,25 +174,31 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
                       <span className="line-clamp-2 break-words text-sm font-bold leading-5 text-gray-900 sm:line-clamp-1 sm:text-[15px]" title={r.title}>{r.title}</span>
                       <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-600">
                         <span>{[r.total_marks && `${r.total_marks} marks`, `${c.total} students`, new Date(r.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })].filter(Boolean).join(" · ")}</span>
-                        {c.review > 0 && <span className="ck-chip ck-chip--amber">{c.review} to review</span>}
                         {r.rubric_status === "failed" && <span className="ck-chip ck-chip--red">scheme failed</span>}
                       </span>
                       {/* phones: progress under the title */}
                       <span className="mt-2.5 flex items-center gap-2 sm:hidden">
                         <span className="ck-bar h-1.5 flex-1"><span style={{ "--p": pct / 100 } as React.CSSProperties} /></span>
-                        <span className="text-xs font-extrabold tabular-nums text-gray-800">{c.approved}/{c.total}</span>
+                        <span className="text-xs font-extrabold tabular-nums text-gray-800">{c.checked}/{c.total}</span>
                       </span>
                     </span>
                     {/* larger screens: progress in its own column */}
                     <span className="hidden w-44 shrink-0 sm:block lg:w-56">
                       <span className="flex items-baseline justify-between text-xs">
-                        <span className="font-semibold text-gray-600">Approved</span>
-                        <span className="font-extrabold tabular-nums text-gray-900">{c.approved}/{c.total}</span>
+                        <span className="font-semibold text-gray-600">Checked</span>
+                        <span className="font-extrabold tabular-nums text-gray-900">{c.checked}/{c.total}</span>
                       </span>
                       <span className="ck-bar mt-1.5 block h-1.5"><span style={{ "--p": pct / 100 } as React.CSSProperties} /></span>
                     </span>
-                    <ChevronRight size={18} aria-hidden="true" className="ck-chev shrink-0" />
                   </button>
+                  {/* outside the row button (a button can't hold another one) */}
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 sm:right-3">
+                    <ActionsMenu label={`Actions for ${r.title}`} actions={[
+                      { label: "Rename", icon: Pencil, onSelect: () => void rename(r) },
+                      // an assignment link's check belongs to that assignment: delete it there
+                      !r.assignment_id && { label: "Delete", icon: Trash2, danger: true, onSelect: () => void remove(r) },
+                    ]} />
+                  </div>
                 </li>
               );
             })}

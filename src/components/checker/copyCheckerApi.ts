@@ -5,6 +5,7 @@
 
 import { supabase } from "@/lib/supabaseClient";
 import { compressImage } from "@/lib/imageCompress";
+import { UPLOAD_LIMIT_BYTES, mb, shrinkPdf } from "@/lib/pdfCompress";
 import type { AiResult } from "./AiGradeBreakdown";
 import { backendUrl } from "@/lib/apiBase";
 import { checkerFetch, humanError } from "./checkerFetch";
@@ -33,6 +34,8 @@ export interface CheckSheet {
   id: string; session_id: string; student_id: string | null; student_name: string; roll_no: string | null;
   pages: string[]; status: SheetStatus; ai_result: AiResult | null; ai_marks: number | null; max_marks: number | null;
   final_marks: number | null; feedback: string | null; error: string | null; created_at: string; updated_at: string;
+  /** teacher's grace marks on top of the AI's (migration 47; missing before it) */
+  grace_marks?: number | null;
 }
 
 export const STRICTNESS_LABEL: Record<Strictness, string> = {
@@ -43,9 +46,7 @@ export const MAX_PAGES = 30;   // backend hard cap; very large photos may still 
 export const BUCKET = "answer-sheets";
 const API = backendUrl("/v1/copy-checker");
 
-const request = (method: "POST" | "PATCH", path: string, body?: unknown) => checkerFetch(`${API}${path}`, method, body);
-
-const post = (path: string, body?: unknown) => request("POST", path, body);
+const post = (path: string, body?: unknown) => checkerFetch(`${API}${path}`, "POST", body);
 
 /** Old direct calls: the browser waits for the result. Used only while the server has no migration 46. */
 const buildRubric = (sessionId: string, force = false) =>
@@ -108,15 +109,57 @@ export async function sessionJobs(sessionId: string): Promise<CheckJob[] | null>
   return (data as CheckJob[]).filter(j => j.idempotency_key.startsWith("copy:") || j.idempotency_key.startsWith("srubric:"));
 }
 
-/** Teacher sets one question's marks (AI marks are kept for comparison; every change is audit-logged). */
-export const overrideMarks = (sheetId: string, qNo: string, marks: number, note?: string) =>
-  request("PATCH", `/sheets/${sheetId}/questions/${encodeURIComponent(qNo)}/marks`,
-    { marks_awarded: marks, teacher_note: note?.trim() || null }) as Promise<{ sheet: Pick<CheckSheet, "id" | "status" | "ai_marks" | "final_marks" | "max_marks" | "ai_result"> }>;
+/** Grace marks on top of the AI's (the AI's own marks are not edited). The server (migration 47) keeps
+ *  final_marks = AI marks + grace and refuses a total above the maximum. */
+export async function setGraceMarks(sheetId: string, grace: number): Promise<Pick<CheckSheet, "status" | "final_marks" | "grace_marks">> {
+  const { data, error } = await supabase.from("check_sheets")
+    .update({ grace_marks: grace, updated_at: new Date().toISOString() }).eq("id", sheetId)
+    .select("status, final_marks, grace_marks").single();
+  if (error) {
+    if (/grace_marks/.test(error.message || "") && /column|schema cache/i.test(error.message || "")) {
+      throw new Error("Grace marks can't be saved yet — the server update for them is not live. Try again later.");
+    }
+    throw new Error(humanError(error));
+  }
+  return data as Pick<CheckSheet, "status" | "final_marks" | "grace_marks">;
+}
 
-/** Compress (images) and upload one file into the teacher's private folder. Returns the storage path. */
-export async function uploadPage(userId: string, sessionId: string, folder: string, file: File): Promise<string> {
-  const { blob, ext, type } = await compressImage(file);
-  if (blob.size > 15 * 1024 * 1024) throw new Error(`${file.name} is too large (max 15 MB).`);
+export interface PreparedUpload { blob: Blob; ext: string; type: string; name: string }
+export type PdfShrinkEvent =
+  | { kind: "progress"; name: string; page: number; pages: number }
+  | { kind: "done"; name: string; fromBytes: number; toBytes: number };
+export interface PrepareOptions {
+  /** most pages a big PDF may have to be made smaller (default MAX_SHRINK_PAGES) */
+  maxPdfPages?: number;
+  onPdf?: (e: PdfShrinkEvent) => void;
+}
+
+/** Toast after a big PDF was compressed, e.g. "Copy.pdf compressed: 38.2 MB → 9.6 MB". */
+export const compressedText = (e: { name: string; fromBytes: number; toBytes: number }) =>
+  `${e.name} compressed: ${mb(e.fromBytes)} MB → ${mb(e.toBytes)} MB`;
+
+/** A file ready for the bucket (15 MB limit): photos compressed, a PDF over 15 MB made smaller in the browser
+ *  (src/lib/pdfCompress.ts). Throws with a message for the teacher when it can't fit. */
+export async function prepareUpload(file: File, opts: PrepareOptions = {}): Promise<PreparedUpload> {
+  let { blob, ext, type } = await compressImage(file);
+  const pdf = type === "application/pdf" || ext === "pdf";
+  if (pdf && blob.size > UPLOAD_LIMIT_BYTES) {
+    const fromBytes = blob.size;
+    blob = await shrinkPdf(blob, {
+      name: file.name, maxPages: opts.maxPdfPages,
+      onProgress: (page, pages) => opts.onPdf?.({ kind: "progress", name: file.name, page, pages }),
+    });
+    ext = "pdf"; type = "application/pdf";
+    opts.onPdf?.({ kind: "done", name: file.name, fromBytes, toBytes: blob.size });
+  }
+  if (blob.size > UPLOAD_LIMIT_BYTES) throw new Error(`${file.name} is too large (max 15 MB).`);
+  return { blob, ext, type, name: file.name };
+}
+
+/** Upload one file into the teacher's private folder (a File is prepared first). Returns the storage path. */
+export async function uploadPage(userId: string, sessionId: string, folder: string, file: File | PreparedUpload,
+                                 opts: PrepareOptions = {}): Promise<string> {
+  const { blob, ext, type } = file instanceof File ? await prepareUpload(file, opts) : file;
   const path = `${userId}/${sessionId}/${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: false });
   if (error) throw new Error(`Upload failed: ${humanError(error)}`);
@@ -132,5 +175,43 @@ export async function signedUrls(paths: string[]): Promise<Record<string, string
 }
 
 export async function removeFiles(paths: string[]) {
-  if (paths.length) await supabase.storage.from(BUCKET).remove(paths);
+  for (let i = 0; i < paths.length; i += 500) {   // Storage takes at most 1000 paths per call
+    await supabase.storage.from(BUCKET).remove(paths.slice(i, i + 500));
+  }
+}
+
+/** Files the checking made for a copy: the upright pages the red pen draws on (norm/) and downloaded marked
+ *  copies (rendered/), under <teacher>/<session>/<sheet>/. Best effort. */
+export async function removeSheetOutputs(teacherId: string, sessionId: string, sheetIds: string[]) {
+  const folders = sheetIds.flatMap(id => [`${teacherId}/${sessionId}/${id}/norm`, `${teacherId}/${sessionId}/${id}/rendered`]);
+  const found: string[] = [];
+  for (let i = 0; i < folders.length; i += 8) {
+    const lists = await Promise.all(folders.slice(i, i + 8).map(f =>
+      supabase.storage.from(BUCKET).list(f, { limit: 1000 }).then(({ data }) => (data || []).filter(o => o.id).map(o => `${f}/${o.name}`))));
+    found.push(...lists.flat());
+  }
+  await removeFiles(found);
+}
+
+/** Deletes a whole check: its row (students and queued jobs go with it, FK cascade), then its photos and the
+ *  files made from them. */
+export async function deleteCheckSession(sessionId: string) {
+  const [{ data: s }, { data: sh }] = await Promise.all([
+    supabase.from("check_sessions").select("teacher_id, qp_paths, key_paths").eq("id", sessionId).maybeSingle(),
+    supabase.from("check_sheets").select("id, pages").eq("session_id", sessionId),
+  ]);
+  const { error } = await supabase.from("check_sessions").delete().eq("id", sessionId);
+  if (error) throw new Error(humanError(error));
+  const rows = (sh || []) as { id: string; pages: string[] | null }[];
+  const paths = [...(s?.qp_paths || []), ...(s?.key_paths || []), ...rows.flatMap(x => x.pages || [])];
+  try {   // the row is gone; a leftover file is only reachable by its owner
+    await removeFiles(paths);
+    if (s?.teacher_id) await removeSheetOutputs(s.teacher_id, sessionId, rows.map(r => r.id));
+  } catch { /* best effort */ }
+}
+
+export async function renameCheckSession(sessionId: string, title: string) {
+  const { error } = await supabase.from("check_sessions")
+    .update({ title: title.slice(0, 200), updated_at: new Date().toISOString() }).eq("id", sessionId);
+  if (error) throw new Error(humanError(error));
 }

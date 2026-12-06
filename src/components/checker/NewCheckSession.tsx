@@ -9,7 +9,9 @@ import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
 import { useMyScope } from "@/hooks/useMyScope";
 import { humanError } from "./checkerFetch";
-import { requestRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, type Strictness } from "./copyCheckerApi";
+import {
+  compressedText, prepareUpload, requestRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, type PdfShrinkEvent, type PreparedUpload, type Strictness,
+} from "./copyCheckerApi";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
 import FilePicker from "./FilePicker";
 
@@ -91,6 +93,22 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
   async function create() {
     if (!user || !canCreate) return;
     try {
+      // Files first (photos compressed, a PDF over 15 MB compressed in the browser): a file that can't be
+      // uploaded stops here, before a half-made check exists.
+      const qpReady: PreparedUpload[] = [];
+      const keyReady: PreparedUpload[] = [];
+      if (source === "upload") {
+        const short = (n: string) => (n.length > 24 ? `${n.slice(0, 21)}…` : n);
+        const onPdf = (ev: PdfShrinkEvent) => {
+          if (ev.kind === "progress") setBusy(`Compressing ${short(ev.name)} · page ${ev.page}/${ev.pages}…`);
+          else toast.success(compressedText(ev));
+        };
+        setBusy("Preparing files…");
+        for (const f of qpFiles) qpReady.push(await prepareUpload(f, { onPdf }));
+        if (keyFiles.length) setBusy("Preparing answer key…");
+        for (const f of keyFiles) keyReady.push(await prepareUpload(f, { onPdf }));
+      }
+
       setBusy("Creating…");
       const { data: s, error } = await supabase.from("check_sessions").insert({
         title: title.trim().slice(0, 200), source,
@@ -104,10 +122,10 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
       if (source === "upload") {
         setBusy("Uploading question paper…");
         const qp: string[] = [];
-        for (const f of qpFiles) qp.push(await uploadPage(user.id, s.id, "paper", f));
+        for (const f of qpReady) qp.push(await uploadPage(user.id, s.id, "paper", f));
         const key: string[] = [];
-        if (keyFiles.length) setBusy("Uploading answer key…");
-        for (const f of keyFiles) key.push(await uploadPage(user.id, s.id, "key", f));
+        if (keyReady.length) setBusy("Uploading answer key…");
+        for (const f of keyReady) key.push(await uploadPage(user.id, s.id, "key", f));
         const { error: uErr } = await supabase.from("check_sessions").update({ qp_paths: qp, key_paths: key }).eq("id", s.id);
         if (uErr) throw uErr;
       }

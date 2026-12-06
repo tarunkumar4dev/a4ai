@@ -3,6 +3,9 @@
 // enqueue_check_sheets (never the old in-browser /copy-checker calls); the waiting screen says the page can be
 // closed; the server's result shows up on its own (polling) as the leaderboard; add student → photo → Done
 // opens the form for the next student; a copy held by the daily limit does not keep the page on "checking".
+// Migration 47: a checked copy is final at once (no Approve), the AI's marks can't be edited, grace marks show as
+// "3+1*"; a student's ⋯ menu downloads the checked copy as a PDF.
+// A PDF over the 15 MB bucket limit is compressed in the browser (real pdf.js + jsPDF) before it is uploaded.
 import { test, expect, type Page, type Route } from "@playwright/test";
 
 test.use({ viewport: { width: 1366, height: 900 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 });
@@ -28,6 +31,12 @@ const aiResult = (marks: number) => ({
   graded_questions: [{ q_no: "1", max_marks: 5, marks_awarded: marks, student_answer_summary: "", key_concepts_found: [], key_concepts_missed: [], feedback: "", confidence: "high", legibility_issue: false, not_attempted: false, has_subparts: false, subpart_grades: [] }],
 });
 const now = () => new Date().toISOString();
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+/** a copy as the server keeps it after 47: approved, final = AI marks + grace */
+const checkedFields = (marks: number, grace = 0) => ({
+  status: "approved", ai_result: aiResult(marks), ai_marks: marks, max_marks: 5, grace_marks: grace,
+  final_marks: marks + grace, approved_at: now(), updated_at: now(),
+});
 
 type Sheet = Record<string, any>;
 class Db {
@@ -40,6 +49,7 @@ class Db {
   sheets: Sheet[] = [];
   /** live DB without migration 46: the RPCs do not exist yet */
   noMigration46 = false;
+  sessionDeleted = false;
   jobs: Record<string, any>[] = [{ sheet_id: null, state: "running", error: null, idempotency_key: `srubric:${SID}` }];
 
   addSheet(name: string, roll: string, fields: Sheet = {}) {
@@ -49,14 +59,18 @@ class Db {
     this.sheets.push(s);
     return s;
   }
-  /** what the worker does: scheme ready, every queued copy checked */
+  /** what the worker does: scheme ready, every queued copy checked — and final at once (trigger of 47) */
   finishOnServer(marks: number[]) {
     Object.assign(this.session, { rubric: RUBRIC, rubric_status: "ready", total_marks: 5 });
     this.jobs = this.jobs.map(j => ({ ...j, state: "done" }));
-    this.sheets.filter(s => s.status === "checking").forEach((s, i) =>
-      Object.assign(s, { status: "checked", ai_result: aiResult(marks[i] ?? 3), ai_marks: marks[i] ?? 3, max_marks: 5, updated_at: now() }));
+    this.sheets.filter(s => s.status === "checking").forEach((s, i) => Object.assign(s, checkedFields(marks[i] ?? 3, s.grace_marks ?? 0)));
   }
+  /** storage calls (method + path), e.g. "POST /object/answer-sheets/…" */
+  storage: string[] = [];
+  /** file uploads into the bucket: path + request body (multipart: the file plus a few form fields) */
+  uploads: { path: string; size: number; body: string }[] = [];
   rpc(name: string) { return this.calls.filter(c => c.path === `rpc/${name}`); }
+  writes(path: string, method: string) { return this.calls.filter(c => c.path === path && c.method === method); }
 
   async install(page: Page) {
     await page.addInitScript(([s]) => { localStorage.setItem("a4ai.auth.token", s); }, [JSON.stringify(session)]);
@@ -72,14 +86,43 @@ class Db {
     return route.fulfill({ status, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(body) });
   }
 
+  /** Storage of the private bucket: signed page URLs → a PNG, upload / list / remove of the marked copy, and its
+   *  signed download link → a PDF sent as an attachment (the browser downloads it). */
+  private storageCall(route: Route, url: URL) {
+    const req = route.request();
+    const p = url.pathname.replace("/storage/v1", "");
+    this.storage.push(`${req.method()} ${p}`);
+    let body: any = null;
+    try { body = JSON.parse(req.postData() || "null"); } catch { /* a file */ }
+    if (req.method() === "POST" && p === "/object/sign/answer-sheets") {
+      return this.json(route, (body.paths as string[]).map(path => ({ path, signedURL: `/object/page/${path}?token=t`, error: null })));
+    }
+    if (req.method() === "POST" && p.startsWith("/object/sign/answer-sheets/")) {
+      return this.json(route, { signedURL: `/object/file/${p.slice("/object/sign/answer-sheets/".length)}?token=t` });
+    }
+    if (req.method() === "GET" && p.startsWith("/object/page/")) {
+      return route.fulfill({ status: 200, headers: { ...cors, "content-type": "image/png" }, body: PNG });
+    }
+    if (req.method() === "GET" && p.startsWith("/object/file/")) {
+      const name = url.searchParams.get("download") || "copy.pdf";
+      return route.fulfill({ status: 200, headers: { ...cors, "content-type": "application/pdf", "content-disposition": `attachment; filename="${name}"` }, body: "%PDF-1.4" });
+    }
+    if (p.startsWith("/object/list/")) return this.json(route, []);
+    if (req.method() === "DELETE") return this.json(route, []);
+    if (req.method() === "POST" && p.startsWith("/object/answer-sheets/")) {
+      const buf = req.postDataBuffer();
+      this.uploads.push({ path: p, size: buf?.length ?? -1, body: buf?.toString("latin1") ?? "" });
+    }
+    return this.json(route, { Key: p.split("/object/")[1] || "" });
+  }
+
   private handle(route: Route) {
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const url = new URL(req.url());
     if (url.pathname.startsWith("/auth/v1/user")) return this.json(route, user);
     if (url.pathname.startsWith("/auth/")) return this.json(route, {});
-    if (url.pathname.startsWith("/storage/v1/object/sign/")) return this.json(route, []);
-    if (url.pathname.startsWith("/storage/")) return this.json(route, { Key: url.pathname.split("/object/")[1] || "" });
+    if (url.pathname.startsWith("/storage/")) return this.storageCall(route, url);
 
     const path = url.pathname.replace("/rest/v1/", "");
     let body: any = null;
@@ -101,7 +144,12 @@ class Db {
       return this.json(route, { queued: ids.length });
     }
     if (path === "rpc/request_check_rubric") return this.json(route, { status: "building", reopened: 0 });
-    if (path === "check_sessions") return this.json(route, one ? this.session : [this.session]);
+    if (path === "check_sessions") {
+      if (req.method() === "PATCH") { Object.assign(this.session, body); return route.fulfill({ status: 204, headers: cors, body: "" }); }
+      if (req.method() === "DELETE") { this.sessionDeleted = true; return route.fulfill({ status: 204, headers: cors, body: "" }); }
+      if (this.sessionDeleted) return this.json(route, one ? null : [], one ? 406 : 200);
+      return this.json(route, one ? this.session : [this.session]);
+    }
     if (path === "check_jobs") return this.json(route, this.jobs);
     if (path === "check_sheets") {
       if (req.method() === "POST") {
@@ -111,7 +159,20 @@ class Db {
       const idEq = q.get("id")?.replace("eq.", "");
       if (req.method() === "PATCH") {
         const s = this.sheets.find(x => x.id === idEq)!;
-        Object.assign(s, body);
+        if ("grace_marks" in body) {                     // trigger of 47: final = AI marks + grace, never above max
+          const g = Number(body.grace_marks);
+          if (s.ai_marks + g > s.max_marks) {
+            return this.json(route, { code: "22023", message: `Grace marks can be at most ${s.max_marks - s.ai_marks} here (the total can't go above ${s.max_marks}).` }, 400);
+          }
+          Object.assign(s, body, { final_marks: s.ai_marks + g });
+        } else {
+          Object.assign(s, body);
+        }
+        if ((req.headers()["prefer"] || "").includes("return=representation")) return this.json(route, one ? s : [s]);
+        return route.fulfill({ status: 204, headers: cors, body: "" });
+      }
+      if (req.method() === "DELETE") {
+        this.sheets = this.sheets.filter(x => x.id !== idEq);
         return route.fulfill({ status: 204, headers: cors, body: "" });
       }
       const idIn = q.get("id")?.match(/^in\.\((.*)\)$/)?.[1]?.split(",").map(v => v.replace(/"/g, ""));
@@ -125,12 +186,11 @@ class Db {
 async function openCheck(page: Page, db: Db) {
   await db.install(page);
   await page.goto("/dashboard/test-generator?tab=check");
-  await page.getByRole("button", { name: /Biology unit test/ }).click();
+  await page.getByRole("button", { name: /^Biology unit test/ }).click();
   await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Biology unit test");
 }
 
 const oldBackendCalls = (db: Db) => db.calls.filter(c => /copy-checker/.test(c.path));
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
 test("copies are sent while the scheme is being prepared; the result shows up on its own", async ({ page }) => {
   const db = new Db();
@@ -154,7 +214,7 @@ test("copies are sent while the scheme is being prepared; the result shows up on
 
   // a reload (= page closed and opened again) does not lose anything: the state comes from the server
   await page.reload();
-  await page.getByRole("button", { name: /Biology unit test/ }).click();
+  await page.getByRole("button", { name: /^Biology unit test/ }).click();
   await expect(page.getByRole("heading", { name: "Preparing the marking scheme…" })).toBeVisible();
 
   db.finishOnServer([4, 2]);
@@ -233,4 +293,256 @@ test("without migration 46 on the server, copies are still checked the old way",
   await page.getByRole("button", { name: "Check 1 uploaded" }).click();
   await expect.poll(() => backend).toEqual([expect.stringMatching(/^POST .*\/copy-checker\/sheets\/sh-1\/check$/)]);
   await expect(page.getByText(/could not find the function/i)).toHaveCount(0);   // no raw error for the teacher
+});
+
+/* ── Buttons: rename, edit student, remove, check again, grace marks, download, retry failed, delete ── */
+function readyDb() {
+  const db = new Db();
+  Object.assign(db.session, { rubric: RUBRIC, rubric_status: "ready", total_marks: 5 });
+  db.jobs = [{ sheet_id: null, state: "done", error: null, idempotency_key: `srubric:${SID}` }];
+  return db;
+}
+const rowMenu = (page: Page, name: string) => page.getByRole("button", { name: `Actions for ${name}` });
+
+test("rename the check from the pencil next to its title", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: ["p"], status: "uploaded" });
+  await openCheck(page, db);
+
+  await page.getByRole("button", { name: "Rename check" }).click();
+  const dlg = page.getByRole("alertdialog", { name: "Rename check" });
+  const input = dlg.getByLabel("Name of this check");
+  await input.fill("   ");
+  await expect(dlg.getByRole("button", { name: "Save" })).toBeDisabled();       // a check needs a name
+  await input.fill("Biology  unit test 2");
+  await dlg.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => db.writes("check_sessions", "PATCH").length).toBe(1);
+  expect(db.writes("check_sessions", "PATCH")[0].body.title).toBe("Biology unit test 2");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Biology unit test 2");
+});
+
+test("a student's ⋯ menu edits the name + roll no and removes the student", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: ["p"], status: "uploaded" });
+  db.addSheet("Ravi Kumar", "2", { pages: ["p"], status: "uploaded" });
+  await openCheck(page, db);
+
+  await rowMenu(page, "Asha Verma").click();
+  await page.getByRole("menuitem", { name: "Edit name & roll no" }).click();
+  const dlg = page.getByRole("alertdialog", { name: "Edit student" });
+  await dlg.getByLabel("Student name").fill("Asha V. Sharma");
+  await dlg.getByLabel(/Roll no/).fill("11");
+  await dlg.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => db.writes("check_sheets", "PATCH").length).toBe(1);
+  expect(db.writes("check_sheets", "PATCH")[0].body).toEqual({ student_name: "Asha V. Sharma", roll_no: "11" });
+  await expect(page.getByText("Asha V. Sharma")).toBeVisible();
+
+  await rowMenu(page, "Ravi Kumar").click();
+  await page.getByRole("menuitem", { name: "Remove from this check" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect.poll(() => db.writes("check_sheets", "DELETE").length).toBe(1);
+  await expect(page.getByText("Ravi Kumar")).toHaveCount(0);
+});
+
+test("a checked copy is final: no Approve, the AI's marks can't be edited, grace marks show as 3+1*", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: ["p"], ...checkedFields(3) });
+  db.addSheet("Ravi Kumar", "2", { pages: ["p"], ...checkedFields(4) });
+  await openCheck(page, db);
+
+  const board = page.locator('section[aria-labelledby="ck-leaderboard-title"]');
+  await expect(board.locator("ol > li").nth(0)).toContainText("Ravi Kumar");
+  await expect(board.locator("ol > li").nth(1)).toContainText("3/5");
+  await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0);     // nothing to approve
+
+  await rowMenu(page, "Asha Verma").click();
+  await page.getByRole("menuitem", { name: "Give grace marks" }).click();
+  const dlg = page.getByRole("alertdialog", { name: "Grace marks · Asha Verma" });
+  const input = dlg.getByLabel(/Grace marks/);
+  await input.fill("3");
+  await expect(dlg.getByRole("alert")).toHaveText("At most 2 — the total can't go above 5.");
+  await expect(dlg.getByRole("button", { name: "Save" })).toBeDisabled();
+  await input.fill("1.3");
+  await expect(dlg.getByRole("alert")).toHaveText("Use whole or half marks (like 1 or 1.5).");
+  await input.fill("1");
+  await dlg.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => db.writes("check_sheets", "PATCH").length).toBe(1);
+  expect(db.writes("check_sheets", "PATCH")[0].body).toMatchObject({ grace_marks: 1 });
+  expect(db.writes("check_sheets", "PATCH")[0].body).not.toHaveProperty("final_marks");   // the server works it out
+
+  // 3 by the AI + 1 grace: shown as 3+1*, ties with Ravi's 4 on the total
+  await expect(board).toContainText("3+1*/5");
+  await expect(board).toContainText("grace marks you added on top of the AI's marks");
+
+  // the copy: the score with the star, no ✎ on a question, no Approve; the bottom button just moves on
+  await board.getByText("Asha Verma").click();
+  const copy = page.getByRole("dialog", { name: /Asha Verma/ });
+  await expect(copy.getByText("3+1*", { exact: true })).toBeVisible();
+  await expect(copy.getByText("3 by the AI + 1 grace marks (*) = 4")).toBeVisible();
+  await expect(copy.getByRole("button", { name: /Change marks for Q/ })).toHaveCount(0);
+  await expect(copy.getByRole("button", { name: /Approve/ })).toHaveCount(0);
+  await expect(copy.getByRole("button", { name: "Change grace marks (+1)" })).toBeVisible();
+  await expect(copy.getByRole("button", { name: /^(Next student|Close)$/ }).last()).toBeVisible();
+});
+
+test("open copy: tap the name to edit; Check again re-queues a checked copy", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: ["p"], ...checkedFields(4) });
+  await openCheck(page, db);
+
+  // the name in the copy's top bar opens the edit dialog
+  await page.getByText("Asha Verma").first().click();
+  const copy = page.getByRole("dialog", { name: /Asha Verma/ });
+  await copy.getByRole("button", { name: "Edit name and roll no of Asha Verma" }).click();
+  await expect(page.getByRole("alertdialog", { name: "Edit student" })).toBeVisible();
+  await page.keyboard.press("Escape");                                             // closes the dialog, not the copy
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(copy).toBeVisible();
+
+  await copy.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("your grace marks stay");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Check again" }).click();
+  await expect.poll(() => db.rpc("enqueue_check_sheets").length).toBe(1);
+  expect(db.rpc("enqueue_check_sheets")[0].body).toEqual({ p_sheet_ids: ["sh-1"] });
+  await expect(copy.getByText(/Being checked on the server/)).toBeVisible();
+});
+
+test("a student's ⋯ menu downloads the checked copy as a PDF", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: [`${USER}/${SID}/sheets/sh-1/a.jpg`], ...checkedFields(4, 1) });
+  db.addSheet("Ravi Kumar", "2", { pages: [], status: "pending" });
+  await openCheck(page, db);
+
+  // only a checked copy has the option
+  await rowMenu(page, "Ravi Kumar").click();
+  await expect(page.getByRole("menuitem", { name: "Edit name & roll no" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Download checked copy" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await rowMenu(page, "Asha Verma").click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 30_000 }),
+    page.getByRole("menuitem", { name: "Download checked copy" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("Biology unit test_Asha Verma_marked.pdf");
+  // built in the browser from the page photo, stored next to the copy, then downloaded through a signed link
+  expect(db.storage).toContainEqual("POST /object/sign/answer-sheets");
+  expect(db.storage.some(c => new RegExp(`^POST /object/answer-sheets/${USER}/${SID}/sh-1/rendered/marked_\\d+\\.pdf$`).test(c))).toBe(true);
+  expect(db.storage.some(c => c.startsWith(`POST /object/sign/answer-sheets/${USER}/${SID}/sh-1/rendered/`))).toBe(true);
+  await expect(page.getByText("Download started")).toBeVisible();
+  expect(oldBackendCalls(db)).toEqual([]);
+});
+
+test("phone: the leaderboard and Add student come before the marking scheme", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: ["p"], ...checkedFields(4) });
+  await openCheck(page, db);
+
+  const top = async (l: ReturnType<Page["locator"]>) => (await l.boundingBox())!.y;
+  const board = page.getByRole("heading", { name: "Leaderboard" });
+  const add = page.getByRole("button", { name: "Add student", exact: true });
+  const scheme = page.getByRole("heading", { name: "Marking scheme" });
+  await expect(board).toBeVisible();
+  await expect(scheme).toHaveCount(1);
+  expect(await top(board)).toBeLessThan(await top(add));
+  expect(await top(add)).toBeLessThan(await top(scheme));
+});
+
+test("Retry N failed sends every failed copy again", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: ["p"], status: "failed", error: "Could not read page 2." });
+  db.addSheet("Ravi Kumar", "2", { pages: ["p"], status: "failed", error: "Could not read page 1." });
+  db.addSheet("Meera Iyer", "3", { pages: ["p"], ...checkedFields(5) });
+  await openCheck(page, db);
+
+  await page.getByRole("button", { name: "Retry 2 failed" }).click();
+  await expect.poll(() => db.rpc("enqueue_check_sheets").length).toBe(1);
+  expect(db.rpc("enqueue_check_sheets")[0].body).toEqual({ p_sheet_ids: ["sh-1", "sh-2"] });
+});
+
+test("a check can be renamed and deleted from the list of checks", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: [`${USER}/${SID}/sheets/sh-1/a.jpg`], status: "uploaded" });
+  await db.install(page);
+  await page.goto("/dashboard/test-generator?tab=check");
+
+  await rowMenu(page, "Biology unit test").click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await page.getByRole("alertdialog").getByLabel("Name of this check").fill("Bio test (old)");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: /^Bio test \(old\)/ })).toBeVisible();
+
+  await rowMenu(page, "Bio test (old)").click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("1 student, their marks and photos will be deleted.");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect.poll(() => db.writes("check_sessions", "DELETE").length).toBe(1);
+  await expect(page.getByText("No checks yet")).toBeVisible();
+});
+
+/** A scanned-copy-like PDF with uncompressed page images (ruled paper + pen strokes): ~12 MB a page. */
+function bigScanPdf(pages: number, w = 1700, h = 2400): Buffer {
+  const parts: Buffer[] = [];
+  const offsets: number[] = [];
+  let size = 0;
+  const push = (b: Buffer | string) => { const buf = typeof b === "string" ? Buffer.from(b, "latin1") : b; parts.push(buf); size += buf.length; };
+  const obj = (n: number, ...body: (Buffer | string)[]) => { offsets[n] = size; push(`${n} 0 obj\n`); body.forEach(push); push("\nendobj\n"); };
+  push("%PDF-1.4\n");
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, `<< /Type /Pages /Kids [${Array.from({ length: pages }, (_, i) => `${3 + 3 * i} 0 R`).join(" ")}] /Count ${pages} >>`);
+  for (let i = 0; i < pages; i++) {
+    const n = 3 + 3 * i;
+    obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im0 ${n + 2} 0 R >> >> /Contents ${n + 1} 0 R >>`);
+    const draw = "q 595 0 0 842 0 0 cm /Im0 Do Q";
+    obj(n + 1, `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`);
+    const img = Buffer.alloc(w * h * 3, 250);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const ruled = y % 64 < 2;
+        const pen = y % 64 > 20 && y % 64 < 44 && Math.abs(Math.sin((x + i * 37) / 9) * 10 - ((y % 64) - 32)) < 2 && (x >> 7) % 3 !== 2;
+        if (ruled || pen) {
+          const o = (y * w + x) * 3;
+          img[o] = pen ? 20 : 160; img[o + 1] = pen ? 30 : 190; img[o + 2] = pen ? 120 : 230;
+        }
+      }
+    }
+    obj(n + 2, `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${img.length} >>\nstream\n`, img, "\nendstream");
+  }
+  const count = 3 + 3 * pages;
+  const xref = size;
+  push(`xref\n0 ${count}\n0000000000 65535 f \n${offsets.slice(1).map(o => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`
+    + `trailer\n<< /Size ${count} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return Buffer.concat(parts);
+}
+
+test("a PDF over 15 MB is compressed in the browser before upload", async ({ page }) => {
+  const db = readyDb();
+  await openCheck(page, db);
+  await page.getByRole("button", { name: "Add student" }).click();
+  await page.getByLabel("Student name", { exact: true }).fill("Meera Iyer");
+  await page.getByRole("button", { name: /Add & open camera/ }).click();
+  const copy = page.getByRole("dialog", { name: /Meera Iyer/ });
+  await expect(copy).toContainText("a PDF over 15 MB is compressed automatically");
+
+  const pdf = bigScanPdf(2);
+  expect(pdf.length).toBeGreaterThan(15 * 1024 * 1024);
+  await copy.locator('input[type="file"][multiple]').setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: pdf });
+
+  const fromMb = Math.round(pdf.length / 104857.6) / 10;
+  await expect(page.getByText(new RegExp(`^scan\\.pdf compressed: ${fromMb} MB → \\d+(\\.\\d)? MB$`))).toBeVisible({ timeout: 60_000 });
+  await expect(copy.getByText("1 page", { exact: true })).toBeVisible();
+
+  // what reached Storage: one PDF under the limit, both pages as JPEGs, the page sizes kept
+  expect(db.uploads).toHaveLength(1);
+  const up = db.uploads[0];
+  expect(up.path).toMatch(new RegExp(`^/object/answer-sheets/${USER}/${SID}/sheets/sh-1/\\d+_\\w+\\.pdf$`));
+  expect(up.size).toBeGreaterThan(0);
+  expect(up.size).toBeLessThan(15 * 1024 * 1024);
+  expect(up.body).toContain("%PDF-");
+  expect(up.body.match(/\/Type \/Page\b(?!s)/g)).toHaveLength(2);
+  expect(up.body.match(/\/Filter \/DCTDecode/g)).toHaveLength(2);
+  expect(up.body).toMatch(/\/MediaBox \[0 0 595\.?\d* 842\.?\d*\]/);   // jsPDF writes "595." (a valid PDF number)
+  const saved = db.writes("check_sheets", "PATCH").map(c => c.body).filter(b => b.pages);
+  expect(saved.at(-1)).toMatchObject({ status: "uploaded", pages: [expect.stringMatching(/\.pdf$/)] });
 });

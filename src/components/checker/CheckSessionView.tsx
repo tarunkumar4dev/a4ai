@@ -3,31 +3,33 @@
 // page → "Done & next" queues the AI check on the server (check_jobs, migration 46) and opens the next student.
 // The marking scheme and the copies are done by the server worker, so the page can be closed meanwhile;
 // this view only reads their state (every few seconds while something is pending).
-// Checked copies are reviewed point by point and approved; nothing is final until the teacher approves.
+// A checked copy is final at once (migration 47 approves it): the AI's marks are not edited here — the teacher can
+// add grace marks on top (shown as 27+2*) or check the copy again.
 // The view has three states:
 //   setup    – nothing sent for checking yet: class list + a "leaderboard comes here" placeholder
 //   checking – copies are being checked: only the waiting message and an "Add paper" button
-//   results  – checking finished: leaderboard with scores (tap a student to review / approve)
+//   results  – checking finished: leaderboard with scores (tap a student to see the copy)
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ArrowLeft, MoreHorizontal, Trash2, BarChart3, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, Eye, EyeOff, FileText, FileUp, Gauge, KeyRound, Loader2, Plus, RotateCw, ScanSearch, Sparkles, Trophy, UserPlus, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Trash2, BarChart3, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, ClipboardList, Download, Eye, EyeOff, FileText, FileUp, Gauge, KeyRound, Loader2, Pencil, Plus, RotateCw, ScanSearch, Sparkles, Trophy, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
-import { AiQuestionList, effectiveTotal, feedbackFromAi } from "./AiGradeBreakdown";
+import { AiQuestionList } from "./AiGradeBreakdown";
 import {
-  enqueueChecks, overrideMarks, removeFiles, requestRubric, sessionJobs, signedUrls, uploadPage,
-  MAX_PAGES, STRICTNESS_LABEL, type CheckJob, type CheckSession, type CheckSheet, type SheetStatus,
+  compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession, requestRubric, sessionJobs, setGraceMarks, signedUrls, uploadPage,
+  MAX_PAGES, STRICTNESS_LABEL, type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
 } from "./copyCheckerApi";
-import { exportSessionResults, sheetTotal } from "./checkerExport";
+import { baseTotal, exportSessionResults, graceOf, isChecked, marksText, sheetTotal } from "./checkerExport";
 import { humanError } from "./checkerFetch";
 import { downloadMarkedCopy, markedCopyPages } from "./markedCopyExport";
 import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import StudentPicker from "./StudentPicker";
 import CheckSteps, { currentStep } from "./CheckSteps";
 import { useConfirm } from "./useConfirm";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useEditDialog } from "./useEditDialog";
+import ActionsMenu, { type Action } from "./ActionsMenu";
 import { useMyScope } from "@/hooks/useMyScope";
 import { useBackToClose } from "@/hooks/useBackToClose";
 
@@ -35,14 +37,15 @@ const STATUS: Record<SheetStatus, { label: string; cls: string; dot: string; ton
   pending:  { label: "No copy",   cls: "bg-gray-100 text-gray-600 ring-1 ring-inset ring-gray-200",         dot: "bg-gray-400",    tone: "text-gray-500" },
   uploaded: { label: "Uploaded",  cls: "bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200",          dot: "bg-blue-500",    tone: "text-blue-700" },
   checking: { label: "Checking…", cls: "bg-sky-50 text-sky-800 ring-1 ring-inset ring-sky-200",             dot: "bg-sky-500",     tone: "text-sky-700" },
-  checked:  { label: "Checked",   cls: "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200",       dot: "bg-amber-500",   tone: "text-amber-700" },
+  // checked = final (no manual approval): "checked" (before migration 47) and "approved" look the same
+  checked:  { label: "Checked",   cls: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200", dot: "bg-emerald-500", tone: "text-emerald-700" },
   failed:   { label: "Failed",    cls: "bg-red-50 text-red-700 ring-1 ring-inset ring-red-200",             dot: "bg-red-500",     tone: "text-red-700" },
-  approved: { label: "Approved",  cls: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200", dot: "bg-emerald-500", tone: "text-emerald-700" },
+  approved: { label: "Checked",   cls: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200", dot: "bg-emerald-500", tone: "text-emerald-700" },
 };
 /** Marking scheme card: questions shown before "Show all". */
 const SCHEME_PREVIEW = 6;
 
-type Filter = "all" | "todo" | "review" | "done";
+type Filter = "all" | "todo" | "done";
 
 /** While the scheme is being prepared or copies are being checked, the server state is re-read this often. */
 const POLL_MS = 5_000;
@@ -105,6 +108,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const noClassAssigned = !scope.loading && inInstitute && scope.batches.length === 0;
   const [picking, setPicking] = useState(false);
   const { ask, dialog } = useConfirm();
+  const { edit, dialog: editDialog } = useEditDialog();
   const [pickAll, setPickAll] = useState(false);
   const autoPicked = useRef(false);
   const [session, setSession] = useState<CheckSession | null>(null);
@@ -240,33 +244,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     setAdding(false);
   }
 
-  async function approveAllClean() {
-    const clean = sheets.filter(s => s.status === "checked" && s.ai_result && !(s.ai_result.needs_review_count || 0));
-    if (!clean.length) return toast.info("No checked copies without review flags.");
-    if (!(await ask({
-      title: `Approve AI marks for ${clean.length} student${clean.length > 1 ? "s" : ""}?`,
-      description: "Only copies without review flags are approved. You can still change marks afterwards.",
-      confirmLabel: "Approve",
-    }))) return;
-    const now = new Date().toISOString();
-    const res = await Promise.all(clean.map(s => supabase.from("check_sheets").update({
-      status: "approved", final_marks: effectiveTotal(s.ai_result!), feedback: feedbackFromAi(s.ai_result!), approved_at: now, updated_at: now,
-    }).eq("id", s.id)));
-    const failed = res.filter(r => r.error).length;
-    if (failed) toast.error(`${failed} could not be saved`); else toast.success(`${clean.length} approved`);
-    load();
-  }
-
   async function exportResults() {
     if (!session) return;
-    const withResult = sheets.filter(s => s.ai_result);
-    if (!withResult.length) return toast.info("No checked copies to export yet.");
-    const notApproved = withResult.filter(s => s.status !== "approved").length;
-    if (notApproved && !(await ask({
-      title: "Export with unapproved copies?",
-      description: `${notApproved} checked ${notApproved > 1 ? "copies are" : "copy is"} not approved yet — their AI marks will be exported.`,
-      confirmLabel: "Export anyway",
-    }))) return;
+    if (!sheets.some(s => s.ai_result)) return toast.info("No checked copies to export yet.");
     try {
       await exportSessionResults(session, sheets);
     } catch (e: any) {
@@ -281,21 +261,139 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       confirmLabel: "Delete",
       destructive: true,
     }))) return;
-    await removeFiles([...session.qp_paths, ...session.key_paths, ...sheets.flatMap(s => s.pages)]).catch(() => {});
-    const { error } = await supabase.from("check_sessions").delete().eq("id", sessionId);
-    if (error) return toast.error(humanError(error));
+    try {
+      await deleteCheckSession(sessionId);
+    } catch (e) {
+      return toast.error(humanError(e));
+    }
     toast.success("Deleted");
     onBack();
   }
 
+  async function renameSession() {
+    if (!session) return;
+    const v = await edit({
+      title: "Rename check",
+      fields: [{ name: "title", label: "Name of this check", value: session.title, maxLength: 200, required: true }],
+    });
+    if (!v || v.title === session.title) return;
+    try {
+      await renameCheckSession(sessionId, v.title);
+    } catch (e) {
+      return toast.error(humanError(e));
+    }
+    setSession(s => s && { ...s, title: v.title });
+    toast.success("Renamed");
+  }
+
+  /* ── One student: grace marks, download, edit name / roll, check again, remove ── */
+  async function editStudent(s: CheckSheet) {
+    const v = await edit({
+      title: "Edit student",
+      description: s.student_id ? "Changes the name in this check only — your class list stays as it is." : undefined,
+      fields: [
+        { name: "name", label: "Student name", value: s.student_name, maxLength: 120, required: true },
+        { name: "roll", label: "Roll no", value: s.roll_no || "", maxLength: 20 },
+      ],
+    });
+    if (!v) return;
+    const fields = { student_name: v.name, roll_no: v.roll || null };
+    if (fields.student_name === s.student_name && fields.roll_no === s.roll_no) return;
+    const { error } = await supabase.from("check_sheets").update(fields).eq("id", s.id);
+    if (error) return toast.error(humanError(error));
+    patchSheet(s.id, fields);
+    toast.success("Saved");
+  }
+
+  async function recheckStudent(s: CheckSheet) {
+    if (isChecked(s) && !(await ask({
+      title: `Check ${nameOf(s)}'s copy again?`,
+      description: "The AI checks this copy once more (counts as one more AI check). Its marks are replaced; your grace marks stay.",
+      confirmLabel: "Check again",
+    }))) return;
+    void enqueue([s.id]);
+  }
+
+  /** Grace marks on top of the AI's marks (the AI's marks themselves are not edited). */
+  async function giveGrace(s: CheckSheet) {
+    const base = baseTotal(s) ?? 0;
+    const max = Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null;
+    const room = Math.min(100, max != null ? Math.max(0, Math.floor((max - base) * 2) / 2) : 100);
+    const v = await edit({
+      title: `Grace marks · ${nameOf(s)}`,
+      description: `AI marks: ${base}${max != null ? ` / ${max}` : ""}. Grace marks are added on top and shown with a star, e.g. ${base}+2*.${max != null ? ` At most ${room} here.` : ""} Leave empty for none.`,
+      fields: [{ name: "grace", label: "Grace marks", value: graceOf(s) ? String(graceOf(s)) : "", maxLength: 5, inputMode: "decimal", placeholder: "e.g. 2" }],
+      validate: ({ grace }) => {
+        const t = (grace || "").trim();
+        if (!t) return null;
+        const g = Number(t);
+        if (!Number.isFinite(g) || g < 0) return "Type a number, like 1 or 2.5.";
+        if (g * 2 !== Math.trunc(g * 2)) return "Use whole or half marks (like 1 or 1.5).";
+        if (g > room) return room ? `At most ${room} — the total can't go above ${max ?? 100}.` : "This copy already has full marks.";
+        return null;
+      },
+    });
+    if (!v) return;
+    const g = v.grace ? Number(v.grace) : 0;
+    if (g === graceOf(s)) return;
+    try {
+      const row = await setGraceMarks(s.id, g);
+      const next = { ...s, grace_marks: Number(row.grace_marks ?? g), final_marks: row.final_marks, status: row.status };
+      patchSheet(s.id, { grace_marks: next.grace_marks, final_marks: next.final_marks, status: next.status });
+      toast.success(g ? `${nameOf(s)}: ${marksText(next)}${max != null ? `/${max}` : ""}` : `${nameOf(s)}: grace marks removed`);
+    } catch (e) {
+      toast.error(humanError(e));
+    }
+  }
+
+  /** The checked copy with the AI's ticks, marks and comments on each page, as a PDF. */
+  async function downloadChecked(s: CheckSheet) {
+    if (!session) return;
+    const t = toast.loading(`Preparing ${nameOf(s)}'s checked copy…`);
+    try {
+      await downloadMarkedCopy(session, s, { urls: {}, blind });
+      toast.success("Download started", { id: t });
+    } catch (e) {
+      toast.error(`Download failed: ${humanError(e)}`, { id: t });
+    }
+  }
+
+  async function removeStudent(s: CheckSheet) {
+    if (!(await ask({
+      title: `Remove ${nameOf(s)} from this check?`,
+      description: `Their photos and marks in this check are deleted.${s.status === "checking" ? " Checking of this copy stops." : ""}`,
+      confirmLabel: "Remove",
+      destructive: true,
+    }))) return;
+    const { error } = await supabase.from("check_sheets").delete().eq("id", s.id);   // its queued job goes too (cascade)
+    if (error) return toast.error(humanError(error));
+    removeFiles(s.pages).catch(() => {});
+    if (user) removeSheetOutputs(user.id, sessionId, [s.id]).catch(() => {});
+    setSheets(prev => prev.filter(x => x.id !== s.id));
+    setOpenId(id => id === s.id ? null : id);
+  }
+
+  /** The ⋯ menu of a student (list rows and leaderboard). */
+  const studentActions = (s: CheckSheet): (Action | false)[] => {
+    const done = isChecked(s) && !!s.ai_result;
+    return [
+      done && markedCopyPages(s).length > 0 && { label: "Download checked copy", icon: Download, onSelect: () => void downloadChecked(s) },
+      done && { label: graceOf(s) ? `Change grace marks (+${graceOf(s)})` : "Give grace marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
+      { label: "Edit name & roll no", icon: Pencil, onSelect: () => void editStudent(s) },
+      s.status === "uploaded" && s.pages.length > 0 && { label: "Check this copy", icon: ScanSearch, onSelect: () => void enqueue([s.id]) },
+      (isChecked(s) || s.status === "failed") && s.pages.length > 0 &&
+        { label: s.status === "failed" ? "Retry check" : "Check again", icon: RotateCw, onSelect: () => void recheckStudent(s) },
+      { label: "Remove from this check", icon: Trash2, danger: true, onSelect: () => void removeStudent(s) },
+    ];
+  };
+
   const counts = useMemo(() => ({
     total: sheets.length,
     todo: sheets.filter(s => s.status === "pending" || s.status === "failed").length,
-    review: sheets.filter(s => s.status === "checked").length,
-    done: sheets.filter(s => s.status === "approved").length,
+    checked: sheets.filter(isChecked).length,
+    failed: sheets.filter(s => s.status === "failed").length,
     uploaded: sheets.filter(s => s.status === "uploaded").length,
     checking: sheets.filter(s => s.status === "checking").length,
-    clean: sheets.filter(s => s.status === "checked" && !(s.ai_result?.needs_review_count || 0)).length,
   }), [sheets]);
 
   /** Name as shown in this view: "Student N" (position in the class list) while blind grading is on. */
@@ -306,15 +404,16 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const visible = sheets.filter(s =>
     filter === "all" ? true
       : filter === "todo" ? (s.status === "pending" || s.status === "failed" || s.status === "uploaded")
-      : filter === "review" ? s.status === "checked"
-      : s.status === "approved");
+      : isChecked(s));
 
   /** Copies sent for checking that the server is working on (activeWaiting) or holds until tomorrow (daily limit). */
   const waiting = activeWaiting;
   const quotaHeld = sheets.filter(s => s.status === "checking" && jobs?.copies.get(s.id)?.state === "blocked_quota").length;
-  const scored = sheets.filter(s => (s.status === "checked" || s.status === "approved") && sheetTotal(s) != null).length;
+  const scored = sheets.filter(s => isChecked(s) && sheetTotal(s) != null).length;
   const phase: "setup" | "checking" | "results" = waiting > 0 ? "checking" : scored > 0 ? "results" : "setup";
   const failedCount = sheets.filter(s => s.status === "failed").length;
+  /** failed copies that a retry can fix (while the scheme itself failed, its own Retry re-queues them) */
+  const retryable = session?.rubric_status === "failed" ? [] : sheets.filter(s => s.status === "failed" && s.pages.length > 0);
 
   /** The next student whose copy is not photographed yet: after `fromIndex`, then from the top. */
   const nextWithoutCopy = (fromIndex = -1) => {
@@ -369,12 +468,12 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       note: "Being checked on the server. Move on to the next student, or close this page — it keeps going." };
   };
 
-  const filters = [["all", "All", counts.total], ["todo", "To upload", counts.todo + counts.uploaded], ["review", "To review", counts.review], ["done", "Approved", counts.done]] as [Filter, string, number][];
+  const filters = [["all", "All", counts.total], ["todo", "To upload", counts.todo + counts.uploaded], ["done", "Checked", counts.checked]] as [Filter, string, number][];
   const stats = [
     { n: counts.total, l: "Students" },
     { n: counts.uploaded + counts.checking, l: "In progress" },
-    { n: counts.review, l: "To review" },
-    { n: counts.done, l: "Approved" },
+    { n: counts.checked, l: "Checked" },
+    { n: counts.failed, l: "Failed" },
   ];
 
   const rubricWarnings = rubricReady && (!!session.rubric!.marks_mismatch || session.rubric!.questions.some(q => q.scheme_source === "estimated"));
@@ -448,19 +547,18 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     );
 
   /** Everything not on the leaderboard: no copy yet, uploaded but not sent, or failed. */
-  const notChecked = sheets.filter(s => !((s.status === "checked" || s.status === "approved") && sheetTotal(s) != null));
+  const notChecked = sheets.filter(s => !(isChecked(s) && sheetTotal(s) != null));
   /** whose copy "Add paper" opens next, if someone in the list still has none */
   const nextPaper = nextWithoutCopy();
 
   /** One student as a card (also used for "Not checked yet" under the leaderboard). */
   const studentRow = (s: CheckSheet) => {
-    const review = s.status === "checked" ? (s.ai_result?.needs_review_count || 0) : 0;
-    const scored = s.status === "checked" || s.status === "approved";
+    const scored = isChecked(s) && sheetTotal(s) != null;
     const wait = s.status === "checking" ? checkingState(s) : null;
-    const accent = s.status === "failed" ? "ck-card--fail" : review || wait?.held ? "ck-card--warn" : wait ? "ck-card--busy" : "";
+    const accent = s.status === "failed" ? "ck-card--fail" : wait?.held ? "ck-card--warn" : wait ? "ck-card--busy" : "";
     return (
-      <li key={s.id}>
-        <button onClick={() => setOpenId(s.id)} className={`ck-card ${accent} flex min-h-[70px] w-full items-center gap-3 px-3.5 py-3 text-left sm:px-4`}>
+      <li key={s.id} className="relative">
+        <button onClick={() => setOpenId(s.id)} className={`ck-card ${accent} flex min-h-[70px] w-full items-center gap-3 py-3 pl-3.5 pr-14 text-left sm:pl-4 sm:pr-16`}>
           <span className="ck-num h-10 w-10 text-sm">
             {blind ? sheets.findIndex(x => x.id === s.id) + 1 : s.roll_no || (s.student_name[0] || "?").toUpperCase()}
           </span>
@@ -475,15 +573,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             <span className="mt-0.5 block truncate text-[15px] font-semibold text-gray-900" title={blind ? undefined : s.student_name}>{nameOf(s)}</span>
           </span>
           <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-1.5">
-            {review > 0 && <span className="ck-chip ck-chip--amber"><Eye size={12} aria-hidden="true" /> {review} to review</span>}
             {scored && (
-              <span className={`ck-chip font-bold ${s.status === "approved" ? "ck-chip--green" : ""}`}>
-                {s.status === "approved" ? s.final_marks : s.ai_result ? effectiveTotal(s.ai_result) : s.ai_marks}/{s.max_marks}
-              </span>
+              <span className="ck-chip ck-chip--green font-bold tabular-nums">{marksText(s)}/{s.max_marks ?? s.ai_result?.max_marks}</span>
             )}
           </span>
-          <ChevronRight size={16} aria-hidden="true" className="ck-chev hidden shrink-0 sm:block" />
         </button>
+        {/* outside the row button (a button can't hold another one) */}
+        <div className="absolute right-2 top-1/2 -translate-y-1/2 sm:right-3">
+          <ActionsMenu label={`Actions for ${nameOf(s)}`} actions={studentActions(s)} />
+        </div>
       </li>
     );
   };
@@ -511,6 +609,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   return (
     <div className="ck-view space-y-4 pb-40 sm:space-y-5 sm:pb-32 lg:pb-12">
       {dialog}
+      {editDialog}
       {/* Header: breadcrumb */}
       <div className="flex items-center gap-2.5 sm:gap-3">
         <button onClick={onBack} className="ck-icon-btn h-10 w-10" aria-label="Back to your checks"><ArrowLeft size={17} /></button>
@@ -531,24 +630,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           <button onClick={exportResults} disabled={!hasResults} aria-label="Export Results"
             className="ck-btn ck-btn-secondary min-h-[42px] min-w-[42px] px-3.5 text-[13px]"><Download size={15} aria-hidden="true" /><span className="hidden sm:inline">Export Results</span></button>
         </span>
-        {/* rare + destructive → behind "⋯". modal={false} and the setTimeout let the menu close before the
-            confirm dialog opens (otherwise Radix can leave focus / pointer-events stuck). */}
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <button aria-label="More actions" className="ck-icon-btn h-10 w-10">
-              <MoreHorizontal size={18} />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-[13rem] rounded-xl p-1">
-            {/* phones: Export lives here (the header button is hidden to keep the title readable) */}
-            <DropdownMenuItem disabled={!hasResults} onSelect={() => setTimeout(() => { void exportResults(); }, 0)} className="min-h-[44px] gap-2 rounded-lg font-semibold sm:hidden">
-              <Download size={14} /> {hasResults ? "Export Results" : "Export Results (check a copy first)"}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => setTimeout(() => { void deleteSession(); }, 0)} className="min-h-[44px] gap-2 rounded-lg font-semibold text-red-600 focus:text-red-700">
-              <Trash2 size={14} /> Delete check
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {/* rename / retry / delete → behind "⋯" (phones: Export too — the header button is hidden there) */}
+        <ActionsMenu label="More actions" actions={[
+          { label: "Rename check", icon: Pencil, onSelect: () => void renameSession() },
+          // desktop has its own button in the side column
+          retryable.length > 0 && { label: `Retry ${retryable.length} failed`, icon: RotateCw, onSelect: () => void enqueue(retryable.map(s => s.id)), className: "lg:hidden" },
+          { label: hasResults ? "Export Results" : "Export Results (check a copy first)", icon: Download, disabled: !hasResults,
+            onSelect: () => void exportResults(), className: "sm:hidden" },
+          { label: "Delete check", icon: Trash2, danger: true, onSelect: () => void deleteSession() },
+        ]} />
         </>}
       </div>
 
@@ -586,9 +676,10 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
         </div>
       ) : (
         <>
-      {/* Phones: one column in this order — context, status + progress, class list, scheme & settings.
-          Desktop: class list on the left, actions / progress / scheme on the right. The column wrappers are
-          display:contents on phones so `order` can interleave their children. */}
+      {/* Phones: one column in this order — context, leaderboard / class list + "Add student", scheme status,
+          a scheme that needs the teacher, progress, settings. Desktop: the same left column (leaderboard before the
+          scheme), actions / progress / scheme on the right. The column wrappers are display:contents on phones so
+          `order` can interleave their children. */}
       <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start lg:gap-6">
         <div className="contents lg:block lg:min-w-0 lg:space-y-4">
           {/* What is being checked */}
@@ -596,9 +687,14 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             <div className="flex items-start gap-3">
               <Sparkles size={18} className="mt-[3px] shrink-0 text-gray-900" aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <h2 className="break-words text-[15px] font-semibold leading-6 text-gray-900 sm:text-base">
-                  {session.title}{meta && <span className="font-normal text-gray-600"> · {meta}</span>}
-                </h2>
+                <div className="flex items-start gap-2">
+                  <h2 className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-6 text-gray-900 sm:text-base">
+                    {session.title}{meta && <span className="font-normal text-gray-600"> · {meta}</span>}
+                  </h2>
+                  <button onClick={() => void renameSession()} className="ck-icon-btn -my-1 h-8 w-8 shrink-0" aria-label="Rename check" title="Rename check">
+                    <Pencil size={14} aria-hidden="true" />
+                  </button>
+                </div>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   <span className="ck-chip ck-chip--file"><FileText size={14} className="shrink-0 text-red-500" aria-hidden="true" />
                     {session.source === "test" ? "Paper from Test History" : `Question paper · ${plural(session.qp_paths.length, "photo")}`}
@@ -612,14 +708,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             </div>
           </section>
 
-          {/* Marking scheme that needs the teacher (failed / not ready / estimated marks): above the list */}
-          {schemeNeedsAttention && <div className="order-1">{schemeCard}</div>}
-
-          {/* Class list — replaced by the leaderboard once papers are checked */}
-          <div className="order-3 min-w-0 space-y-3">
+          {/* Class list — replaced by the leaderboard once papers are checked; comes before the marking scheme */}
+          <div className="order-2 min-w-0 space-y-3">
             {phase === "results" ? (
               <>
-                <Leaderboard sheets={sheets} nameOf={nameOf} onOpen={setOpenId} />
+                <Leaderboard sheets={sheets} nameOf={nameOf} onOpen={setOpenId} actions={studentActions} />
                 {notChecked.length > 0 && (
                   <div className="space-y-2">
                     <h3 className="ck-eyebrow px-1 pt-1">Not checked yet · {notChecked.length}</h3>
@@ -671,12 +764,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
               </button>
             )}
           </div>
+
+          {/* Marking scheme that needs the teacher (failed / being prepared / estimated marks): under the list */}
+          {schemeNeedsAttention && <div className="order-4">{schemeCard}</div>}
         </div>
 
         {/* Side column */}
         <div className="contents lg:block lg:min-w-0 lg:space-y-4">
           {/* Status + main actions (actions: desktop only — phones use the bottom bar and "⋯") */}
-          <div className="order-2 space-y-3">
+          <div className="order-3 space-y-3">
             <div className="px-1">{schemeStatus}</div>
             <div className="hidden flex-col gap-2 lg:flex">
               {counts.uploaded > 0 ? (
@@ -693,9 +789,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
               {counts.uploaded > 0 && !rubricReady && (
                 <p className="px-1 text-xs font-medium text-gray-600">Copies sent now wait for the marking scheme and are checked as soon as it is ready.</p>
               )}
-              {counts.clean > 0 && (
-                <button onClick={approveAllClean} className="ck-btn ck-btn-success min-h-[50px] w-full px-4 text-[15px]">
-                  <Check size={17} aria-hidden="true" /> Approve {counts.clean} clean
+              {retryable.length > 0 && (
+                <button onClick={() => void enqueue(retryable.map(s => s.id))} className="ck-btn ck-btn-secondary min-h-[48px] w-full px-4 text-sm">
+                  <RotateCw size={16} aria-hidden="true" /> Retry {retryable.length} failed
                 </button>
               )}
               <span title={hasResults ? "Download results as Excel" : "Check at least one copy first"} className="block">
@@ -706,7 +802,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             </div>
           </div>
           {/* Progress: under the actions on desktop, under the class list on phones (so the list stays near the top) */}
-          <div className="order-4">
+          <div className="order-5">
             <CheckSteps step={currentStep(rubricReady || rubricWorking, sheets)}>
               <div className="mt-3 grid grid-cols-4 gap-1.5">
                 {stats.map(x => (
@@ -719,7 +815,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             </CheckSteps>
           </div>
 
-          <div className="order-5 space-y-4">
+          <div className="order-6 space-y-4">
             {!schemeNeedsAttention && schemeCard}
             {/* Where the leaderboard will be: a waiting note until the first papers are checked */}
             {phase === "setup" && (
@@ -731,15 +827,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
                 </span>
               </div>
             )}
-            {/* Class analytics — once at least 2 copies are approved */}
-            {counts.done >= 2 && (
+            {/* Class analytics — once at least 2 copies are checked */}
+            {counts.checked >= 2 && (
               <div className="ck-panel rounded-2xl p-2">
                 <button className="ck-btn ck-btn-ghost w-full justify-between gap-3 px-3 py-2.5 text-left" onClick={() => setShowAnalytics(v => !v)} aria-expanded={showAnalytics} aria-controls="class-analytics-details">
                   <span className="flex min-w-0 items-center gap-3">
                     <span aria-hidden="true" className="ck-num h-9 w-9 text-gray-700"><BarChart3 size={17} /></span>
                     <span className="min-w-0">
                       <span className="block text-sm font-bold text-gray-900">Class analytics</span>
-                      <span className="block text-xs font-medium text-gray-600">{counts.done} approved</span>
+                      <span className="block text-xs font-medium text-gray-600">{counts.checked} checked</span>
                     </span>
                   </span>
                   <ChevronDown size={17} aria-hidden="true" className={`ck-rotate shrink-0 text-gray-500 ${showAnalytics ? "rotate-180" : ""}`} />
@@ -751,17 +847,17 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             {/* Blind grading */}
             <label className="ck-panel flex min-h-[72px] cursor-pointer items-center justify-between gap-4 rounded-2xl px-4 py-3.5">
               <span className="min-w-0">
-                <span className="flex items-center gap-1.5 text-sm font-bold text-gray-900"><EyeOff size={15} className="shrink-0 text-gray-500" aria-hidden="true" /> Hide student names during review</span>
+                <span className="flex items-center gap-1.5 text-sm font-bold text-gray-900"><EyeOff size={15} className="shrink-0 text-gray-500" aria-hidden="true" /> Hide student names</span>
                 <span className="mt-0.5 block text-xs leading-5 text-gray-600">Shows "Student 1, 2…" here only — names stay saved and appear in the Excel export.</span>
               </span>
-              <input type="checkbox" role="switch" checked={blind} onChange={toggleBlind} className="ck-switch" aria-label="Hide student names during review" />
+              <input type="checkbox" role="switch" checked={blind} onChange={toggleBlind} className="ck-switch" aria-label="Hide student names" />
             </label>
           </div>
         </div>
       </div>
 
       {/* Phones / tablets: sticky actions (desktop has them in the side column) */}
-      {(counts.uploaded > 0 || counts.clean > 0) && (
+      {(counts.uploaded > 0 || retryable.length > 0) && (
         <div className="fixed inset-x-0 bottom-0 z-40 sm:px-4 sm:pb-4 md:px-8 lg:hidden">
           <div className="mx-auto flex max-w-[1216px] justify-end">
           <div className="ck-dock ck-dock--float ck-blur flex w-full flex-col gap-2 p-3 sm:w-auto sm:max-w-full sm:flex-row sm:items-center sm:p-2.5"
@@ -776,9 +872,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
                   <ScanSearch size={16} aria-hidden="true" /> Check {counts.uploaded} uploaded
                 </button>
               )}
-              {counts.clean > 0 && (
-                <button onClick={approveAllClean} className="ck-btn ck-btn-success min-h-[52px] flex-1 whitespace-nowrap px-3 text-sm sm:min-w-[220px] sm:px-5">
-                  <Check size={16} aria-hidden="true" /> Approve {counts.clean} clean
+              {retryable.length > 0 && (
+                <button onClick={() => void enqueue(retryable.map(s => s.id))} className="ck-btn ck-btn-secondary min-h-[52px] flex-1 whitespace-nowrap px-3 text-sm sm:min-w-[200px] sm:px-5">
+                  <RotateCw size={16} aria-hidden="true" /> Retry {retryable.length} failed
                 </button>
               )}
             </div>
@@ -837,14 +933,17 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           nextIsNew={!nextCopy && canAddByName}
           onChange={fields => patchSheet(open.id, fields)}
           onCheck={() => void enqueue([open.id])}
-          onDeleted={() => { setSheets(prev => prev.filter(s => s.id !== open.id)); setOpenId(null); }}
+          onEdit={() => void editStudent(open)}
+          onRecheck={() => void recheckStudent(open)}
+          onGrace={() => void giveGrace(open)}
+          onRemove={() => void removeStudent(open)}
         />
       )}
     </div>
   );
 }
 
-/* ── Leaderboard: checked copies ranked by score (approved marks, else the AI's with the teacher's changes) ── */
+/* ── Leaderboard: checked copies ranked by score (AI marks + grace marks, shown as 27+2*) ── */
 const MEDAL: Record<number, string> = {
   1: "!bg-amber-100 !text-amber-900 !border-amber-300",
   2: "!bg-slate-100 !text-slate-700 !border-slate-300",
@@ -852,14 +951,16 @@ const MEDAL: Record<number, string> = {
 };
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-function Leaderboard({ sheets, nameOf, onOpen }: {
+function Leaderboard({ sheets, nameOf, onOpen, actions }: {
   sheets: CheckSheet[];
   /** how to show a student (blind mode masks names) */
   nameOf: (s: CheckSheet) => string;
   onOpen: (sheetId: string) => void;
+  /** the ⋯ menu of a student */
+  actions: (s: CheckSheet) => (Action | false)[];
 }) {
   const rows = sheets
-    .filter(s => s.status === "checked" || s.status === "approved")
+    .filter(isChecked)
     .map(s => ({ s, total: sheetTotal(s), pct: percentOf(s), max: Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null, rank: 0 }))
     .filter(r => r.total != null)
     .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.total! - a.total! || nameOf(a.s).localeCompare(nameOf(b.s), undefined, { numeric: true }));
@@ -870,7 +971,7 @@ function Leaderboard({ sheets, nameOf, onOpen }: {
   });
   const pcts = rows.map(r => r.pct).filter((p): p is number => p != null);
   const avg = pcts.length ? round1(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null;
-  const notApproved = rows.filter(r => r.s.status !== "approved").length;
+  const anyGrace = rows.some(r => graceOf(r.s) > 0);
 
   return (
     <section aria-labelledby="ck-leaderboard-title" className="ck-panel ck-reveal overflow-hidden rounded-2xl">
@@ -881,17 +982,13 @@ function Leaderboard({ sheets, nameOf, onOpen }: {
           <p className="text-xs font-medium text-gray-600">{rows.length} checked{avg != null && ` · class average ${avg}%`}</p>
         </div>
       </div>
-      {notApproved > 0 && (
-        <p className="flex items-start gap-1.5 border-b border-gray-100 bg-orange-50/70 px-4 py-2.5 text-xs font-semibold leading-5 text-orange-800 sm:px-5">
-          <Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> {notApproved} not approved yet, so those scores are the AI's. Tap a student to review and approve.
-        </p>
-      )}
       <ol className="divide-y divide-gray-100">
-        {rows.map(({ s, total, pct, max, rank }) => {
-          const review = s.status === "checked" ? (s.ai_result?.needs_review_count || 0) : 0;
+        {rows.map(({ s, pct, max, rank }) => {
+          const unsure = s.ai_result?.needs_review_count || 0;
+          const grace = graceOf(s);
           return (
-            <li key={s.id}>
-              <button onClick={() => onOpen(s.id)} className="ck-row flex min-h-[68px] w-full items-center gap-3 px-3.5 py-3 text-left sm:px-5">
+            <li key={s.id} className="relative">
+              <button onClick={() => onOpen(s.id)} className="ck-row flex min-h-[68px] w-full items-center gap-3 py-3 pl-3.5 pr-14 text-left sm:pl-5 sm:pr-16">
                 <span className={`ck-num h-9 w-9 text-sm ${MEDAL[rank] || ""}`}>
                   <span className="sr-only">Rank </span>{rank}
                 </span>
@@ -903,19 +1000,27 @@ function Leaderboard({ sheets, nameOf, onOpen }: {
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="block text-base font-extrabold tabular-nums leading-tight text-gray-900">
-                    {round1(total!)}{max != null && <span className="text-xs font-bold text-gray-500">/{max}</span>}
+                  <span className="block text-base font-extrabold tabular-nums leading-tight text-gray-900"
+                    title={grace ? `${baseTotal(s)} by the AI + ${grace} grace` : undefined}>
+                    {marksText(s)}{max != null && <span className="text-xs font-bold text-gray-500">/{max}</span>}
                   </span>
-                  <span className={`block text-[11px] font-bold ${s.status === "approved" ? "text-emerald-700" : review ? "text-orange-700" : "text-gray-500"}`}>
-                    {s.status === "approved" ? "Approved" : review ? `${review} to review` : "AI marks"}
+                  <span className={`block text-[11px] font-bold ${unsure ? "text-amber-700" : "text-emerald-700"}`}>
+                    {unsure ? `AI unsure on ${unsure}` : "Checked"}
                   </span>
                 </span>
-                <ChevronRight size={16} aria-hidden="true" className="ck-chev hidden shrink-0 sm:block" />
               </button>
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 sm:right-3">
+                <ActionsMenu label={`Actions for ${nameOf(s)}`} actions={actions(s)} />
+              </div>
             </li>
           );
         })}
       </ol>
+      {anyGrace && (
+        <p className="border-t border-gray-100 px-4 py-2.5 text-[11.5px] font-medium text-gray-600 sm:px-5">
+          <b className="font-extrabold text-gray-900">*</b> grace marks you added on top of the AI's marks
+        </p>
+      )}
     </section>
   );
 }
@@ -950,7 +1055,7 @@ function SchemeList({ session }: { session: CheckSession }) {
 }
 
 /* ── One student's copy: camera → pages → check → review → approve ── */
-function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onDeleted }: {
+function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onRemove }: {
   sheet: CheckSheet; displayName: string; blind: boolean; session: CheckSession; userId: string;
   /** while "checking": what the copy waits for (scheme / server / daily limit) */
   checkingNote: string;
@@ -960,18 +1065,18 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
    *  none → back to the class screen */
   onNextCopy?: () => void;
   nextIsNew?: boolean;
-  onChange: (f: Partial<CheckSheet>) => void; onCheck: () => void; onDeleted: () => void;
+  onChange: (f: Partial<CheckSheet>) => void; onCheck: () => void;
+  /** student actions — the dialogs (confirm / edit) live in the class view */
+  onEdit: () => void; onRecheck: () => void; onGrace: () => void; onRemove: () => void;
 }) {
   const cam = useRef<HTMLInputElement>(null);
   const pick = useRef<HTMLInputElement>(null);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState(0);
-  const [marks, setMarks] = useState<string>(String(sheet.final_marks ?? (sheet.ai_result ? effectiveTotal(sheet.ai_result) : sheet.ai_marks) ?? ""));
-  const [feedback, setFeedback] = useState(sheet.feedback || (sheet.ai_result ? feedbackFromAi(sheet.ai_result) : ""));
-  const [saving, setSaving] = useState(false);
+  /** a PDF over 15 MB being compressed in the browser before its upload */
+  const [compressing, setCompressing] = useState<{ page: number; pages: number } | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
   const [downloadBusy, setDownloadBusy] = useState(false);
-  const { ask, dialog } = useConfirm();
   // Phone Back closes the full-screen page viewer first.
   useBackToClose(!!viewer, () => setViewer(null), "ck-viewer");
 
@@ -980,22 +1085,6 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     if (missing.length) signedUrls(missing).then(u => setUrls(prev => ({ ...prev, ...u })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheet.pages]);
-
-  useEffect(() => {   // AI result arrived while open → prefill
-    if (sheet.status === "checked" && sheet.ai_result) {
-      setMarks(String(effectiveTotal(sheet.ai_result)));
-      setFeedback(feedbackFromAi(sheet.ai_result));
-    }
-  }, [sheet.status, sheet.ai_result]);
-
-  /** ✎ on a question: backend saves it (audit-logged); the total and untouched feedback follow. */
-  async function overrideQuestion(qNo: string, m: number, note: string) {
-    const before = sheet.ai_result;
-    const { sheet: s } = await overrideMarks(sheet.id, qNo, m, note);
-    if (before && feedback === feedbackFromAi(before) && s.ai_result) setFeedback(feedbackFromAi(s.ai_result));
-    onChange({ ai_result: s.ai_result, final_marks: s.final_marks, status: s.status });
-    if (s.ai_result) setMarks(String(effectiveTotal(s.ai_result)));
-  }
 
   async function downloadMarked() {
     setDownloadBusy(true);
@@ -1019,26 +1108,33 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     if (room <= 0) return toast.error(`Max ${MAX_PAGES} pages per copy.`);
     let pages = [...sheet.pages];
     setUploading(n => n + Math.min(files.length, room));
+    const onPdf = (ev: PdfShrinkEvent) => {
+      if (ev.kind === "progress") return setCompressing({ page: ev.page, pages: ev.pages });
+      setCompressing(null);
+      toast.success(compressedText(ev));
+    };
     for (const f of files.slice(0, room)) {
       try {
-        const path = await uploadPage(userId, session.id, `sheets/${sheet.id}`, f);
+        const path = await uploadPage(userId, session.id, `sheets/${sheet.id}`, f, { maxPdfPages: MAX_PAGES, onPdf });
         pages = [...pages, path];
         const local = f.type.startsWith("image/") ? URL.createObjectURL(f) : "";
         if (local) setUrls(prev => ({ ...prev, [path]: local }));
-        const status: SheetStatus = sheet.status === "approved" ? "approved" : "uploaded";
+        // a new page on a checked copy: its score no longer fits it → "uploaded", Done checks it again
+        const status: SheetStatus = "uploaded";
         const { error } = await supabase.from("check_sheets").update({ pages, status, updated_at: new Date().toISOString() }).eq("id", sheet.id);
         if (error) throw error;
         onChange({ pages, status });
       } catch (err: any) {
         toast.error(humanError(err, "Upload failed"));
       }
+      setCompressing(null);
       setUploading(n => n - 1);
     }
   }
 
   async function removePage(path: string) {
     const pages = sheet.pages.filter(p => p !== path);
-    const status: SheetStatus = pages.length ? (sheet.status === "pending" ? "uploaded" : sheet.status) : "pending";
+    const status: SheetStatus = pages.length ? "uploaded" : "pending";   // pages changed: check again with Done
     const { error } = await supabase.from("check_sheets").update({ pages, status }).eq("id", sheet.id);
     if (error) return toast.error(humanError(error));
     removeFiles([path]).catch(() => {});
@@ -1052,38 +1148,14 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     if (onNextCopy) onNextCopy(); else onClose();
   }
 
-  async function approve() {
-    const m = parseFloat(marks);
-    if (Number.isNaN(m) || m < 0 || (sheet.max_marks != null && m > Number(sheet.max_marks))) {
-      return toast.error(`Marks must be between 0 and ${sheet.max_marks ?? "max"}.`);
-    }
-    setSaving(true);
-    const now = new Date().toISOString();
-    const { error } = await supabase.from("check_sheets").update({
-      status: "approved", final_marks: m, feedback: feedback.trim() || null, approved_at: now, updated_at: now,
-    }).eq("id", sheet.id);
-    setSaving(false);
-    if (error) return toast.error(humanError(error));
-    onChange({ status: "approved", final_marks: m, feedback: feedback.trim() || null });
-    toast.success(`${displayName}: ${m}/${sheet.max_marks}`);
-    if (onNext) onNext();
-  }
-
-  async function deleteStudent() {
-    if (!(await ask({
-      title: `Remove ${displayName} from this check?`,
-      description: "Their photos and marks in this check are deleted.",
-      confirmLabel: "Remove",
-      destructive: true,
-    }))) return;
-    await removeFiles(sheet.pages).catch(() => {});
-    const { error } = await supabase.from("check_sheets").delete().eq("id", sheet.id);
-    if (error) return toast.error(humanError(error));
-    onDeleted();
-  }
 
   const r = sheet.ai_result;
   const pageCount = sheet.pages.length;
+  /** checked = final (no approval step) */
+  const done = isChecked(sheet) && !!r;
+  const grace = graceOf(sheet);
+  const maxMarks = Number(sheet.max_marks ?? r?.max_marks ?? 0) || null;
+  const pct = percentOf(sheet);
 
   // Keyboard: Esc closes the page viewer, then the copy; ← / → turn pages in the viewer.
   useEffect(() => {
@@ -1105,8 +1177,6 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
 
   return (
     <>
-    {/* outside the overlay: portal clicks bubble through React, and the overlay closes the copy on click */}
-    {dialog}
     {/* Portal to <body>: inside the page, the sticky page header (z-50) sat on top of this sheet's top bar. */}
     {createPortal(
     <div className="ck-overlay ck-blur fixed inset-0 z-[60] flex font-halenoir text-[#1B1B1B] sm:items-center sm:justify-center sm:p-4" onClick={onClose}>
@@ -1118,10 +1188,14 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
         <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-gray-200/80 bg-white/95 px-3 py-2.5 sm:px-4"
           style={{ paddingTop: "max(10px, env(safe-area-inset-top))" }}>
           <button onClick={onClose} className="ck-icon-btn h-11 w-11" aria-label="Close"><X size={18} /></button>
-          <div className="min-w-0 flex-1 text-center">
-            <p className="truncate text-[15px] font-extrabold text-gray-900">{displayName}</p>
-            <p className="text-xs font-medium text-gray-600">{sheet.roll_no && !blind ? `Roll ${sheet.roll_no} · ` : ""}{position}</p>
-          </div>
+          {/* tap the name to edit it (and the roll no) */}
+          <button type="button" onClick={onEdit} className="ck-focus group min-w-0 flex-1 rounded-xl px-1 py-0.5 text-center" aria-label={`Edit name and roll no of ${displayName}`}>
+            <span className="flex items-center justify-center gap-1.5">
+              <span className="truncate text-[15px] font-extrabold text-gray-900">{displayName}</span>
+              <Pencil size={12} aria-hidden="true" className="shrink-0 text-gray-400 group-hover:text-gray-700" />
+            </span>
+            <span className="block text-xs font-medium text-gray-600">{sheet.roll_no && !blind ? `Roll ${sheet.roll_no} · ` : ""}{position}</span>
+          </button>
           <button disabled={!onPrev} onClick={onPrev} className="ck-icon-btn h-11 w-11" aria-label="Previous student"><ChevronLeft size={18} /></button>
           <button disabled={!onNext} onClick={onNext} className="ck-icon-btn h-11 w-11" aria-label="Next student"><ChevronRight size={18} /></button>
         </div>
@@ -1135,7 +1209,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
             <div className="mb-2.5 flex items-baseline justify-between gap-2">
               <h3 className="text-sm font-bold text-gray-900">Copy</h3>
               <p className="text-xs font-medium text-gray-600" aria-live="polite">
-                {pageCount} page{pageCount === 1 ? "" : "s"}{uploading > 0 && ` · uploading ${uploading}…`}
+                {pageCount} page{pageCount === 1 ? "" : "s"}
+                {compressing ? ` · compressing PDF, page ${compressing.page}/${compressing.pages}…` : uploading > 0 && ` · uploading ${uploading}…`}
               </p>
             </div>
             {(pageCount > 0 || uploading > 0) && (
@@ -1165,7 +1240,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
             )}
             {pageCount === 0 && (
               <p className="mb-3 rounded-xl border border-dashed border-gray-300 bg-white/70 px-3 py-3 text-xs leading-5 text-gray-600">
-                Photograph each page of the copy, or upload a scanned PDF (all pages in one file is fine).
+                Photograph each page of the copy, or upload a scanned PDF (all pages in one file is fine; a PDF over 15 MB is compressed automatically).
               </p>
             )}
             {pageCount < MAX_PAGES && !locked && (
@@ -1211,7 +1286,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
           )}
         </div>
 
-        {/* Right: AI result, marks, feedback */}
+        {/* Right: AI result, grace marks */}
         <div className="space-y-4 p-4 pb-32 sm:p-5 sm:pb-32 md:min-h-0 md:overflow-y-auto md:overscroll-contain md:pb-6">
           {/* Status / result */}
           {sheet.status === "checking" && (
@@ -1233,52 +1308,62 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
             </div>
           )}
 
-          {r && (sheet.status === "checked" || sheet.status === "approved") && (
+          {r && done && (
             <>
               <div className="ck-panel rounded-2xl p-4 sm:p-5">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="text-4xl font-extrabold tabular-nums tracking-tight text-gray-900">{effectiveTotal(r)}</span>
-                  <span className="text-lg font-bold text-gray-500">/ {r.max_marks}</span>
-                  {r.teacher_total != null
-                    ? <span className="ml-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 ring-1 ring-inset ring-blue-200">with your changes · AI gave {r.total_marks_awarded}</span>
-                    : <span className="ml-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-bold text-gray-700">AI · {r.percentage}%</span>}
+                  <span className="text-4xl font-extrabold tabular-nums tracking-tight text-gray-900">{marksText(sheet)}</span>
+                  {maxMarks != null && <span className="text-lg font-bold text-gray-500">/ {maxMarks}</span>}
+                  <span className="ml-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                    Checked{pct != null && ` · ${Math.round(pct)}%`}
+                  </span>
                 </div>
+                {grace > 0 && (
+                  <p className="mt-1.5 text-xs font-semibold text-gray-600">{baseTotal(sheet)} by the AI + {grace} grace marks (*) = {sheetTotal(sheet)}</p>
+                )}
                 <div className="ck-bar ck-bar--ink mt-3 h-1.5" aria-hidden="true">
-                  <span style={{ "--p": r.max_marks ? Math.min(1, effectiveTotal(r) / r.max_marks) : 0 } as React.CSSProperties} />
+                  <span style={{ "--p": Math.min(1, (pct ?? 0) / 100) } as React.CSSProperties} />
                 </div>
+                {r.teacher_total != null && (
+                  <p className="mt-2 text-xs leading-5 text-gray-600">Includes question marks changed before marks were locked (the AI gave {r.total_marks_awarded}).</p>
+                )}
                 {r.overall_remarks && <p className="mt-3 text-[13px] leading-5 text-gray-700">{r.overall_remarks}</p>}
                 {(r.needs_review_count || 0) > 0 && (
-                  <p className="mt-3 flex items-start gap-1.5 rounded-xl bg-orange-50 px-3 py-2 text-xs font-bold leading-5 text-orange-800 ring-1 ring-inset ring-orange-200"><Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> {r.needs_review_count} answer(s) marked “Review” — please look before approving.</p>
+                  <p className="mt-3 flex items-start gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold leading-5 text-amber-800 ring-1 ring-inset ring-amber-200">
+                    <Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> The AI was unsure about {r.needs_review_count} answer{r.needs_review_count === 1 ? "" : "s"} (marked below). Have a look — add grace marks or check the copy again if needed.
+                  </p>
                 )}
+                <button onClick={onGrace} className="ck-btn ck-btn-secondary mt-3.5 min-h-[44px] w-full rounded-xl px-4 text-[13px] sm:w-auto">
+                  <CirclePlus size={15} aria-hidden="true" /> {grace ? `Change grace marks (+${grace})` : "Give grace marks"}
+                </button>
+                <p className="mt-2 text-[11.5px] leading-4 text-gray-500">The AI's marks can't be changed. Grace marks are added on top and shown with a *.</p>
               </div>
               <div className="ck-panel overflow-hidden rounded-2xl">
-                <AiQuestionList questions={r.graded_questions || []} onOverride={overrideQuestion} />
+                <AiQuestionList questions={r.graded_questions || []} />
               </div>
               {markedCopyPages(sheet).length > 0 && (
                 <button onClick={downloadMarked} disabled={downloadBusy}
                   className={`ck-btn ck-btn-secondary min-h-[48px] w-full rounded-2xl text-sm ${downloadBusy ? "cursor-progress" : ""}`}>
-                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <FileText size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : "Download marked copy"}
+                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : "Download checked copy"}
                 </button>
               )}
-              <div className="ck-panel space-y-3 rounded-2xl p-4 sm:p-5">
-                <div>
-                  <label htmlFor="final-marks" className="text-[13px] font-semibold text-gray-800">Final marks (edit if needed)</label>
-                  <div className="mt-1.5 flex items-center gap-2">
-                    <input type="number" inputMode="decimal" step="0.5" min="0" value={marks} onChange={e => setMarks(e.target.value)}
-                      id="final-marks" className="ck-input ck-input--score max-w-[10rem]" />
-                    {sheet.max_marks != null && <span className="text-base font-bold text-gray-500">/ {sheet.max_marks}</span>}
-                  </div>
-                </div>
-                <div>
-                  <label htmlFor="student-feedback" className="text-[13px] font-semibold text-gray-800">Feedback for the student</label>
-                  <textarea rows={4} value={feedback} onChange={e => setFeedback(e.target.value)}
-                    id="student-feedback" className="ck-input mt-1.5" />
-                </div>
-              </div>
             </>
           )}
 
-          <button onClick={deleteStudent} className="ck-btn ck-btn-link-danger min-h-[44px] rounded-xl px-2 text-xs"><Trash2 size={14} aria-hidden="true" /> Remove student from this check</button>
+          {/* Student actions */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-gray-200/80 pt-4">
+            <button onClick={onEdit} className="ck-btn ck-btn-secondary min-h-[42px] rounded-xl px-3.5 text-xs">
+              <Pencil size={14} aria-hidden="true" /> Edit name
+            </button>
+            {done && sheet.pages.length > 0 && (
+              <button onClick={onRecheck} className="ck-btn ck-btn-secondary min-h-[42px] rounded-xl px-3.5 text-xs">
+                <RotateCw size={14} aria-hidden="true" /> Check again
+              </button>
+            )}
+            <button onClick={onRemove} className="ck-btn ck-btn-link-danger ml-auto min-h-[42px] rounded-xl px-2 text-xs">
+              <Trash2 size={14} aria-hidden="true" /> Remove student
+            </button>
+          </div>
         </div>
         </div>
 
@@ -1287,13 +1372,10 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
           {sheet.pages.length === 0 && uploading === 0 && (sheet.status === "pending" || sheet.status === "uploaded") && (
             <p className="text-center text-xs font-medium text-gray-600 md:flex-1 md:text-left md:text-[13px]">Take at least one photo of the copy.</p>
           )}
-          {sheet.status === "checked" ? (
-            <button onClick={approve} disabled={saving} className={`ck-btn ck-btn-success min-h-[52px] w-full rounded-2xl px-6 text-sm md:w-auto md:min-w-[320px] ${saving ? "ck-btn--busy" : ""}`}>
-              {saving ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" /> Saving…</> : <><Check size={16} aria-hidden="true" /> {`Approve ${marks || 0}/${sheet.max_marks}${onNext ? " & next" : ""}`}</>}
-            </button>
-          ) : sheet.status === "approved" ? (
-            <button onClick={approve} disabled={saving} className={`ck-btn ck-btn-primary min-h-[52px] w-full rounded-2xl px-6 text-sm md:w-auto md:min-w-[320px] ${saving ? "ck-btn--busy" : ""}`}>
-              {saving ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" /> Saving…</> : "Save changes"}
+          {done ? (
+            /* checked = final: nothing to approve, just move on */
+            <button onClick={onNext || onClose} className="ck-btn ck-btn-primary min-h-[52px] w-full rounded-2xl px-6 text-sm md:w-auto md:min-w-[320px]">
+              {onNext ? <>Next student <ChevronRight size={16} aria-hidden="true" /></> : "Close"}
             </button>
           ) : sheet.status === "failed" ? (
             <button onClick={onCheck} disabled={uploading > 0 || sheet.pages.length === 0}

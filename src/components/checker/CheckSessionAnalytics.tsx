@@ -1,10 +1,10 @@
 // src/components/checker/CheckSessionAnalytics.tsx
 // Class-level analytics for a Check Copies session — computed in the browser from check_sheets.
-// Uses APPROVED copies only (final marks). Plain CSS bars: no chart library, no animation (lite mode).
+// Uses checked copies (final at once: AI marks + grace). Plain CSS bars: no chart library, no animation (lite mode).
 
 import React, { useMemo } from "react";
 import { effectiveMarks } from "./AiGradeBreakdown";
-import { questionNumbers, sheetTotal } from "./checkerExport";
+import { isChecked, questionNumbers, sheetTotal } from "./checkerExport";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -30,7 +30,7 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
   onOpen: (sheetId: string) => void;
 }) {
   const stats = useMemo(() => {
-    const approved = sheets.filter(s => s.status === "approved" && s.ai_result);
+    const approved = sheets.filter(s => isChecked(s) && s.ai_result);
     const pcts = approved.map(percentOf).filter((p): p is number => p != null);
     const avg = pcts.length ? round1(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null;
 
@@ -46,7 +46,7 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
     });
 
     const buckets = BUCKETS.map(b => ({ ...b, count: pcts.filter(p => p >= b.min && p < b.max).length }));
-    const review = sheets.filter(s => (s.status === "checked" || s.status === "approved") && (s.ai_result?.needs_review_count || 0) > 0);
+    const review = sheets.filter(s => isChecked(s) && (s.ai_result?.needs_review_count || 0) > 0);
     return { approved: approved.length, avg, perQuestion, buckets, review };
   }, [session, sheets]);
 
@@ -64,7 +64,7 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
           <div className="ck-bar ck-bar--ink h-2.5">
             <span style={{ "--p": Math.min(100, stats.avg ?? 0) / 100 } as React.CSSProperties} />
           </div>
-          <p className="mt-1.5 text-xs text-gray-600">from {stats.approved} approved {stats.approved === 1 ? "copy" : "copies"}</p>
+          <p className="mt-1.5 text-xs text-gray-600">from {stats.approved} checked {stats.approved === 1 ? "copy" : "copies"} (grace marks included)</p>
         </div>
       </div>
 
@@ -112,10 +112,10 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
       {/* 3. Needs review */}
       <div>
         <p className="mb-2 text-[13px] font-semibold text-gray-700">
-          Answers flagged for review · {stats.review.length} {stats.review.length === 1 ? "student" : "students"}
+          Answers the AI was unsure about · {stats.review.length} {stats.review.length === 1 ? "student" : "students"}
         </p>
         {stats.review.length === 0 ? (
-          <p className="text-xs text-gray-600">No copies with review flags.</p>
+          <p className="text-xs text-gray-600">None — the AI was sure about every answer.</p>
         ) : (
           <div className="flex flex-wrap gap-1.5">
             {stats.review.map(s => (
