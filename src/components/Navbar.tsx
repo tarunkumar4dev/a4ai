@@ -6,6 +6,7 @@ import { useAccess } from "@/context/AccessProvider";
 import { resolveHomeRoute } from "@/lib/homeRoute";
 import { supabase } from "@/lib/supabaseClient";
 import { Search, Menu, X, ArrowRight, User, Settings, LogOut, ChevronRight } from "lucide-react";
+import { FontSizeMenu } from "@/components/FontSizeMenu";
 
 const navItems = [
   { name: "Home", path: "/" },
@@ -132,7 +133,7 @@ export default function Navbar() {
               />
               <span
                 className="font-bold tracking-tight text-[#1B1B1B]"
-                style={{ fontSize: "20px", lineHeight: "1.2" }}
+                style={{ fontSize: "1.25rem", lineHeight: "1.2" }}
               >
                 a4ai
               </span>
@@ -247,6 +248,12 @@ export default function Navbar() {
                 </div>
               )}
             </div>
+
+            <FontSizeMenu
+              showSettingsLink={loggedIn}
+              iconClassName="h-5 w-5"
+              className="h-9 w-9 rounded-lg border border-gray-200 bg-white text-[#1B1B1B] hover:border-gray-300 hover:bg-white data-[state=open]:bg-[#F7F8FA] lg:mr-0.5"
+            />
 
             <div className="hidden items-center gap-2.5 lg:flex whitespace-nowrap">
               {!loggedIn ? (

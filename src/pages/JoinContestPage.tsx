@@ -130,7 +130,7 @@ const Title = styled(motion.h2)`
 const Subtitle = styled(motion.p)`
   color: ${BRAND.muted};
   margin: 8px 0 18px;
-  font-size: 15.5px;
+  font-size: 0.96875rem;
   .dark & { color: #9aa6d1; }
 `;
 
@@ -140,7 +140,7 @@ const PillRow = styled.div`
 `;
 
 const Pill = styled.span`
-  font-weight: 800; font-size: 12.5px;
+  font-weight: 800; font-size: 0.78125rem;
   border-radius: 999px; padding: 6px 10px;
   border: 1px dashed rgba(109,94,252,.28);
   background: rgba(109,94,252,.06);
@@ -157,7 +157,7 @@ const Form = styled(motion.form)`
 `;
 
 const Group = styled.div`display: grid; gap: 8px;`;
-const Label = styled.label`font-size: 13px; font-weight: 900; color: #5b63d6;`;
+const Label = styled.label`font-size: 0.8125rem; font-weight: 900; color: #5b63d6;`;
 
 const PrefixField = styled(motion.div) <{ invalid?: boolean }>`
   position: relative;
@@ -165,7 +165,7 @@ const PrefixField = styled(motion.div) <{ invalid?: boolean }>`
   .prefix {
     position: absolute;
     left: 8px; top: 50%; transform: translateY(-50%);
-    font-weight: 900; font-size: 12px; letter-spacing: .045em;
+    font-weight: 900; font-size: 0.75rem; letter-spacing: .045em;
     color: ${({ invalid }) => (invalid ? "#ef4444" : "#5b63d6")};
     background: ${({ invalid }) => (invalid ? "rgba(239,68,68,.10)" : "rgba(99,102,241,.10)")};
     border: 1px solid ${({ invalid }) => (invalid ? "rgba(239,68,68,.35)" : "rgba(99,102,241,.25)")};
@@ -175,7 +175,7 @@ const PrefixField = styled(motion.div) <{ invalid?: boolean }>`
   input {
     width: 100%; height: 50px; border-radius: 14px;
     border: 1px solid ${({ invalid }) => (invalid ? "#ef4444" : "rgba(99,102,241,.22)")};
-    padding: 0 14px 0 76px; font-size: 16px; color: ${BRAND.ink};
+    padding: 0 14px 0 76px; font-size: 1rem; color: ${BRAND.ink};
     background: #fff; transition: box-shadow .18s ease, border-color .18s ease;
     &::placeholder { color: #9aa3b2; }
     &:focus { outline: none; border-color: #6d5efc; box-shadow: 0 0 0 5px ${BRAND.ring}; }
@@ -201,21 +201,21 @@ const Ghost = styled(motion.button)`
   ${buttonBase};
   height: 40px; padding: 0 12px; border-radius: 12px;
   border: 1px dashed rgba(109,94,252,.30);
-  background: #fff; color: #5b63d6; font-size: 13px;
+  background: #fff; color: #5b63d6; font-size: 0.8125rem;
   &:hover { background: rgba(99,102,241,.06); transform: translateY(-1px); border-color: rgba(99,102,241,.45); }
   .dark & { background: #0b0e1b; color: #c9cfff; }
 `;
 
 const Primary = styled(motion.button)`
   ${buttonBase};
-  min-width: 188px; height: 50px; border-radius: 14px; color: #fff; font-size: 15.5px;
+  min-width: 188px; height: 50px; border-radius: 14px; color: #fff; font-size: 0.96875rem;
   background: ${BRAND.grad}; background-size: 200% 100%;
   box-shadow: 0 14px 28px rgba(109,94,252,.22);
   animation: ${shimmer} 8s linear infinite;
 `;
 
 const Error = styled(motion.div)`
-  color: #ef4444; font-size: 12.5px; margin-top: 6px;
+  color: #ef4444; font-size: 0.78125rem; margin-top: 6px;
 `;
 
 /* ================= Public list ================= */
@@ -225,13 +225,13 @@ const ListHeader = styled(motion.div)`
 `;
 
 const ListTitle = styled.h3`
-  margin: 0; color: #2d3150; font-size: 18px; font-weight: 900;
+  margin: 0; color: #2d3150; font-size: 1.125rem; font-weight: 900;
   .dark & { color: #e6e9ff; }
 `;
 
 const Search = styled(motion.input)`
   width: 240px; height: 42px; border-radius: 12px; border: 1px solid rgba(99,102,241,.22);
-  padding: 0 12px; font-size: 14px; background: #fff; color: ${BRAND.ink}; transition: all 0.2s ease;
+  padding: 0 12px; font-size: 0.875rem; background: #fff; color: ${BRAND.ink}; transition: all 0.2s ease;
   &::placeholder { color: #9aa3b2; }
   &:focus { outline: none; box-shadow: 0 0 0 5px ${BRAND.ring}; border-color: #6d5efc; }
   @media (max-width: 520px) { width: 100%; }
@@ -255,18 +255,18 @@ const Item = styled(motion.div)`
 `;
 
 const Name = styled.div`
-  color: #303659; font-weight: 900; font-size: 16px; margin-bottom: 4px;
+  color: #303659; font-weight: 900; font-size: 1rem; margin-bottom: 4px;
   .dark & { color: #e6e9ff; }
 `;
 
 const Meta = styled.div`
-  display: flex; gap: 10px; flex-wrap: wrap; align-items: center; color: ${BRAND.muted}; font-size: 13.5px;
+  display: flex; gap: 10px; flex-wrap: wrap; align-items: center; color: ${BRAND.muted}; font-size: 0.84375rem;
   & > .dot { width: 4px; height: 4px; border-radius: 999px; background: #ccd1de; display: inline-block; }
   .dark & { color: #9aa3c9; & > .dot { background: #2a3050; } }
 `;
 
 const Chip = styled(motion.span) <{ tone?: "green" | "amber" }>`
-  font-size: 12px; font-weight: 900; border-radius: 999px; padding: 5px 9px;
+  font-size: 0.75rem; font-weight: 900; border-radius: 999px; padding: 5px 9px;
   ${({ tone }) =>
     tone === "green"
       ? "color: #047857; background: rgba(16,185,129,.18);"
@@ -390,7 +390,7 @@ const ContestRow = memo(function ContestRow({
         <Primary
           onClick={() => onRegister(c.id)}
           aria-label={`Register for ${c.name}`}
-          style={{ minWidth: "auto", padding: "0 14px", fontSize: "14px" }}
+          style={{ minWidth: "auto", padding: "0 14px", fontSize: "0.875rem" }}
           whileHover={{ scale: 1.04 }}
           whileTap={{ scale: 0.98 }}
         >
@@ -586,7 +586,7 @@ const JoinContestPage: React.FC = () => {
           </Form>
 
           <motion.div
-            style={{ marginTop: 14, color: BRAND.muted, fontSize: 13.5 }}
+            style={{ marginTop: 14, color: BRAND.muted, fontSize: "0.84375rem" }}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.35, delay: 0.34 }}

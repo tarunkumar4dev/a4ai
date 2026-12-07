@@ -324,8 +324,8 @@ const Rules: React.FC<ContestRulesProps> = ({
         .header-content { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
         .title-section { display:flex; align-items:center; gap:14px; }
         .header-icon { opacity:.95; }
-        .title-section h1 { font-size:22px; font-weight:800; line-height:1.2; margin:0; letter-spacing:.2px; }
-        .contest-type { opacity:.95; margin:4px 0 0 0; font-size:13px; }
+        .title-section h1 { font-size:1.375rem; font-weight:800; line-height:1.2; margin:0; letter-spacing:.2px; }
+        .contest-type { opacity:.95; margin:4px 0 0 0; font-size:0.8125rem; }
         .close-btn {
           background: rgba(255,255,255,.18); border:none; border-radius:10px;
           width:40px; height:40px; display:grid; place-items:center; color:white; cursor:pointer; transition:.2s;
@@ -342,13 +342,13 @@ const Rules: React.FC<ContestRulesProps> = ({
         }
         .nav-item:hover { background:#e5e7eb; color:#374151; transform: translateX(2px); }
         .nav-item.active { background:#3b82f6; color:white; }
-        .nav-text { font-weight:600; font-size:14px; }
+        .nav-text { font-weight:600; font-size:0.875rem; }
 
         .rules-details { flex:1; padding: 22px; display:flex; flex-direction:column; }
         .section-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; padding-bottom:12px; border-bottom:1px solid #e5e7eb; }
         .section-title { display:flex; align-items:center; gap:10px; }
-        .section-title h2 { font-size:18px; font-weight:700; color:#111827; margin:0; }
-        .section-badge { background:#eef2ff; color:#3730a3; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; }
+        .section-title h2 { font-size:1.125rem; font-weight:700; color:#111827; margin:0; }
+        .section-badge { background:#eef2ff; color:#3730a3; padding:4px 10px; border-radius:999px; font-size:0.75rem; font-weight:700; }
 
         .rules-list { flex:1; display:flex; flex-direction:column; gap:12px; margin-bottom:20px; }
         .rule-item {
@@ -357,22 +357,22 @@ const Rules: React.FC<ContestRulesProps> = ({
         }
         .rule-number {
           background:#3b82f6; color:white; width:26px; height:26px; border-radius:50%;
-          display:grid; place-items:center; font-size:13px; font-weight:800; flex-shrink:0;
+          display:grid; place-items:center; font-size:0.8125rem; font-weight:800; flex-shrink:0;
         }
-        .rule-content p { margin:0; color:#1f2937; line-height:1.55; font-size:14px; }
+        .rule-content p { margin:0; color:#1f2937; line-height:1.55; font-size:0.875rem; }
 
         .rules-footer { border-top:1px solid #e5e7eb; padding-top:18px; }
         .agreement-section {
           background:#fff7ed; border:1px solid #fdba74; border-radius:10px; padding:14px; margin-bottom:16px;
         }
         .agreement-header { display:flex; align-items:center; gap:8px; margin-bottom:6px; color:#9a3412; }
-        .agreement-header h3 { font-size:15px; font-weight:800; margin:0; }
-        .agreement-section p { margin:0 0 10px; color:#9a3412; font-size:13px; }
-        .agree-check { display:flex; align-items:center; gap:10px; font-size:13px; color:#7c2d12; }
+        .agreement-header h3 { font-size:0.9375rem; font-weight:800; margin:0; }
+        .agreement-section p { margin:0 0 10px; color:#9a3412; font-size:0.8125rem; }
+        .agree-check { display:flex; align-items:center; gap:10px; font-size:0.8125rem; color:#7c2d12; }
 
         .action-buttons { display:flex; gap:12px; justify-content:flex-end; flex-wrap:wrap; }
         .btn {
-          padding: 10px 16px; border-radius:10px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:8px; transition:.16s; border:none; font-size:14px;
+          padding: 10px 16px; border-radius:10px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:8px; transition:.16s; border:none; font-size:0.875rem;
           box-shadow: 0 8px 24px -10px rgba(2,6,23,.18);
         }
         .btn-primary { background: #3b82f6; color:white; }

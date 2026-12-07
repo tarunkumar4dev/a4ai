@@ -72,7 +72,7 @@ const customStyles = `
   .ap-btn-danger:hover { background: rgba(255, 59, 48, 0.18); }
 
   .ap-segment { background: rgba(120, 120, 128, 0.12); padding: 2px; border-radius: 9px; }
-  .ap-segment-btn { padding: 6px 12px; border-radius: 7px; font-size: 13px; font-weight: 500; color: #1d1d1f; transition: all 0.15s ease; text-align: center; }
+  .ap-segment-btn { padding: 6px 12px; border-radius: 7px; font-size: 0.8125rem; font-weight: 500; color: #1d1d1f; transition: all 0.15s ease; text-align: center; }
   .ap-segment-btn.active { background: white; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.04); }
 
   .src-card { transition: all 0.2s cubic-bezier(0.32, 0.72, 0, 1); cursor: pointer; }

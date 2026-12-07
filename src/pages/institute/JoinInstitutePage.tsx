@@ -25,7 +25,7 @@ const styles = `
   }
   .code-input {
     font-family: 'SF Mono', 'Fira Code', monospace;
-    font-size: 24px;
+    font-size: 1.5rem;
     font-weight: 700;
     letter-spacing: 0.35em;
     text-align: center;
@@ -62,7 +62,7 @@ const styles = `
     background: #111;
     color: white;
     font-weight: 600;
-    font-size: 14px;
+    font-size: 0.875rem;
     padding: 12px 24px;
     border-radius: 10px;
     border: none;
@@ -80,7 +80,7 @@ const styles = `
   .dark .join-btn { background: #f0f0f0; color: #111; }
   .dark .join-btn:hover { background: #ddd; }
   .back-link {
-    font-size: 13px;
+    font-size: 0.8125rem;
     font-weight: 500;
     color: #71717a;
     display: inline-flex;

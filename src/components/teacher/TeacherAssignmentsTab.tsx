@@ -71,16 +71,16 @@ const styles = `
   .ta-root { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
   .ta-card { background: #fff; border-radius: 16px; padding: 20px; box-shadow: 0 2px 12px rgba(0,0,0,0.06); transition: all .15s; }
   .ta-card:hover { box-shadow: 0 6px 24px rgba(0,0,0,0.1); }
-  .ta-btn-primary { background: linear-gradient(135deg, #6366F1, #4F46E5); color: #fff; border: none; border-radius: 12px; padding: 10px 20px; font-weight: 700; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: all .2s; }
+  .ta-btn-primary { background: linear-gradient(135deg, #6366F1, #4F46E5); color: #fff; border: none; border-radius: 12px; padding: 10px 20px; font-weight: 700; font-size: 0.8125rem; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: all .2s; }
   .ta-btn-primary:hover { transform: translateY(-1px); filter: brightness(1.1); box-shadow: 0 4px 12px rgba(99,102,241,0.3); }
   .ta-btn-primary:disabled { opacity: .5; cursor: not-allowed; transform: none; box-shadow: none; }
-  .ta-btn-ghost { background: #F1F5F9; color: #475569; border: none; border-radius: 10px; padding: 8px 14px; font-weight: 700; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all .15s; }
+  .ta-btn-ghost { background: #F1F5F9; color: #475569; border: none; border-radius: 10px; padding: 8px 14px; font-weight: 700; font-size: 0.8125rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all .15s; }
   .ta-btn-ghost:hover { background: #E2E8F0; color: #1E293B; }
-  .ta-btn-danger { background: #FEF2F2; color: #DC2626; border: none; border-radius: 10px; padding: 8px 14px; font-weight: 700; font-size: 13px; cursor: pointer; }
+  .ta-btn-danger { background: #FEF2F2; color: #DC2626; border: none; border-radius: 10px; padding: 8px 14px; font-weight: 700; font-size: 0.8125rem; cursor: pointer; }
   .ta-btn-danger:hover { background: #FEE2E2; }
-  .ta-field { width: 100%; padding: 12px 16px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; font-size: 14px; font-weight: 500; color: #1E293B; outline: none; font-family: inherit; box-sizing: border-box; transition: border-color .15s; }
+  .ta-field { width: 100%; padding: 12px 16px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; font-size: 0.875rem; font-weight: 500; color: #1E293B; outline: none; font-family: inherit; box-sizing: border-box; transition: border-color .15s; }
   .ta-field:focus { border-color: #6366F1; box-shadow: 0 0 0 3px rgba(99,102,241,.12); }
-  .ta-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; }
+  .ta-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 20px; font-size: 0.6875rem; font-weight: 700; }
   .ta-late-pulse { animation: latePulse 2s ease-in-out infinite; }
   @keyframes latePulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.4); } 50% { box-shadow: 0 0 0 6px rgba(239,68,68,0); } }
   @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
@@ -572,30 +572,30 @@ export default function TeacherAssignmentsTab() {
         <div className="ta-fade" style={{ maxWidth: 640 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 24 }}>
             <button className="ta-btn-ghost" onClick={() => { resetForm(); setView("list"); }}>← Back</button>
-            <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: "#1E293B" }}>
+            <h2 style={{ margin: 0, fontSize: "1.375rem", fontWeight: 800, color: "#1E293B" }}>
               {editingId ? "Edit Assignment" : "Create Assignment"}
             </h2>
           </div>
 
           <div className="ta-card" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             <div>
-              <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>TITLE *</label>
+              <label style={{ fontSize: "0.75rem", fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>TITLE *</label>
               <input className="ta-field" placeholder="e.g. Chapter 5 Homework"
                 value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} />
             </div>
 
             <div>
-              <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>BATCH *</label>
+              <label style={{ fontSize: "0.75rem", fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>BATCH *</label>
               <select className="ta-field" value={form.batch_id} disabled={!!editingId}
                 onChange={e => setForm({ ...form, batch_id: e.target.value })}>
                 <option value="">Select batch</option>
                 {batches.map(b => <option key={b.id} value={b.id}>{b.name} {b.class_level ? `(Class ${b.class_level})` : ""}</option>)}
               </select>
-              {editingId && <p style={{ fontSize: 11, color: "#94A3B8", margin: "4px 0 0" }}>Batch can't be changed after creation</p>}
+              {editingId && <p style={{ fontSize: "0.6875rem", color: "#94A3B8", margin: "4px 0 0" }}>Batch can't be changed after creation</p>}
             </div>
 
             <div>
-              <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>DESCRIPTION</label>
+              <label style={{ fontSize: "0.75rem", fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>DESCRIPTION</label>
               <textarea className="ta-field" rows={3} placeholder="Instructions for students..."
                 value={form.description} onChange={e => setForm({ ...form, description: e.target.value })}
                 style={{ resize: "vertical" }} />
@@ -603,29 +603,29 @@ export default function TeacherAssignmentsTab() {
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <div>
-                <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>DEADLINE</label>
+                <label style={{ fontSize: "0.75rem", fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>DEADLINE</label>
                 <input className="ta-field" type="datetime-local"
                   value={form.deadline} onChange={e => setForm({ ...form, deadline: e.target.value })} />
               </div>
               <div>
-                <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>MAX MARKS</label>
+                <label style={{ fontSize: "0.75rem", fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>MAX MARKS</label>
                 <input className="ta-field" type="number" placeholder="e.g. 20"
                   value={form.max_marks} onChange={e => setForm({ ...form, max_marks: e.target.value })} />
               </div>
             </div>
 
             <div>
-              <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>
+              <label style={{ fontSize: "0.75rem", fontWeight: 700, color: "#64748B", display: "block", marginBottom: 6 }}>
                 {editingId ? "REPLACE PDF (optional)" : "ATTACH PDF"}
               </label>
               <div onClick={() => fileRef.current?.click()}
                 style={{ border: "2px dashed #E2E8F0", borderRadius: 12, padding: 20, textAlign: "center", cursor: "pointer", background: form.file ? "#F0FDF4" : "#FAFBFC", transition: "all .15s" }}>
                 {form.file ? (
-                  <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#16A34A" }}>📎 {form.file.name}</p>
+                  <p style={{ margin: 0, fontSize: "0.875rem", fontWeight: 700, color: "#16A34A" }}>📎 {form.file.name}</p>
                 ) : (
                   <>
-                    <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: "#94A3B8" }}>Click to upload PDF</p>
-                    <p style={{ margin: "4px 0 0", fontSize: 12, color: "#CBD5E1" }}>Max 10MB</p>
+                    <p style={{ margin: 0, fontSize: "0.875rem", fontWeight: 600, color: "#94A3B8" }}>Click to upload PDF</p>
+                    <p style={{ margin: "4px 0 0", fontSize: "0.75rem", color: "#CBD5E1" }}>Max 10MB</p>
                   </>
                 )}
               </div>
@@ -634,18 +634,18 @@ export default function TeacherAssignmentsTab() {
             </div>
 
             <div style={{ padding: 16, borderRadius: 12, background: "#F5F3FF", border: "1px solid #DDD6FE" }}>
-              <label style={{ fontSize: 12, fontWeight: 700, color: "#6D28D9", display: "block", marginBottom: 4 }}>
+              <label style={{ fontSize: "0.75rem", fontWeight: 700, color: "#6D28D9", display: "block", marginBottom: 4 }}>
                 ✨ ANSWER KEY FOR AI CHECKING (optional · private)
               </label>
-              <p style={{ margin: "0 0 10px", fontSize: 12, color: "#7C3AED" }}>
+              <p style={{ margin: "0 0 10px", fontSize: "0.75rem", color: "#7C3AED" }}>
                 Students never see this file. With the question paper PDF above, AI can check every submission against it.
               </p>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 170px", gap: 10 }}>
                 <div onClick={() => keyRef.current?.click()}
                   style={{ border: "2px dashed #C4B5FD", borderRadius: 12, padding: 14, textAlign: "center", cursor: "pointer", background: form.keyFile ? "#F0FDF4" : "#fff" }}>
                   {form.keyFile
-                    ? <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: "#16A34A" }}>🔑 {form.keyFile.name}</p>
-                    : <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "#8B5CF6" }}>
+                    ? <p style={{ margin: 0, fontSize: "0.8125rem", fontWeight: 700, color: "#16A34A" }}>🔑 {form.keyFile.name}</p>
+                    : <p style={{ margin: 0, fontSize: "0.8125rem", fontWeight: 600, color: "#8B5CF6" }}>
                         {editingId && assignments.find(a => a.id === editingId)?.ai_key_name
                           ? `🔑 ${assignments.find(a => a.id === editingId)?.ai_key_name} — click to replace`
                           : "Click to upload answer key (PDF / image)"}
@@ -685,8 +685,8 @@ export default function TeacherAssignmentsTab() {
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
             <button className="ta-btn-ghost" onClick={() => { setView("list"); setActiveAssignment(null); setSelectedSubs(new Set()); }}>← Back</button>
             <div style={{ flex: 1 }}>
-              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: "#1E293B" }}>{activeAssignment.title}</h2>
-              <p style={{ margin: "2px 0 0", fontSize: 13, color: "#94A3B8" }}>
+              <h2 style={{ margin: 0, fontSize: "1.25rem", fontWeight: 800, color: "#1E293B" }}>{activeAssignment.title}</h2>
+              <p style={{ margin: "2px 0 0", fontSize: "0.8125rem", color: "#94A3B8" }}>
                 {activeAssignment.batch_name} · {submissions.length}/{activeAssignment.total_students} submitted
               </p>
             </div>
@@ -711,10 +711,10 @@ export default function TeacherAssignmentsTab() {
               { n: submissions.filter(s => s.is_late).length, l: "Late", c: "#EF4444" },
             ].map((s, i) => (
               <div key={i} style={{ textAlign: "center" }}>
-                <p style={{ margin: 0, fontSize: 28, fontWeight: 900, color: s.c }}>
-                  {s.n}{s.sub && <span style={{ fontSize: 13, color: "#94A3B8" }}>{" "}{s.sub}</span>}
+                <p style={{ margin: 0, fontSize: "1.75rem", fontWeight: 900, color: s.c }}>
+                  {s.n}{s.sub && <span style={{ fontSize: "0.8125rem", color: "#94A3B8" }}>{" "}{s.sub}</span>}
                 </p>
-                <p style={{ margin: 0, fontSize: 11, color: "#94A3B8", fontWeight: 700, textTransform: "uppercase" }}>{s.l}</p>
+                <p style={{ margin: 0, fontSize: "0.6875rem", color: "#94A3B8", fontWeight: 700, textTransform: "uppercase" }}>{s.l}</p>
               </div>
             ))}
           </div>
@@ -727,8 +727,8 @@ export default function TeacherAssignmentsTab() {
             return (
               <div className="ta-card" style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", background: "linear-gradient(135deg, #F5F3FF, #EEF2FF)" }}>
                 <div style={{ flex: 1, minWidth: 220 }}>
-                  <p style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "#4C1D95" }}>✨ AI checking</p>
-                  <p style={{ margin: "2px 0 0", fontSize: 12, color: "#6D28D9" }}>
+                  <p style={{ margin: 0, fontSize: "0.875rem", fontWeight: 800, color: "#4C1D95" }}>✨ AI checking</p>
+                  <p style={{ margin: "2px 0 0", fontSize: "0.75rem", color: "#6D28D9" }}>
                     {!ready
                       ? (!activeAssignment.file_url ? "Attach the question paper PDF and an answer key (Edit) to enable." : "Attach an answer key (Edit) to enable.")
                       : aiRun
@@ -760,7 +760,7 @@ export default function TeacherAssignmentsTab() {
           {/* Bulk grade bar */}
           {selectedSubs.size > 0 && (
             <div className="ta-fade" style={{ background: "linear-gradient(135deg, #EEF2FF, #E0E7FF)", border: "1px solid #C7D2FE", borderRadius: 16, padding: 16, marginBottom: 16, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 14, fontWeight: 700, color: "#4338CA" }}>
+              <span style={{ fontSize: "0.875rem", fontWeight: 700, color: "#4338CA" }}>
                 {selectedSubs.size} selected
               </span>
               <input className="ta-field" type="number"
@@ -781,8 +781,8 @@ export default function TeacherAssignmentsTab() {
           {submissions.length === 0 ? (
             <div className="ta-card" style={{ textAlign: "center", padding: 48, color: "#94A3B8" }}>
               <EmptyIcon type="submissions" />
-              <p style={{ fontWeight: 700, fontSize: 15, color: "#475569" }}>No submissions yet</p>
-              <p style={{ fontSize: 13 }}>Students will appear here as they submit</p>
+              <p style={{ fontWeight: 700, fontSize: "0.9375rem", color: "#475569" }}>No submissions yet</p>
+              <p style={{ fontSize: "0.8125rem" }}>Students will appear here as they submit</p>
             </div>
           ) : (
             <>
@@ -792,7 +792,7 @@ export default function TeacherAssignmentsTab() {
                   <input type="checkbox" className="ta-checkbox"
                     checked={selectedSubs.size > 0 && selectedSubs.size === submissions.filter(s => s.status !== "graded").length}
                     onChange={toggleSelectAll} />
-                  <span style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>Select all ungraded</span>
+                  <span style={{ fontSize: "0.75rem", color: "#64748B", fontWeight: 600 }}>Select all ungraded</span>
                 </div>
               )}
 
@@ -810,15 +810,15 @@ export default function TeacherAssignmentsTab() {
                             checked={selectedSubs.has(sub.id)}
                             onChange={() => toggleSelect(sub.id)} />
                         )}
-                        <div style={{ width: 36, height: 36, borderRadius: 10, background: "#EEF2FF", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 13, color: "#6366F1", flexShrink: 0 }}>
+                        <div style={{ width: 36, height: 36, borderRadius: 10, background: "#EEF2FF", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "0.8125rem", color: "#6366F1", flexShrink: 0 }}>
                           {(sub.student_name || "?")[0]}
                         </div>
                         <div style={{ minWidth: 0 }}>
-                          <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#1E293B" }}>
+                          <p style={{ margin: 0, fontSize: "0.875rem", fontWeight: 700, color: "#1E293B" }}>
                             {sub.student_name}
                             {sub.is_late && <span className="ta-badge" style={{ background: "#FEE2E2", color: "#DC2626", marginLeft: 8 }}>LATE</span>}
                           </p>
-                          <p style={{ margin: 0, fontSize: 11, color: "#94A3B8" }}>
+                          <p style={{ margin: 0, fontSize: "0.6875rem", color: "#94A3B8" }}>
                             Roll {sub.student_roll || "—"} · {fmtDateTime(sub.submitted_at)}
                           </p>
                         </div>
@@ -829,7 +829,7 @@ export default function TeacherAssignmentsTab() {
                           <button
                             type="button"
                             className="ta-btn-ghost"
-                            style={{ fontSize: 12 }}
+                            style={{ fontSize: "0.75rem" }}
                             onClick={async () => {
                               if (!(await openSubmissionFile(sub.file_url!))) toast.error("Couldn't open this file.");
                             }}
@@ -841,11 +841,11 @@ export default function TeacherAssignmentsTab() {
                           <span className="ta-badge" style={{ background: "#EDE9FE", color: "#6D28D9" }}>✨ Checking…</span>
                         )}
                         {sub.status !== "graded" && sub.ai_status === "failed" && (
-                          <button className="ta-btn-danger" style={{ fontSize: 12 }} title={sub.ai_error || ""}
+                          <button className="ta-btn-danger" style={{ fontSize: "0.75rem" }} title={sub.ai_error || ""}
                             disabled={!!aiRun} onClick={() => runAiCheck(sub.id)}>⚠ AI failed · Retry</button>
                         )}
                         {sub.status !== "graded" && sub.ai_status === "done" && sub.ai_result && (
-                          <button className="ta-btn-ghost" style={{ fontSize: 12, background: "#EDE9FE", color: "#5B21B6" }}
+                          <button className="ta-btn-ghost" style={{ fontSize: "0.75rem", background: "#EDE9FE", color: "#5B21B6" }}
                             onClick={() => aiOpenId === sub.id ? (setAiOpenId(null), setGradingId(null)) : openAiReview(sub)}>
                             ✨ AI {sub.ai_marks}/{sub.ai_max_marks}
                             {(sub.ai_result.needs_review_count || 0) > 0 && <span style={{ color: "#C2410C" }}> · {sub.ai_result.needs_review_count} to review</span>}
@@ -856,7 +856,7 @@ export default function TeacherAssignmentsTab() {
                             ✓ {sub.grade !== null ? `${sub.grade}/${activeAssignment.max_marks || "?"}` : "Graded"}
                           </span>
                         ) : (
-                          <button className="ta-btn-primary" style={{ padding: "6px 14px", fontSize: 12 }}
+                          <button className="ta-btn-primary" style={{ padding: "6px 14px", fontSize: "0.75rem" }}
                             onClick={() => {
                               setAiOpenId(null);
                               setGradingId(sub.id);
@@ -870,14 +870,14 @@ export default function TeacherAssignmentsTab() {
                     </div>
 
                     {sub.feedback && sub.status === "graded" && (
-                      <div style={{ marginTop: 10, padding: "10px 14px", background: "#F8FAFC", borderRadius: 10, fontSize: 13, color: "#475569", borderLeft: "3px solid #22C55E" }}>
+                      <div style={{ marginTop: 10, padding: "10px 14px", background: "#F8FAFC", borderRadius: 10, fontSize: "0.8125rem", color: "#475569", borderLeft: "3px solid #22C55E" }}>
                         💬 <strong>Feedback:</strong> {sub.feedback}
                       </div>
                     )}
 
                     {aiOpenId === sub.id && sub.ai_result && (
                       <div className="ta-fade" style={{ marginTop: 12, border: "1px solid #E9D5FF", borderRadius: 12, overflow: "hidden", background: "#fff" }}>
-                        <div style={{ padding: "10px 16px", background: "#FAF5FF", fontSize: 12, color: "#6B21A8" }}>
+                        <div style={{ padding: "10px 16px", background: "#FAF5FF", fontSize: "0.75rem", color: "#6B21A8" }}>
                           <b>AI: {sub.ai_result.total_marks_awarded}/{sub.ai_result.max_marks}</b> ({sub.ai_result.percentage}%) — {sub.ai_result.overall_remarks}
                           <span style={{ display: "block", marginTop: 2, color: "#9333EA" }}>Open a question to see each marking point and what the student wrote. Edit marks below if needed.</span>
                         </div>
@@ -923,14 +923,14 @@ export default function TeacherAssignmentsTab() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20, flexWrap: "wrap", gap: 12 }}>
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: "#1E293B" }}>Assignments</h2>
+                <h2 style={{ margin: 0, fontSize: "1.375rem", fontWeight: 800, color: "#1E293B" }}>Assignments</h2>
                 {totalToGrade > 0 && (
                   <span className="ta-badge ta-late-pulse" style={{ background: "#FEF3C7", color: "#D97706" }}>
                     ⚡ {totalToGrade} to grade
                   </span>
                 )}
               </div>
-              <p style={{ margin: "4px 0 0", fontSize: 13, color: "#94A3B8" }}>
+              <p style={{ margin: "4px 0 0", fontSize: "0.8125rem", color: "#94A3B8" }}>
                 {assignments.length} total · Real-time synced
               </p>
             </div>
@@ -944,11 +944,11 @@ export default function TeacherAssignmentsTab() {
             <div style={{ display: "flex", gap: 6, marginBottom: 16, flexWrap: "wrap" }}>
               <button onClick={() => setSelectedBatch("all")}
                 className={selectedBatch === "all" ? "ta-btn-primary" : "ta-btn-ghost"}
-                style={{ padding: "6px 14px", fontSize: 12, borderRadius: 20 }}>All</button>
+                style={{ padding: "6px 14px", fontSize: "0.75rem", borderRadius: 20 }}>All</button>
               {batches.map(b => (
                 <button key={b.id} onClick={() => setSelectedBatch(b.id)}
                   className={selectedBatch === b.id ? "ta-btn-primary" : "ta-btn-ghost"}
-                  style={{ padding: "6px 14px", fontSize: 12, borderRadius: 20 }}>{b.name}</button>
+                  style={{ padding: "6px 14px", fontSize: "0.75rem", borderRadius: 20 }}>{b.name}</button>
               ))}
             </div>
           )}
@@ -958,8 +958,8 @@ export default function TeacherAssignmentsTab() {
           ) : filtered.length === 0 ? (
             <div className="ta-card" style={{ textAlign: "center", padding: 48 }}>
               <EmptyIcon type="assignments" />
-              <p style={{ fontSize: 17, fontWeight: 800, color: "#1E293B", margin: "0 0 6px" }}>No assignments yet</p>
-              <p style={{ fontSize: 13, color: "#94A3B8", margin: "0 0 20px" }}>Create your first assignment and students will see it instantly in their portal</p>
+              <p style={{ fontSize: "1.0625rem", fontWeight: 800, color: "#1E293B", margin: "0 0 6px" }}>No assignments yet</p>
+              <p style={{ fontSize: "0.8125rem", color: "#94A3B8", margin: "0 0 20px" }}>Create your first assignment and students will see it instantly in their portal</p>
               <button className="ta-btn-primary" onClick={() => setView("create")}>➕ Create First Assignment</button>
             </div>
           ) : (
@@ -982,7 +982,7 @@ export default function TeacherAssignmentsTab() {
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: "#1E293B" }}>{a.title}</h3>
+                          <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 800, color: "#1E293B" }}>{a.title}</h3>
                           {ungraded > 0 && (
                             <span className="ta-badge" style={{ background: "#FEF3C7", color: "#D97706" }}>
                               {ungraded} new
@@ -997,7 +997,7 @@ export default function TeacherAssignmentsTab() {
                             </span>
                           )}
                           {a.max_marks && <span className="ta-badge" style={{ background: "#F1F5F9", color: "#64748B" }}>⭐ {a.max_marks} marks</span>}
-                          {a.file_url && <span style={{ fontSize: 11, color: "#6366F1", fontWeight: 700 }}>📎 PDF</span>}
+                          {a.file_url && <span style={{ fontSize: "0.6875rem", color: "#6366F1", fontWeight: 700 }}>📎 PDF</span>}
                           {a.ai_key_name && <span className="ta-badge" style={{ background: "#F5F3FF", color: "#7C3AED" }}>✨ AI ready</span>}
                           {(a.late_count || 0) > 0 && (
                             <span className="ta-badge" style={{ background: "#FEE2E2", color: "#DC2626" }}>
@@ -1008,10 +1008,10 @@ export default function TeacherAssignmentsTab() {
                       </div>
 
                       <div style={{ textAlign: "right", flexShrink: 0 }}>
-                        <p style={{ margin: 0, fontSize: 20, fontWeight: 900, color: "#1E293B" }}>
-                          {a.submission_count}<span style={{ fontSize: 12, color: "#94A3B8" }}>/{a.total_students}</span>
+                        <p style={{ margin: 0, fontSize: "1.25rem", fontWeight: 900, color: "#1E293B" }}>
+                          {a.submission_count}<span style={{ fontSize: "0.75rem", color: "#94A3B8" }}>/{a.total_students}</span>
                         </p>
-                        <p style={{ margin: 0, fontSize: 10, color: "#94A3B8", fontWeight: 700, textTransform: "uppercase" }}>Submitted</p>
+                        <p style={{ margin: 0, fontSize: "0.625rem", color: "#94A3B8", fontWeight: 700, textTransform: "uppercase" }}>Submitted</p>
                         <div style={{ width: 80, height: 4, background: "#F1F5F9", borderRadius: 2, marginTop: 6, overflow: "hidden" }}>
                           <div style={{ width: `${pct}%`, height: "100%", background: pct === 100 ? "#22C55E" : "#6366F1", borderRadius: 2, transition: "width .3s" }} />
                         </div>
@@ -1020,23 +1020,23 @@ export default function TeacherAssignmentsTab() {
 
                     {/* Hover reveal */}
                     {hoveredAssignment === a.id && a.description && (
-                      <div className="ta-fade" style={{ marginTop: 12, padding: "10px 14px", background: "#F8FAFC", borderRadius: 10, fontSize: 13, color: "#475569" }}>
+                      <div className="ta-fade" style={{ marginTop: 12, padding: "10px 14px", background: "#F8FAFC", borderRadius: 10, fontSize: "0.8125rem", color: "#475569" }}>
                         {a.description.length > 150 ? a.description.slice(0, 150) + "..." : a.description}
                       </div>
                     )}
 
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12, paddingTop: 10, borderTop: "1px solid #F1F5F9" }}>
-                      <span style={{ fontSize: 11, color: "#94A3B8" }}>Created {fmtDate(a.created_at)}</span>
+                      <span style={{ fontSize: "0.6875rem", color: "#94A3B8" }}>Created {fmtDate(a.created_at)}</span>
                       <div style={{ display: "flex", gap: 6 }}>
                         <span className="ta-badge" style={{ background: "#DCFCE7", color: "#16A34A" }}>
                           ✓ {a.graded_count} graded
                         </span>
                         <button onClick={e => { e.stopPropagation(); editAssignment(a); }}
-                          className="ta-btn-ghost" style={{ padding: "4px 10px", fontSize: 11 }}>
+                          className="ta-btn-ghost" style={{ padding: "4px 10px", fontSize: "0.6875rem" }}>
                           ✏️ Edit
                         </button>
                         <button onClick={e => { e.stopPropagation(); deleteAssignment(a.id); }}
-                          className="ta-btn-danger" style={{ padding: "4px 10px", fontSize: 11 }}>
+                          className="ta-btn-danger" style={{ padding: "4px 10px", fontSize: "0.6875rem" }}>
                           🗑️
                         </button>
                       </div>
