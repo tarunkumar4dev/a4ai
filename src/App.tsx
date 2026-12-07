@@ -507,6 +507,7 @@ const App = () => {
                       <Route path="/admin/contest/:contestId/questions" element={<PrivateRoute><AdminAddQuestions /></PrivateRoute>} />
                       <Route path="/rewards" element={<PrivateRoute><RewardsPage /></PrivateRoute>} />
                       {/* the old coin shop listed hard-coded vouchers and minted coins in the browser */}
+                      <Route path="/leaderboard" element={<PrivateRoute><LeaderboardPage /></PrivateRoute>} />
                       <Route path="/coinshop" element={<Navigate to="/rewards" replace />} />
 
                       {/* ============================================ */}

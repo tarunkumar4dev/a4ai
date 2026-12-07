@@ -254,6 +254,18 @@
   }
 }
 
+/* Subtle practice coin reward entrance (PracticeSession.tsx). Single quick transform+opacity
+   fade-up so it stays crisp and respects reduced-motion and lite.css. */
+@keyframes a4-coin-pop {
+  0% { opacity: 0; transform: translateY(4px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .a4-coin-pop {
+    animation: a4-coin-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) 1 !important;
+  }
+}
+
 /* Teacher attendance sheet: the fixed help bubble covered the rightmost P/A/L button while scrolling.
    Hidden only while the sheet is open (TeacherAttendanceView .att-sheet; StaticSarthi .a4-help). */
 body:has(.att-sheet) .a4-help { display: none; }

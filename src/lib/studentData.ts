@@ -62,7 +62,17 @@ export function subjectPerformance(past: FeedContest[], practice: PracticeSummar
 
 /* ─────────── activity ─────────── */
 
-export interface CoinTx { id: string; type: string; amount: number; description: string; createdAt: string }
+export interface CoinTx {
+  id: string;
+  type: string;
+  eventType?: string;
+  source?: string;
+  questionId?: number | null;
+  sessionId?: string | null;
+  amount: number;
+  description: string;
+  createdAt: string;
+}
 export type Activity =
   | { kind: "contest"; id: string; at: number; title: string; score: number | null; total: number | null; pending: boolean; href: string }
   | { kind: "coins"; id: string; at: number; amount: number; description: string; spent: boolean }
@@ -117,9 +127,16 @@ export function useStudentProfile(uid: string | null) {
     enabled: !!uid,
     staleTime: 5 * 60_000,
     queryFn: async () => {
-      const { data, error } = await supabase.from("profiles").select("full_name, school_name").eq("id", uid!).maybeSingle();
-      if (error) throw error;
-      return (data ?? null) as { full_name: string | null; school_name: string | null } | null;
+      const ext = await supabase.from("profiles").select("full_name, school_name, class_grade").eq("id", uid!).maybeSingle();
+      if (ext.error && ext.error.code === "42703") {
+        const legacy = await supabase.from("profiles").select("full_name, school_name").eq("id", uid!).maybeSingle();
+        if (legacy.error) throw legacy.error;
+        return (legacy.data ? { ...legacy.data, class_grade: null } : null) as
+          | { full_name: string | null; school_name: string | null; class_grade: string | null }
+          | null;
+      }
+      if (ext.error) throw ext.error;
+      return (ext.data ?? null) as { full_name: string | null; school_name: string | null; class_grade: string | null } | null;
     },
   });
 }
@@ -134,16 +151,38 @@ export function useCoinHistory(uid: string | null, enabled = true) {
     initialPageParam: 0,
     staleTime: 60_000,
     queryFn: async ({ pageParam, signal }) => {
-      const { data, error } = await supabase.from("coin_transactions")
-        .select("id, type, amount, description, created_at")
+      let rows: Record<string, unknown>[] | null = null;
+      const ext = await supabase.from("coin_transactions")
+        .select("id, type, event_type, source, question_id, session_id, amount, description, created_at")
         .eq("user_id", uid!)
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
         .range(pageParam, pageParam + TX_PAGE - 1)
         .abortSignal(signal);
-      if (error) throw error;
-      return (data ?? []).map((r): CoinTx => ({
-        id: String(r.id), type: String(r.type ?? ""), amount: Number(r.amount), description: String(r.description ?? ""), createdAt: String(r.created_at),
+      if (ext.error && ext.error.code === "42703") {
+        const legacy = await supabase.from("coin_transactions")
+          .select("id, type, amount, description, created_at")
+          .eq("user_id", uid!)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(pageParam, pageParam + TX_PAGE - 1)
+          .abortSignal(signal);
+        if (legacy.error) throw legacy.error;
+        rows = (legacy.data ?? []) as unknown as Record<string, unknown>[];
+      } else {
+        if (ext.error) throw ext.error;
+        rows = (ext.data ?? []) as unknown as Record<string, unknown>[];
+      }
+      return rows.map((r: Record<string, unknown>): CoinTx => ({
+        id: String(r.id),
+        type: String(r.type ?? ""),
+        eventType: typeof r.event_type === "string" ? r.event_type : undefined,
+        source: typeof r.source === "string" ? r.source : undefined,
+        questionId: typeof r.question_id === "number" ? r.question_id : null,
+        sessionId: typeof r.session_id === "string" ? r.session_id : null,
+        amount: Number(r.amount),
+        description: String(r.description ?? ""),
+        createdAt: String(r.created_at),
       }));
     },
     getNextPageParam: (last, all) => (last.length === TX_PAGE ? all.length * TX_PAGE : undefined),

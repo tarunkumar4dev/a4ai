@@ -5,6 +5,7 @@
 //   - "today" = the device's local date of each mark, so midnight / time-zone changes need no reset job
 //   - other tabs follow through the storage event
 import { useCallback, useSyncExternalStore } from "react";
+import { supabase } from "@/lib/supabaseClient";
 
 export type Mark = "got" | "review";
 export interface MarkEntry { m: Mark; t: number; c: string; s: string; ch: string }
@@ -146,4 +147,20 @@ export function subjectMarks(store: PracticeStore, c: string, s: string) {
   let n = 0;
   for (const e of Object.values(store.marks)) if (e.c === c && e.s === s) n++;
   return n;
+}
+
+/** Best-effort server sync for self-study marks ("I got it" / "Review later"). Keeps localStorage responsive. */
+export async function syncMarkToServer(uid: string | null, questionId: string, result: Mark | null): Promise<void> {
+  if (!uid) return;
+  const qNum = Number(questionId);
+  if (!Number.isFinite(qNum)) return;
+  try {
+    if (result) {
+      await supabase.rpc("record_practice_mark", { p_question_id: qNum, p_result: result });
+    } else {
+      await supabase.rpc("clear_practice_mark", { p_question_id: qNum });
+    }
+  } catch {
+    // Non-fatal fallback if offline or un-migrated
+  }
 }

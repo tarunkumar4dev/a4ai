@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/providers/AuthProvider";
+import { supabase } from "@/lib/supabaseClient";
+import { useStudentProfile } from "@/lib/studentData";
+import { setPracticeClass } from "@/lib/practiceProgress";
 import { toast } from "sonner";
 
 /* ------------------- STYLES ------------------- */
@@ -235,15 +239,19 @@ const Row = ({ title, description, control }: any) => (
 /* ------------------- MAIN PAGE ------------------- */
 export default function SettingsPage() {
   const { user } = useAuth();
+  const qc = useQueryClient();
+  const profileQuery = useStudentProfile(user?.id ?? null);
   
   // Default values matching User/Google logic
-  const defaultName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Educator";
+  const defaultName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Student";
   const defaultEmail = user?.email || "";
 
   const [dark, setDark] = useState(false);
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [displayName, setDisplayName] = useState(defaultName);
   const [org, setOrg] = useState("");
+  const [classGrade, setClassGrade] = useState("");
+  const [saving, setSaving] = useState(false);
   const [bio, setBio] = useState("");
   const [email, setEmail] = useState(defaultEmail);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -274,6 +282,13 @@ export default function SettingsPage() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!profileQuery.data) return;
+    if (profileQuery.data.full_name) setDisplayName(profileQuery.data.full_name);
+    if (profileQuery.data.school_name) setOrg(profileQuery.data.school_name);
+    if (profileQuery.data.class_grade) setClassGrade(profileQuery.data.class_grade);
+  }, [profileQuery.data]);
+
   const toggleDark = (v: boolean) => {
     setDark(v);
     document.documentElement.classList.toggle("dark", v);
@@ -299,13 +314,57 @@ export default function SettingsPage() {
   };
 
   const saveProfile = async () => {
-    if (!displayName.trim()) {
-      toast.error("Display name cannot be empty");
+    const trimmed = displayName.trim();
+    if (trimmed.length < 2) {
+      toast.error("Display name must be at least 2 characters");
       return;
     }
-    toast.success("Profile saved", {
-      description: `${displayName} updated`,
-    });
+    if (!user?.id) {
+      toast.error("Please sign in to save your profile");
+      return;
+    }
+    setSaving(true);
+    try {
+      const rpcRes = await supabase.rpc("save_my_student_profile", {
+        p_full_name: trimmed,
+        p_school_name: org.trim() || null,
+        p_class_grade: classGrade || null,
+      });
+
+      if (rpcRes.error || (rpcRes.data && (rpcRes.data as { ok?: boolean }).ok === false)) {
+        const rpcCode = (rpcRes.data as { code?: string } | null)?.code;
+        if (rpcCode === "invalid_name") {
+          toast.error("Display name must be at least 2 characters");
+          return;
+        }
+        // Fallback if RPC not yet deployed
+        const { error: updErr } = await supabase
+          .from("profiles")
+          .update({
+            full_name: trimmed,
+            school_name: org.trim() || null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", user.id);
+        if (updErr) {
+          toast.error("Could not save profile changes. Please try again.");
+          return;
+        }
+      }
+
+      if (classGrade) {
+        setPracticeClass(user.id, classGrade);
+      }
+      await qc.invalidateQueries({ queryKey: ["student", user.id, "profile"] });
+      await qc.invalidateQueries({ queryKey: ["leaderboard"] });
+      toast.success("Profile saved", {
+        description: `${trimmed} updated`,
+      });
+    } catch {
+      toast.error("Could not save profile right now.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const deleteAccount = () => {
@@ -346,7 +405,7 @@ export default function SettingsPage() {
           <div className="sticky top-4 z-30 mb-8 flex justify-end animate-entrance" style={{ animationDelay: "100ms" }}>
             <div className="flex items-center gap-3 rounded-full glass-overlay p-2 pr-2.5">
               <OutlineButton label="Reset" onClick={resetDefaults} />
-              <GlossyButton label="Save Changes" icon={Icons.Check} onClick={saveProfile} />
+              <GlossyButton label={saving ? "Saving..." : "Save Changes"} icon={Icons.Check} onClick={saveProfile} />
             </div>
           </div>
 
@@ -411,6 +470,24 @@ export default function SettingsPage() {
                       Add Organization
                     </button>
                   </div>
+                </div>
+
+                <div className="mb-6">
+                  <label className="block text-sm font-bold text-slate-800 dark:text-white mb-2 ml-1">Class</label>
+                  <GlassSelect
+                    value={classGrade}
+                    onChange={setClassGrade}
+                    options={[
+                      { value: "", label: "Select class" },
+                      { value: "6", label: "Class 6" },
+                      { value: "7", label: "Class 7" },
+                      { value: "8", label: "Class 8" },
+                      { value: "9", label: "Class 9" },
+                      { value: "10", label: "Class 10" },
+                      { value: "11", label: "Class 11" },
+                      { value: "12", label: "Class 12" },
+                    ]}
+                  />
                 </div>
 
                 <div className="mb-6">

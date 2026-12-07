@@ -2,7 +2,8 @@
 // exist, coins (only a balance read from the database), account menu. Phones: a menu button instead of the link
 // row. The only sticky element on these pages. Teachers who open /contests get their own short list.
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { Award, ChevronDown, LayoutDashboard, LogOut, Menu, Settings } from "lucide-react";
+import { ChevronDown, LayoutDashboard, LogOut, Menu, Settings } from "lucide-react";
+import { GoldCoin } from "@/components/student/GoldCoin";
 import { supabase } from "@/lib/supabaseClient";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -18,6 +19,7 @@ export function studentNavItems(home: string, isStudent: boolean): NavItem[] {
         { to: home, label: "Dashboard", end: true },
         { to: "/contests", label: "Contests", end: true },
         { to: "/practice", label: "Practice" },
+        { to: "/leaderboard", label: "Leaderboard" },
         { to: "/dashboard/flashcards", label: "Flashcards" },
         { to: "/notes", label: "Notes" },
         { to: "/rewards", label: "Rewards" },
@@ -26,6 +28,7 @@ export function studentNavItems(home: string, isStudent: boolean): NavItem[] {
         { to: home, label: "Dashboard", end: true },
         { to: "/contests", label: "Contests", end: true },
         { to: "/contests/mine", label: "My contests" },
+        { to: "/leaderboard", label: "Leaderboard" },
         { to: "/rewards", label: "Rewards" },
       ];
 }
@@ -79,8 +82,8 @@ export function StudentNav({ home, isStudent, name, email, balance }: {
         <div className="ml-auto flex items-center gap-2">
           {balance != null && (
             <Link to="/rewards" aria-label={`${balance} coins — open rewards`}
-              className={cn("inline-flex h-9 items-center gap-1.5 rounded-full border border-[#F2D9A2] bg-[#FFF8E8] px-3 text-[13px] font-semibold text-[#7A5200]", FOCUS_RING)}>
-              <Award size={15} aria-hidden /> <span className="tabular-nums">{balance.toLocaleString("en-IN")}</span>
+              className={cn("inline-flex h-9 items-center gap-1.5 rounded-full border border-[#FCD34D] bg-[#FEFCE8] px-3 text-[13px] font-bold text-[#854D0E] hover:border-[#F59E0B] transition-colors", FOCUS_RING)}>
+              <GoldCoin size="sm" /> <span className="tabular-nums">{balance.toLocaleString("en-IN")}</span>
             </Link>
           )}
           <DropdownMenu>
