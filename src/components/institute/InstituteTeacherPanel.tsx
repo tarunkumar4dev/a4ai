@@ -174,13 +174,13 @@ export default function InstituteTeacherPanel({ userId, userEmail }: { userId?: 
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <div style={{ width: 44, height: 44, borderRadius: 12, background: "#FFF1EC", color: "#D93F4D", display: "flex", alignItems: "center", justifyContent: "center" }}><Building2 size={22} aria-hidden="true" /></div>
           <div>
-            <p style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#1E293B" }}>Not part of any institute</p>
-            <p style={{ margin: "2px 0 0", fontSize: 13, color: "#94A3B8" }}>Join an institute to manage classes and students</p>
+            <p style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 700, color: "#1E293B" }}>Not part of any institute</p>
+            <p style={{ margin: "2px 0 0", fontSize: "0.8125rem", color: "#94A3B8" }}>Join an institute to manage classes and students</p>
           </div>
         </div>
         <button
           onClick={() => navigate("/join-institute")}
-          style={{ background: "#111111", color: "#fff", border: "none", borderRadius: 12, padding: "10px 22px", minHeight: 44, fontWeight: 700, fontSize: 14, cursor: "pointer", whiteSpace: "nowrap" }}
+          style={{ background: "#111111", color: "#fff", border: "none", borderRadius: 12, padding: "10px 22px", minHeight: 44, fontWeight: 700, fontSize: "0.875rem", cursor: "pointer", whiteSpace: "nowrap" }}
         >
           Join Institute →
         </button>
@@ -224,52 +224,52 @@ export default function InstituteTeacherPanel({ userId, userEmail }: { userId?: 
         }}>
           {logoUrl
             ? <img src={logoUrl} alt="logo" width={64} height={64} decoding="async" onError={() => setLogoUrl(null)} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-            : <span style={{ fontSize: 20, fontWeight: 900, color: "#fff" }}>
+            : <span style={{ fontSize: "1.25rem", fontWeight: 900, color: "#fff" }}>
                 {institute.name.slice(0, 2).toUpperCase()}
               </span>
           }
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ margin: 0, fontSize: 17, fontWeight: 800, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <p style={{ margin: 0, fontSize: "1.0625rem", fontWeight: 800, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {institute.name}
           </p>
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
-            <span style={{ background: "rgba(255,255,255,0.25)", color: "#fff", fontSize: 11, fontWeight: 700, padding: "2px 10px", borderRadius: 20 }}>
+            <span style={{ background: "rgba(255,255,255,0.25)", color: "#fff", fontSize: "0.6875rem", fontWeight: 700, padding: "2px 10px", borderRadius: 20 }}>
               {roleLabel}
             </span>
             {member.department_name && (
-              <span style={{ background: "rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.9)", fontSize: 11, fontWeight: 600, padding: "2px 10px", borderRadius: 20 }}>
+              <span style={{ background: "rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.9)", fontSize: "0.6875rem", fontWeight: 600, padding: "2px 10px", borderRadius: 20 }}>
                 Dept: {member.department_name}
               </span>
             )}
             {!member.department_name && (
-              <span style={{ color: "rgba(255,255,255,0.6)", fontSize: 11 }}>No department assigned yet</span>
+              <span style={{ color: "rgba(255,255,255,0.6)", fontSize: "0.6875rem" }}>No department assigned yet</span>
             )}
           </div>
         </div>
 
         <div style={{ textAlign: "right", flexShrink: 0 }}>
-          <p style={{ margin: 0, fontSize: 24, fontWeight: 900, color: "#fff", lineHeight: 1 }}>{totalStudents}</p>
-          <p style={{ margin: 0, fontSize: 10, color: "rgba(255,255,255,0.75)", fontWeight: 700, textTransform: "uppercase" }}>Students</p>
+          <p style={{ margin: 0, fontSize: "1.5rem", fontWeight: 900, color: "#fff", lineHeight: 1 }}>{totalStudents}</p>
+          <p style={{ margin: 0, fontSize: "0.625rem", color: "rgba(255,255,255,0.75)", fontWeight: 700, textTransform: "uppercase" }}>Students</p>
         </div>
       </div>
 
       {/* Batches list */}
       <div style={{ padding: "16px 24px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-          <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: 1 }}>
+          <p style={{ margin: 0, fontSize: "0.75rem", fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: 1 }}>
             My Batches ({batches.length})
           </p>
-          <span style={{ fontSize: 11, color: "#94A3B8" }}>
+          <span style={{ fontSize: "0.6875rem", color: "#94A3B8" }}>
             {batches.length} batch{batches.length !== 1 ? "es" : ""}
           </span>
         </div>
 
         {batches.length === 0 ? (
-          <div style={{ textAlign: "center", padding: "16px 0", color: "#94A3B8", fontSize: 13 }}>
+          <div style={{ textAlign: "center", padding: "16px 0", color: "#94A3B8", fontSize: "0.8125rem" }}>
             <p style={{ margin: 0 }}>No batches assigned yet</p>
-            <p style={{ margin: "4px 0 0", fontSize: 12 }}>Your admin will assign you to batches</p>
+            <p style={{ margin: "4px 0 0", fontSize: "0.75rem" }}>Your admin will assign you to batches</p>
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

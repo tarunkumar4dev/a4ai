@@ -47,7 +47,7 @@ export const customStyles = `
 
   .field {
     width: 100%; padding: 12px 16px; background: #F8FAFC; border: 1px solid #E2E8F0;
-    border-radius: 12px; font-size: 14px; font-weight: 500; color: #1E293B; outline: none;
+    border-radius: 12px; font-size: 0.875rem; font-weight: 500; color: #1E293B; outline: none;
     transition: border-color .15s, box-shadow .15s; font-family: inherit;
   }
   .field:focus { border-color: #FF7043; background: #fff; box-shadow: 0 0 0 3px rgba(255,112,67,.12); }
@@ -58,7 +58,7 @@ export const customStyles = `
     background: rgba(255,255,255,0.5);
     box-shadow: inset 4px 4px 10px rgba(0,0,0,0.02), inset -4px -4px 10px rgba(255,255,255,0.9);
     border: 1px solid rgba(0,0,0,0.05);
-    border-radius: 18px; font-size: 14px; font-weight: 600; color: #1E293B; outline: none;
+    border-radius: 18px; font-size: 0.875rem; font-weight: 600; color: #1E293B; outline: none;
     transition: box-shadow .15s; font-family: inherit;
   }
   .field-soft:focus { box-shadow: 0 0 0 3px rgba(255,112,67,.2); }
@@ -93,7 +93,7 @@ export const customStyles = `
 
   @media (max-width: 640px) {
     .touch-target { min-height: 48px; min-width: 48px; }
-    .field, .field-soft { font-size: 16px; padding: 14px 16px; }
+    .field, .field-soft { font-size: 1rem; padding: 14px 16px; }
   }
 
   @keyframes fadeIn { from { opacity:0; transform: translateY(8px); } to { opacity:1; transform: translateY(0); } }

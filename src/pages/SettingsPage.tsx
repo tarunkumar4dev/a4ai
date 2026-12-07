@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/providers/AuthProvider";
+import { FONT_SIZE_OPTIONS, useFontSize, type FontSize } from "@/context/FontSizeContext";
 import { toast } from "sonner";
 
 /* ------------------- STYLES ------------------- */
@@ -232,10 +233,78 @@ const Row = ({ title, description, control }: any) => (
   </div>
 );
 
+const FontSizePicker = ({ value, onChange }: { value: FontSize; onChange: (v: FontSize) => void }) => {
+  // Hovering/focusing an option previews it without applying; clicking applies app-wide.
+  const [hovered, setHovered] = useState<FontSize | null>(null);
+  const previewSize = hovered ?? value;
+  const previewPx = FONT_SIZE_OPTIONS.find((o) => o.value === previewSize)?.px ?? 16;
+
+  return (
+    <div className="px-2 py-4">
+      <p className="text-sm sm:text-base font-bold text-slate-800 dark:text-white">Font size</p>
+      <p className="text-xs sm:text-sm font-medium text-slate-500 mt-0.5">Applies across the whole app on this device.</p>
+
+      <div
+        role="radiogroup"
+        aria-label="Font size"
+        className="mt-4 grid grid-cols-3 gap-2 p-1.5 rounded-[24px] inset-pill"
+        onMouseLeave={() => setHovered(null)}
+      >
+        {FONT_SIZE_OPTIONS.map((opt) => {
+          const active = opt.value === value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => onChange(opt.value)}
+              onMouseEnter={() => setHovered(opt.value)}
+              onFocus={() => setHovered(opt.value)}
+              onBlur={() => setHovered(null)}
+              className={`flex flex-col items-center justify-center gap-1 rounded-[18px] py-2.5 transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/60 ${
+                active
+                  ? "text-white shadow-md"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-white/5"
+              }`}
+              style={active ? { background: "linear-gradient(135deg, var(--theme-start), var(--theme-end))" } : undefined}
+            >
+              <span className="font-black leading-none" style={{ fontSize: `${opt.px + 4}px` }}>Aa</span>
+              <span className="text-[11px] font-bold">{opt.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Live preview — rendered in px so it shows the exact size of the option being previewed */}
+      <div className="mt-4 rounded-[24px] inset-pill p-5" aria-live="polite">
+        <div className="flex items-center justify-between mb-3">
+          <span className="text-[11px] font-black uppercase tracking-widest text-slate-500">Preview</span>
+          <span className="text-[11px] font-bold text-slate-500">
+            {FONT_SIZE_OPTIONS.find((o) => o.value === previewSize)?.label} · {previewPx}px
+          </span>
+        </div>
+        <div style={{ fontSize: `${previewPx}px` }} className="transition-[font-size] duration-200">
+          <p className="font-black text-slate-900 dark:text-white" style={{ fontSize: "1.25em", lineHeight: 1.3 }}>
+            Chapter 3: Motion in a Straight Line
+          </p>
+          <p className="mt-1.5 font-medium text-slate-600 dark:text-slate-300" style={{ lineHeight: 1.55 }}>
+            A car accelerates uniformly from rest to 20 m/s in 5 seconds. Find its acceleration.
+          </p>
+          <p className="mt-1.5 font-semibold text-slate-500" style={{ fontSize: "0.8em" }}>
+            10 questions · 30 min · Class 11 Physics
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 /* ------------------- MAIN PAGE ------------------- */
 export default function SettingsPage() {
   const { user } = useAuth();
-  
+  const { fontSize, setFontSize } = useFontSize();
+
   // Default values matching User/Google logic
   const defaultName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Educator";
   const defaultEmail = user?.email || "";
@@ -295,6 +364,7 @@ export default function SettingsPage() {
     setBio("");
     setAvatarFile(null);
     toggleDark(false);
+    setFontSize("medium");
     toast.success("Preferences reset to defaults");
   };
 
@@ -491,6 +561,10 @@ export default function SettingsPage() {
                   } 
                 />
                 
+                <div className="h-px w-full bg-slate-200/50 dark:bg-white/5 my-4" />
+
+                <FontSizePicker value={fontSize} onChange={setFontSize} />
+
                 <div className="h-px w-full bg-slate-200/50 dark:bg-white/5 my-4" />
 
                 <div className="space-y-1">

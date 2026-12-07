@@ -6,6 +6,7 @@
 
 import React, { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { FontSizeMenu } from "@/components/FontSizeMenu";
 import {
   Activity,
   ArrowLeft,
@@ -570,6 +571,11 @@ export default function StudentPortalPage() {
                 className="min-h-[40px] w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] pl-9 pr-3 text-[14px] outline-none focus:border-[#111111] focus:bg-white"
               />
             </div>
+            <FontSizeMenu
+              showSettingsLink={false}
+              className="h-10 w-10 rounded-xl border border-[#E5E7EB] text-[#1B1B1B] hover:bg-[#F7F8FA] hover:text-[#1B1B1B] data-[state=open]:bg-[#F7F8FA]"
+              iconClassName="h-4 w-4"
+            />
             <button
               type="button"
               onClick={() => openTasks("pending")}

@@ -133,11 +133,11 @@ export default function InstituteDashboardPage() {
 
   return (
     <div style={{ minHeight: "100vh", background: "#f8f9fa", padding: 24, fontFamily: "system-ui, sans-serif" }}>
-      <h1 style={{ fontSize: 28, fontWeight: 900, marginBottom: 8 }}>a4ai Institute Dashboard — Debug Mode</h1>
+      <h1 style={{ fontSize: "1.75rem", fontWeight: 900, marginBottom: 8 }}>a4ai Institute Dashboard — Debug Mode</h1>
       <p style={{ color: "#666", marginBottom: 24 }}>Check your browser console (F12) for detailed logs</p>
 
       {/* Debug log display */}
-      <div style={{ background: "#1a1a2e", color: "#0f0", borderRadius: 16, padding: 20, marginBottom: 24, fontFamily: "monospace", fontSize: 13, lineHeight: 1.8, maxHeight: 400, overflowY: "auto" }}>
+      <div style={{ background: "#1a1a2e", color: "#0f0", borderRadius: 16, padding: 20, marginBottom: 24, fontFamily: "monospace", fontSize: "0.8125rem", lineHeight: 1.8, maxHeight: 400, overflowY: "auto" }}>
         {debugInfo.length === 0 ? (
           <span style={{ color: "#666" }}>Loading...</span>
         ) : (
@@ -151,7 +151,7 @@ export default function InstituteDashboardPage() {
 
       {/* State display */}
       <div style={{ background: "#fff", borderRadius: 16, padding: 24, border: "1px solid #eee", marginBottom: 24 }}>
-        <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>
+        <h2 style={{ fontSize: "1.125rem", fontWeight: 700, marginBottom: 12 }}>
           Current state: <span style={{ color: pageState === "dashboard" ? "green" : pageState === "error" ? "red" : pageState === "no-institute" ? "orange" : "#666" }}>{pageState}</span>
         </h2>
 
@@ -163,7 +163,7 @@ export default function InstituteDashboardPage() {
                 value={createName}
                 onChange={e => setCreateName(e.target.value)}
                 placeholder="Institute name"
-                style={{ flex: 1, padding: "12px 16px", borderRadius: 12, border: "1px solid #ddd", fontSize: 15, fontWeight: 600 }}
+                style={{ flex: 1, padding: "12px 16px", borderRadius: 12, border: "1px solid #ddd", fontSize: "0.9375rem", fontWeight: 600 }}
               />
               <button
                 onClick={handleCreate}
@@ -178,13 +178,13 @@ export default function InstituteDashboardPage() {
 
         {pageState === "dashboard" && institute && (
           <div style={{ marginTop: 16 }}>
-            <p style={{ fontSize: 20, fontWeight: 800, color: "#111" }}>🎉 {institute.name}</p>
-            <p style={{ color: "#666", fontSize: 14 }}>Institute ID: {institute.id}</p>
-            <p style={{ color: "#666", fontSize: 14 }}>Owner ID: {institute.owner_id}</p>
+            <p style={{ fontSize: "1.25rem", fontWeight: 800, color: "#111" }}>🎉 {institute.name}</p>
+            <p style={{ color: "#666", fontSize: "0.875rem" }}>Institute ID: {institute.id}</p>
+            <p style={{ color: "#666", fontSize: "0.875rem" }}>Owner ID: {institute.owner_id}</p>
             <p style={{ color: "green", fontWeight: 700, marginTop: 12 }}>
               ✅ Everything works! The database connection is fine.
             </p>
-            <p style={{ color: "#666", fontSize: 14, marginTop: 8 }}>
+            <p style={{ color: "#666", fontSize: "0.875rem", marginTop: 8 }}>
               Now you can replace this debug file with the full dashboard file.
             </p>
           </div>
@@ -202,7 +202,7 @@ export default function InstituteDashboardPage() {
         )}
       </div>
 
-      <p style={{ color: "#999", fontSize: 12 }}>
+      <p style={{ color: "#999", fontSize: "0.75rem" }}>
         This is a temporary debug page. Once the issue is fixed, replace this file with the full dashboard.
       </p>
     </div>

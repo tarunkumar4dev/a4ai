@@ -130,6 +130,12 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  /* User font-size preference (Settings → Font size). Percentages keep the
+     browser's own default size as the base; every rem-based size scales. */
+  html[data-font-size="small"] { font-size: 87.5%; }  /* 14px */
+  html[data-font-size="medium"] { font-size: 100%; }  /* 16px */
+  html[data-font-size="large"] { font-size: 112.5%; } /* 18px */
+
   body {
     @apply bg-background text-foreground font-sans;
     /* subtle stylistic alternates for a clean UI feel */

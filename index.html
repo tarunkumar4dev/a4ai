@@ -45,6 +45,16 @@
     <!-- Main UI font (self-hosted, see src/index.css) -->
     <link rel="preload" href="/fonts/PlusJakartaSans-latin.woff2" as="font" type="font/woff2" crossorigin />
 
+    <!-- Apply saved font-size before first paint (see src/context/FontSizeContext.tsx) -->
+    <script>
+      try {
+        var fs = localStorage.getItem('font-size');
+        if (fs === 'small' || fs === 'medium' || fs === 'large') {
+          document.documentElement.setAttribute('data-font-size', fs);
+        }
+      } catch (e) {}
+    </script>
+
     <!-- Razorpay prefetch (loaded on demand by PaymentPage) -->
     <link rel="dns-prefetch" href="https://checkout.razorpay.com" />
 

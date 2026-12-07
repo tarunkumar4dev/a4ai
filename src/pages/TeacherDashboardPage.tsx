@@ -2,6 +2,8 @@
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import StaticSarthi from "@/components/chat/StaticSarthi";
+import { FontSizeMenu } from "@/components/FontSizeMenu";
+import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { useSubscription } from "@/hooks/useSubscription";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
@@ -1277,6 +1279,7 @@ export default function TeacherDashboardPage() {
 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
+  const { fontSize, setFontSize } = useFontSize();
   const [isNotifOpen, setIsNotifOpen] = useState(false);
 
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -1428,7 +1431,7 @@ export default function TeacherDashboardPage() {
                       e.currentTarget.style.display = "none";
                       const parent = e.currentTarget.parentElement;
                       if (parent) {
-                        parent.innerHTML = '<span style="font-size:22px;font-weight:900;color:#111">a4</span>';
+                        parent.innerHTML = '<span style="font-size:1.375rem;font-weight:900;color:#111">a4</span>';
                       }
                     }}
                   />
@@ -1506,7 +1509,7 @@ export default function TeacherDashboardPage() {
                         e.currentTarget.style.display = "none";
                         const parent = e.currentTarget.parentElement;
                         if (parent) {
-                          parent.innerHTML = '<span style="font-size:14px;font-weight:900;color:#111">a4</span>';
+                          parent.innerHTML = '<span style="font-size:0.875rem;font-weight:900;color:#111">a4</span>';
                         }
                       }}
                     />
@@ -1532,6 +1535,7 @@ export default function TeacherDashboardPage() {
                 </div>
 
                 <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                  <FontSizeMenu iconClassName="h-5 w-5" className="h-auto w-auto p-2.5 sm:p-3 rounded-[20px] sm:rounded-[24px] inset-pill text-slate-500 dark:text-slate-400 hover:bg-transparent dark:hover:bg-transparent hover:text-slate-800 dark:hover:text-white data-[state=open]:bg-transparent dark:data-[state=open]:bg-transparent" />
                   <div className="relative shrink-0" ref={notifRef}>
                     <button
                       onClick={() => setIsNotifOpen(!isNotifOpen)}
@@ -1684,6 +1688,27 @@ export default function TeacherDashboardPage() {
                                       style={{ background: COLOR_SCHEMES[key].start }}
                                       title={key}
                                     />
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div>
+                                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-2 block">Text Size</span>
+                                <div role="radiogroup" aria-label="Text size" className="grid grid-cols-3 gap-1 p-1 rounded-[14px] bg-black/5 dark:bg-white/5">
+                                  {FONT_SIZE_OPTIONS.map((opt) => (
+                                    <button
+                                      key={opt.value}
+                                      role="radio"
+                                      aria-checked={fontSize === opt.value}
+                                      onClick={(e) => { e.stopPropagation(); setFontSize(opt.value); }}
+                                      className={`flex items-baseline justify-center gap-1 py-1.5 rounded-[10px] transition-colors ${fontSize === opt.value
+                                        ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                                        : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white"
+                                        }`}
+                                    >
+                                      <span className="font-black leading-none" style={{ fontSize: `${opt.px - 2}px` }}>A</span>
+                                      <span className="text-[11px] font-bold">{opt.label}</span>
+                                    </button>
                                   ))}
                                 </div>
                               </div>

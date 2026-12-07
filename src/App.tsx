@@ -18,6 +18,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
 import PrivateRoute from "@/components/PrivateRoute";
 import { ThemeProvider } from "@/context/ThemeContext";
+import { FontSizeProvider } from "@/context/FontSizeContext";
 import { CoinProvider } from "@/context/CoinContext";
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
 import { AccessProvider, useAccess } from "@/context/AccessProvider";
@@ -314,6 +315,7 @@ const App = () => {
         <AccessProvider>
           <IdleLogoutManager />
           <ThemeProvider>
+          <FontSizeProvider>
           <CoinProvider>
             <TooltipProvider>
               <Toaster />
@@ -545,6 +547,7 @@ const App = () => {
               </div>
             </TooltipProvider>
           </CoinProvider>
+          </FontSizeProvider>
         </ThemeProvider>
         </AccessProvider>
       </AuthProvider>
