@@ -284,31 +284,32 @@ describe("bilingual PYQ language filter, URL serialization, cache keys & backend
     });
     globalThis.fetch = fetchSpy as typeof fetch;
 
-    const rpcSpy = vi.spyOn(supabase, "rpc").mockImplementation((async (fn: string, args?: Record<string, unknown>) => {
-      if (fn === "get_practice_chapter_stats" || fn === "get_practice_questions") {
-        return { data: null, error: { code: "PGRST202", message: "missing" } };
-      }
-      if (fn === "start_or_resume_practice_session") {
-        return {
-          data: {
-            id: "sess-hi",
-            class_grade: args?.p_class,
-            subject: args?.p_subject,
-            chapter: args?.p_chapter,
-            language: args?.p_language,
-            total_questions: 3,
-          },
-          error: null,
-        };
-      }
-      return { data: null, error: null };
-    }) as typeof supabase.rpc);
-
     const mockClient = createClient("https://unit-test.supabase.co", "anon-key", {
       auth: { persistSession: false, autoRefreshToken: false },
       global: {
-        fetch: async (input) => {
+        fetch: async (input, init) => {
           const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          if (url.includes("/rpc/get_practice_chapter_stats") || url.includes("/rpc/get_practice_questions")) {
+            return new Response(JSON.stringify({ code: "PGRST202", message: "missing" }), {
+              status: 404,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (url.includes("/rpc/start_or_resume_practice_session")) {
+            const rawBody = typeof init?.body === "string" ? init.body : "{}";
+            const args = JSON.parse(rawBody) as Record<string, unknown>;
+            return new Response(
+              JSON.stringify({
+                id: "sess-hi",
+                class_grade: args.p_class,
+                subject: args.p_subject,
+                chapter: args.p_chapter,
+                language: args.p_language,
+                total_questions: 3,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
           if (url.includes("select=chapter%2Cquestion_type")) {
             return new Response(JSON.stringify([{ chapter: "Partnership Basic Concepts", question_type: "mcq" }]), {
               status: 200,
@@ -322,6 +323,9 @@ describe("bilingual PYQ language filter, URL serialization, cache keys & backend
         },
       },
     });
+    const rpcSpy = vi.spyOn(supabase, "rpc").mockImplementation(
+      ((fn: string, args?: Record<string, unknown>) => mockClient.rpc(fn, args)) as typeof supabase.rpc,
+    );
     vi.spyOn(supabase, "from").mockImplementation(((table: string) => mockClient.from(table)) as typeof supabase.from);
 
     // Hindi skips external RAG backend completely and goes straight to DB

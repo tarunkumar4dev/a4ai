@@ -113,7 +113,7 @@ export function decodeOptions(
         val = JSON.parse(val);
       } catch {
         // Not valid JSON; check if raw string itself contains slash-separated choices
-        if (i === 0) {
+        if (i === 0 && typeof val === "string") {
           const slashSplit = splitSlashChoices(val);
           if (slashSplit) out = slashSplit;
         }

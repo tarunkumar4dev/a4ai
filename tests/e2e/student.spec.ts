@@ -650,7 +650,7 @@ test.describe("desktop", () => {
     await expect(page.getByRole("button", { name: "Remove bookmark" })).toBeVisible();
 
     await page.getByRole("button", { name: "Next", exact: true }).click(); // solved example: answer + failed figure
-    await page.getByRole("button", { name: "Show answer" }).click();
+    await page.getByRole("button", { name: "Show solution & marking points" }).click();
     await expect(page.getByText("HCF = 4")).toBeVisible();
     await expect(page.getByText("The figure couldn't load.")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Question \d/ })).toHaveCount(3);   // duplicate row dropped
