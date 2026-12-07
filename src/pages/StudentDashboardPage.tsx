@@ -6,18 +6,24 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRight, Award, BookOpen, CalendarClock, CheckCircle2, Circle, History, KeyRound, Languages, Layers, ListChecks,
+  ArrowRight, Award, BookOpen, CalendarClock, CheckCircle2, Circle, Flame, History, KeyRound, Languages, Layers, ListChecks,
   RotateCcw, Settings, Target, Trophy, UserRound,
 } from "lucide-react";
 import { useCoins } from "@/context/CoinContext";
+import { buildAchievementsFromCount } from "@/lib/achievements";
 import { contestKeys, useContestFeed, useContestsChangedListener, FeedError } from "@/lib/contestFeed";
 import { contestPath, phaseAt, startsAt, type FeedContest } from "@/lib/contestLifecycle";
 import { leaderboardHref } from "@/lib/leaderboard";
 import { serverNow } from "@/lib/serverClock";
-import { practiceSessionHref } from "@/lib/practiceApi";
+import { practiceSessionHref, useAchievements, useServerPracticeSummary, useStreakCalendar } from "@/lib/practiceApi";
+import { formatIsoDateInTz, getBrowserTimeZone, type StreakCalendarData } from "@/lib/streak";
 import { localDay, summarize, usePracticeProgress } from "@/lib/practiceProgress";
 import { buildActivity, contestStats, subjectPerformance, useStudentProfile, type CoinTx } from "@/lib/studentData";
+import { BadgeShowcase, BadgeTierPill } from "@/components/student/AchievementBadge";
+import { DashboardLeaderboardCard } from "@/components/student/DashboardLeaderboard";
 import { HeroBanner, EYEBROW, ON_DARK_BTN } from "@/components/student/Banner";
+import { GoldCoin } from "@/components/student/GoldCoin";
+import { StreakCard } from "@/components/student/StreakCard";
 import { EmptyState, SectionHeader, SideCard, StatTile, StudentLayout, useStudentShell } from "@/components/student/Parts";
 import { SubjectTile } from "@/components/student/subjectStyle";
 import { BTN_PRIMARY_MD, BTN_SECONDARY_MD, FOCUS_RING } from "@/components/student/ui";
@@ -68,10 +74,14 @@ export default function StudentDashboardPage() {
   const { uid, firstName, name, email } = useStudentShell();
   const [lang, setLang] = useState<Lang>("en");
   const t = T[lang];
-  const { balance, transactions } = useCoins();
+  const { balance, earned, coinSummary, transactions } = useCoins();
   const profile = useStudentProfile(uid);
   const store = usePracticeProgress(uid);
   const practice = useMemo(() => summarize(store), [store]);
+  const serverSummary = useServerPracticeSummary(uid);
+  const streakCal = useStreakCalendar(uid, 365);
+  const achievements = useAchievements(uid);
+  const sv = serverSummary.data;
   useContestsChangedListener(uid);
   const upcoming = useContestFeed(uid, "upcoming", "", "");
   const past = useContestFeed(uid, "past", "", "");
@@ -83,13 +93,60 @@ export default function StudentDashboardPage() {
   const stats = contestStats(pastItems);
   const inProgress = upItems.find((c) => c.my_state === "in_progress") ?? null;
   const last = store.last;
+  const lastServer = sv?.lastSession ?? null;
+  const resumePracticeHref = lastServer
+    ? practiceSessionHref({
+        c: lastServer.classGrade,
+        s: lastServer.subject,
+        ch: lastServer.chapter,
+        type: lastServer.questionType,
+        diff: lastServer.difficulty,
+        lang: lastServer.language ?? "en",
+        page: lastServer.currentPage,
+        q: lastServer.currentIndex,
+        sessionId: lastServer.id,
+      })
+    : last
+      ? practiceSessionHref({ c: last.c, s: last.s, ch: last.ch, type: last.type, lang: last.lang ?? "en", page: last.page, q: last.q })
+      : null;
+  const resumePracticeLang = lastServer?.language ?? last?.lang ?? "en";
+  const resumePracticeLabel = (lastServer?.chapter ?? last?.ch)
+    ? `${lastServer?.chapter ?? last?.ch}${resumePracticeLang === "hi" ? " (Hindi)" : ""}`
+    : null;
+
+  const todayCount = sv ? Math.max(sv.today, practice.today) : practice.today;
+  const practiceCoinsCount = coinSummary?.practiceCoins ?? sv?.practiceCoins ?? 0;
+  const streakDays = streakCal.data?.current_streak ?? sv?.streak ?? 0;
+  const studentClass = profile.data?.class_grade || store.cls;
+
+  const tz = getBrowserTimeZone();
+  const effectiveStreakData: StreakCalendarData | null = useMemo(() => {
+    if (streakCal.data) return streakCal.data;
+    if (streakCal.isPending || streakCal.isError) return null;
+    // Honest empty calendar when DB migration 42 has not run yet (zero fake days)
+    return {
+      current_streak: 0,
+      longest_streak: 0,
+      total_active_days: 0,
+      today_completed: false,
+      last_active_date: null,
+      previous_active_day: null,
+      today: formatIsoDateInTz(new Date(), tz),
+      timezone: tz,
+      days: [],
+    };
+  }, [streakCal.data, streakCal.isPending, streakCal.isError, tz]);
+  const achData = achievements.data ?? buildAchievementsFromCount(sv?.solvedTotal ?? 0);
+
   const now = serverNow();
   const todayKey = localDay(now);
   const todayContest = upItems.find((c) => c.my_state !== "owner" && (phaseAt(c, now) === "live" ||
     (startsAt(c) != null && localDay(startsAt(c)!) === todayKey))) ?? null;
   const nextUp = upItems.filter((c) => c.id !== inProgress?.id).slice(0, 2);
   const subjects = subjectPerformance(pastItems, practice).slice(0, 6);
-  const txs: CoinTx[] = transactions.map((x) => ({ id: x.id, type: x.type, amount: x.amount, description: x.description, createdAt: x.createdAt }));
+  const txs: CoinTx[] = transactions.map((x) => ({
+    id: x.id, type: x.type, eventType: x.eventType, amount: x.amount, description: x.description, createdAt: x.createdAt,
+  }));
   const activity = buildActivity(pastItems, txs, practice, (c: FeedContest) => leaderboardHref(c.short_code, c.id));
   const displayName = (profile.data?.full_name || "").split(/\s+/)[0] || firstName;
 
@@ -99,8 +156,8 @@ export default function StudentDashboardPage() {
 
   const primary = inProgress
     ? { href: contestPath(inProgress), label: `${t.cont}: ${inProgress.title}` }
-    : last
-      ? { href: practiceSessionHref({ c: last.c, s: last.s, ch: last.ch, type: last.type, page: last.page, q: last.q }), label: `${t.cont}: ${last.ch}` }
+    : resumePracticeHref && resumePracticeLabel
+      ? { href: resumePracticeHref, label: `${t.cont}: ${resumePracticeLabel}` }
       : { href: "/practice", label: t.cont };
 
   const sidebar = (
@@ -117,18 +174,59 @@ export default function StudentDashboardPage() {
         </div>
         <dl className="mt-3 space-y-1.5 text-[12.5px]">
           <div className="flex justify-between gap-2"><dt className="text-[#5D6570]">School</dt><dd className="truncate text-right font-medium text-[#1B1B1B]">{profile.data?.school_name || "Not added"}</dd></div>
-          <div className="flex justify-between gap-2"><dt className="text-[#5D6570]">Practice class</dt><dd className="font-medium text-[#1B1B1B]">{store.cls ? `Class ${store.cls}` : "Not chosen"}</dd></div>
+          <div className="flex justify-between gap-2"><dt className="text-[#5D6570]">Practice class</dt><dd className="font-medium text-[#1B1B1B]">{studentClass ? `Class ${studentClass}` : "Not chosen"}</dd></div>
         </dl>
         <Link to="/settings" className={cn("mt-3 inline-flex h-9 items-center text-[13px] font-semibold text-[#A92532] hover:underline", FOCUS_RING)}>Edit in settings</Link>
       </SideCard>
       <ContestCalendar scheduled={up?.scheduled ?? []} contests={upItems} upNext={upItems.find((c) => phaseAt(c, now) === "scheduled") ?? null} />
-      <SideCard title="Rewards" icon={<Award size={16} aria-hidden />} labelledBy="rewards-side">
-        <p className="font-halenoir text-[22px] font-extrabold tabular-nums text-[#1B1B1B]">{balance != null ? balance.toLocaleString("en-IN") : "—"}<span className="ml-1.5 text-[13px] font-semibold text-[#5D6570]">coins</span></p>
-        <Link to="/rewards" className={cn("mt-1 inline-flex h-9 items-center gap-1 text-[13px] font-semibold text-[#A92532] hover:underline", FOCUS_RING)}>History & milestones <ArrowRight size={14} aria-hidden /></Link>
+      <SideCard title="Coins & Progress" icon={<GoldCoin size="xs" />} labelledBy="rewards-side">
+        <div className="flex items-center justify-between gap-2">
+          <p className="inline-flex items-center gap-1.5 font-halenoir text-[24px] font-extrabold tabular-nums text-[#1B1B1B]">
+            <GoldCoin size="md" />
+            {balance != null ? balance.toLocaleString("en-IN") : "—"}
+            <span className="text-[13px] font-semibold text-[#5D6570]">coins</span>
+          </p>
+          <div className="flex items-center gap-1.5">
+            <BadgeTierPill tier={achData.highest_tier} />
+            {streakDays > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF7ED] px-2.5 py-0.5 text-[11.5px] font-bold text-[#C2410C]">
+                <Flame size={12} aria-hidden /> {streakDays}d
+              </span>
+            )}
+          </div>
+        </div>
+        <dl className="mt-3 grid grid-cols-2 gap-2 text-[12px]">
+          <div className="rounded-lg bg-[#F5F6F8] px-2.5 py-2">
+            <dt className="text-[#5D6570]">Total earned</dt>
+            <dd className="font-halenoir text-[15px] font-extrabold tabular-nums text-[#1B1B1B]">
+              {earned != null ? earned.toLocaleString("en-IN") : "—"}
+            </dd>
+          </div>
+          <div className="rounded-lg bg-[#F5F6F8] px-2.5 py-2">
+            <dt className="text-[#5D6570]">From practice</dt>
+            <dd className="font-halenoir text-[15px] font-extrabold tabular-nums text-[#0E6B43]">
+              +{practiceCoinsCount.toLocaleString("en-IN")}
+            </dd>
+          </div>
+        </dl>
+        {txs.length > 0 && (
+          <p className="mt-2.5 truncate text-[12px] text-[#5D6570]" title={txs[0].description}>
+            Latest: {txs[0].description || "Coin update"} ({txs[0].amount >= 0 ? `+${txs[0].amount}` : txs[0].amount})
+          </p>
+        )}
+        <div className="mt-2.5 flex flex-wrap items-center gap-3">
+          <Link to="/rewards" className={cn("inline-flex h-8 items-center gap-1 text-[13px] font-semibold text-[#A92532] hover:underline", FOCUS_RING)}>
+            Rewards ledger <ArrowRight size={13} aria-hidden />
+          </Link>
+          <Link to="/leaderboard" className={cn("inline-flex h-8 items-center gap-1 text-[13px] font-semibold text-[#14243A] hover:underline", FOCUS_RING)}>
+            Leaderboard <Trophy size={13} aria-hidden />
+          </Link>
+        </div>
       </SideCard>
       <SideCard title="More tools" labelledBy="tools-title">
         <ul className="grid gap-1">
           {[
+            { to: "/leaderboard", label: "Student leaderboard", Icon: Trophy },
             { to: "/notes", label: "My notes", Icon: BookOpen },
             { to: "/dashboard/flashcards", label: "Flashcards", Icon: Layers },
             { to: "/student", label: "School portal (code from school)", Icon: KeyRound },
@@ -175,26 +273,64 @@ export default function StudentDashboardPage() {
             hint={past.data?.pages[0]?.nextCursor ? "in your last 20 results" : undefined} />
           <StatTile label={t.avg} value={stats.average != null ? `${stats.average}%` : null} accent="#168B59"
             hint={stats.scored ? `over ${stats.scored} scored contest${stats.scored === 1 ? "" : "s"}` : "no scored contests yet"} />
-          <StatTile label={t.today} value={practice.today} accent="#E5A526" hint={`questions · this device`} />
-          <StatTile label={t.coins} value={balance != null ? balance.toLocaleString("en-IN") : null} accent="#A92532" />
+          <StatTile label={t.today} value={todayCount} accent="#E5A526"
+            hint={sv ? `${sv.todaySolved} solved today · ${sv.streak}d streak` : "questions · this device"} />
+          <StatTile label={t.coins} value={balance != null ? balance.toLocaleString("en-IN") : null} accent="#A92532"
+            hint={practiceCoinsCount > 0 ? `+${practiceCoinsCount} from practice` : undefined} />
         </div>
       </section>
+
+      <section aria-labelledby="streak-badges-title" className="mt-8 space-y-5">
+        <SectionHeader
+          id="streak-badges-title"
+          title="Daily Streak & Milestone Badges"
+          dot="#EA580C"
+          action={<Link to="/rewards" className={cn("inline-flex h-9 items-center gap-1 text-[13px] font-semibold text-[#A92532] hover:underline", FOCUS_RING)}>Full calendar &amp; badges <ArrowRight size={14} aria-hidden /></Link>}
+        />
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <StreakCard
+            data={effectiveStreakData}
+            loading={streakCal.isPending}
+            error={streakCal.isError && !streakCal.data}
+            onRetry={() => streakCal.refetch()}
+            showCalendar
+            compactCalendar
+          />
+          <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+            <BadgeShowcase
+              uniqueCorrectCount={achData.unique_correct_count}
+              badges={achData.badges}
+              compact
+            />
+          </div>
+        </div>
+      </section>
+
+      <div className="mt-8">
+        <DashboardLeaderboardCard uid={uid} classGrade={studentClass} />
+      </div>
 
       <div className="mt-8 grid grid-cols-1 gap-6 xl:grid-cols-2">
         <section aria-labelledby="continue-title">
           <SectionHeader id="continue-title" title={t.continueTitle} dot="#A92532" />
-          {inProgress || last ? (
+          {inProgress || resumePracticeHref ? (
             <ul className="grid grid-cols-1 gap-3">
               {inProgress && <li className="list-none"><ContestCard c={inProgress} onZero={onZero} /></li>}
-              {last && (
+              {resumePracticeHref && resumePracticeLabel && (
                 <li className="list-none">
                   <article className="flex items-center gap-3 rounded-xl border border-[#E5E7EB] bg-white p-4">
-                    <SubjectTile subject={last.s} />
+                    <SubjectTile subject={lastServer?.subject ?? last?.s ?? "Mathematics"} />
                     <div className="min-w-0 flex-1">
-                      <h3 className="truncate font-halenoir text-[15px] font-bold text-[#1B1B1B]">{last.ch}</h3>
-                      <p className="text-[12.5px] text-[#5D6570]">Practice · Class {last.c} · {last.s} · set {last.page + 1}</p>
+                      <h3 className="truncate font-halenoir text-[15px] font-bold text-[#1B1B1B]">{resumePracticeLabel}</h3>
+                      <p className="text-[12.5px] text-[#5D6570]">
+                        {lastServer
+                          ? `Practice · Class ${lastServer.classGrade} · ${lastServer.subject} · ${lastServer.attemptedCount}/${Math.max(1, lastServer.totalQuestions)}`
+                          : last
+                            ? `Practice · Class ${last.c} · ${last.s} · set ${last.page + 1}`
+                            : "Practice session"}
+                      </p>
                     </div>
-                    <Link to={practiceSessionHref({ c: last.c, s: last.s, ch: last.ch, type: last.type, page: last.page, q: last.q })} className={BTN_PRIMARY_MD}>
+                    <Link to={resumePracticeHref} className={BTN_PRIMARY_MD}>
                       <RotateCcw size={14} aria-hidden /> Resume
                     </Link>
                   </article>
@@ -210,9 +346,9 @@ export default function StudentDashboardPage() {
         <section aria-labelledby="plan-title">
           <SectionHeader id="plan-title" title={t.plan} dot="#168B59" />
           <ul className="divide-y divide-[#E5E7EB] overflow-hidden rounded-xl border border-[#E5E7EB] bg-white">
-            <PlanItem done={practice.today >= DAILY_GOAL} title={`Practise ${DAILY_GOAL} questions`}
-              detail={`${Math.min(practice.today, DAILY_GOAL)} of ${DAILY_GOAL} marked today on this device`}
-              action={practice.today < DAILY_GOAL ? <Link to={last ? practiceSessionHref({ c: last.c, s: last.s, ch: last.ch, type: last.type, page: last.page, q: last.q }) : "/practice"} className={BTN_SECONDARY_MD}>Practise</Link> : undefined} />
+            <PlanItem done={todayCount >= DAILY_GOAL} title={`Practise ${DAILY_GOAL} questions`}
+              detail={`${Math.min(todayCount, DAILY_GOAL)} of ${DAILY_GOAL} ${sv ? "practised today" : "marked today on this device"}`}
+              action={todayCount < DAILY_GOAL ? <Link to={resumePracticeHref ?? "/practice"} className={BTN_SECONDARY_MD}>Practise</Link> : undefined} />
             {todayContest ? (
               <PlanItem done={false} title={phaseAt(todayContest, now) === "live" ? `Contest live: ${todayContest.title}` : `Contest today: ${todayContest.title}`}
                 detail={todayContest.scheduled_at ? new Date(Date.parse(todayContest.scheduled_at)).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "Open now"}

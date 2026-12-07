@@ -70,9 +70,18 @@ describe("summary", () => {
 });
 
 describe("last session + class", () => {
-  it("are remembered", () => {
+  it("are remembered including optional language while tolerating legacy stored entries", () => {
     setLastSession("u1", { c: "10", s: "Mathematics", ch: "Real Numbers", type: null, page: 2, q: 4 });
     setPracticeClass("u1", "11");
     expect(getProgress("u1")).toMatchObject({ cls: "11", last: { ch: "Real Numbers", page: 2, q: 4 } });
+
+    setLastSession("u1", { c: "12", s: "Accountancy", ch: "Partnership Basic Concepts", type: null, lang: "hi", page: 1, q: 3 });
+    expect(getProgress("u1").last).toMatchObject({ ch: "Partnership Basic Concepts", lang: "hi", page: 1, q: 3 });
+
+    localStorage.setItem(
+      "a4ai_practice_v1_u2",
+      JSON.stringify({ v: 1, marks: {}, last: { c: "10", s: "Science", ch: "Light", type: null, page: 0, q: 1, t: 1 }, cls: "10" }),
+    );
+    expect(getProgress("u2").last?.lang).toBeUndefined();
   });
 });

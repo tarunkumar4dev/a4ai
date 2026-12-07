@@ -9,7 +9,7 @@ import { supabase } from "@/lib/supabaseClient";
 
 export type Mark = "got" | "review";
 export interface MarkEntry { m: Mark; t: number; c: string; s: string; ch: string }
-export interface LastSession { c: string; s: string; ch: string; type: string | null; page: number; q: number; t: number }
+export interface LastSession { c: string; s: string; ch: string; type: string | null; lang?: "en" | "hi"; page: number; q: number; t: number }
 export interface PracticeStore { v: 1; marks: Record<string, MarkEntry>; last: LastSession | null; cls: string | null }
 
 const MAX_MARKS = 5000;
@@ -68,8 +68,18 @@ export function clearMark(uid: string | null, questionId: string) {
 export function setLastSession(uid: string | null, last: Omit<LastSession, "t">, now = Date.now()) {
   const cur = read(uid);
   const prev = cur.last;
-  if (prev && prev.c === last.c && prev.s === last.s && prev.ch === last.ch && prev.type === last.type && prev.page === last.page && prev.q === last.q) return;
-  write(uid, { ...cur, last: { ...last, t: now } });
+  const nextLang = last.lang === "hi" ? "hi" : last.lang === "en" ? "en" : undefined;
+  if (
+    prev &&
+    prev.c === last.c &&
+    prev.s === last.s &&
+    prev.ch === last.ch &&
+    prev.type === last.type &&
+    (prev.lang ?? "en") === (nextLang ?? "en") &&
+    prev.page === last.page &&
+    prev.q === last.q
+  ) return;
+  write(uid, { ...cur, last: { ...last, ...(nextLang ? { lang: nextLang } : {}), t: now } });
 }
 
 export function setPracticeClass(uid: string | null, cls: string) {
