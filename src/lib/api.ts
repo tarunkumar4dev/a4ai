@@ -292,6 +292,15 @@ export const api = {
   },
 
   /**
+   * Permanently delete one of the caller's own tests (and its questions) from Test History.
+   * DELETE /api/v1/test-generator/test/{test_id}
+   * 409 = blocked (shared as an online quiz / a copy check still needs its answers), detail says why.
+   */
+  async deleteTest(testId: string): Promise<{ success: boolean; test_id: string; message: string }> {
+    return apiFetch(`/api/v1/test-generator/test/${encodeURIComponent(testId)}`, { method: "DELETE" });
+  },
+
+  /**
    * Add a single manual question to an existing test (immediate persist).
    * POST /api/v1/test-generator/tests/{test_id}/add-manual-question
    * This is optional — /save also handles manual questions in bulk.
