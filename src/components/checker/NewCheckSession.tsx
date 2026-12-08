@@ -216,7 +216,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
                 <p className="sr-only">Loading your tests…</p>
               </div>
             )
-              : tests.length === 0 ? <p className="p-5 text-sm leading-6 text-gray-600">No saved tests yet. Generate one, or use “Photo of paper”.</p>
+              : tests.length === 0 ? <p className="p-5 text-sm leading-6 text-gray-600">No saved tests yet. Generate one, or use "Photo of paper".</p>
               : tests.map(t => (
                 <button key={t.id} onClick={() => {
                   if (t.usable === false) return;
@@ -233,9 +233,9 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
                       {[t.subject, t.class_grade && `Class ${t.class_grade}`, t.total_marks && `${t.total_marks} marks`].filter(Boolean).join(" · ")}
                       {" · "}{new Date(t.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
                     </span>
-                    {t.usable === false && <span className="mt-1 block text-[11px] font-bold leading-4 text-amber-800 sm:hidden">Questions not saved — use “Photo of paper”</span>}
+                    {t.usable === false && <span className="mt-1 block text-[11px] font-bold leading-4 text-amber-800 sm:hidden">Questions not saved — use "Photo of paper"</span>}
                   </span>
-                  {t.usable === false && <span className="hidden max-w-[9.5rem] shrink-0 text-right text-[11px] font-bold leading-4 text-amber-800 sm:block">Questions not saved — use “Photo of paper”</span>}
+                  {t.usable === false && <span className="hidden max-w-[9.5rem] shrink-0 text-right text-[11px] font-bold leading-4 text-amber-800 sm:block">Questions not saved — use "Photo of paper"</span>}
                 </button>
               ))}
           </div>

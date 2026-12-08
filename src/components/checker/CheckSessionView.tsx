@@ -270,7 +270,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
   async function deleteSession() {
     if (!session || !(await ask({
-      title: `Delete “${session.title}”?`,
+      title: `Delete "${session.title}"?`,
       description: "All students, marks and photos in this check are deleted. This cannot be undone.",
       confirmLabel: "Delete",
       destructive: true,
