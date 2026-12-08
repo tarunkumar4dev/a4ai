@@ -44,10 +44,11 @@ const TEACHER_TOPICS: Topic[] = [
     question: "Attendance and analytics",
     keywords: ["attendance", "absent", "present", "analytics", "marks", "report", "defaulter", "excel"],
     answer:
-      "Mark attendance for your classes in the Attendance tab. The Analytics tab shows attendance and marks for your " +
-      "batches, with export to Excel.",
+      "Mark attendance for your classes in the Attendance & Marks tab. On a test day, tick \"Test on this day\", set " +
+      "\"Out of\" and type each student's marks next to their attendance. The Analytics tab and each student's report " +
+      "card show attendance and marks, with export to Excel.",
     actions: [
-      { label: "Attendance", tab: "attendance" },
+      { label: "Attendance & Marks", tab: "attendance" },
       { label: "Analytics", tab: "analytics" },
     ],
   },

@@ -1494,7 +1494,7 @@ export default function TeacherDashboardPage() {
     { id: "dashboard", Icon: Icons.Grid, label: "Dashboard", color: "text-blue-500" },
     { id: "calendar", Icon: Icons.Calendar, label: "Calendar", color: "text-indigo-500" },
     { id: "assignments", Icon: Icons.FileText, label: "Assignments", color: "text-sky-500" },
-    { id: "attendance", Icon: Icons.Clock, label: "Attendance", color: "text-violet-500" },
+    { id: "attendance", Icon: Icons.Clock, label: "Attendance & Marks", color: "text-violet-500" },
     { id: "students", Icon: Icons.Users, label: "Students", color: "text-orange-500" },
     ...(isProctor && PROCTOR_UI_ENABLED ? [{ id: "section", Icon: Icons.Grid, label: "My Section", color: "text-teal-500" }] : []),
     { id: "modules", Icon: Icons.FolderOpen, label: "Modules", color: "text-purple-500" },

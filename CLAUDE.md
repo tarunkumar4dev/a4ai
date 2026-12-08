@@ -697,6 +697,29 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   Tests: pdfCompress.test.ts (13), e2e "a PDF over 15 MB is compressed…" (23.3 MB → 0.7 MB; RAG normalize_sources reads it).
   Known: the student upload link (/s/:token, 10 MB limit) still refuses big PDFs instead of compressing them.
 
+- [x] Attendance & Marks (8 Dec, branch feat/attendance-marks, uncommitted). Teacher tab "Attendance" → "Attendance & Marks":
+  on the sheet tick "Test on this day", test name (default "<weekday> test"), "Out of", a marks box next to P/A/L
+  (Enter = next student). One Save: attendance first (unchanged path, offline queue), then `save_class_test`. Blank +
+  Absent/Leave = absent for the test; blank + Present = nothing entered. Marks are NOT kept offline (attendance queued →
+  "marks need a connection", they stay on screen). Unticking a saved test asks, deleted on Save. A failed marks load
+  blocks the sheet (same rule as attendance); missing tables (before 49) hide the tick. Data: `src/lib/classTests.ts`.
+  `49_class_test_marks.sql` (+ rollback, NOT applied): class_tests (one per batch + subject + date, max_marks ≤ 1000),
+  class_test_marks (marks 0..max or absent), class_test_edit_log; RLS select = a4_can_view_batch, no client writes;
+  save_class_test / delete_class_test (writer = save_class_attendance's role block via internal a4_class_writer_kind;
+  NO edit window — copies are checked days later; every change logged), get_student_test_marks (a4_can_view_student).
+  Report card (StudentProfilePage, teacher + institute): "Test Marks" card (per subject scored/possible, every test,
+  absent) + chip + printed report card section; printed HTML now escapes every field. Analytics (teacher + institute):
+  class tests = 3rd marks source (kind "test", absent ≠ 0, not in question-wise), "N class tests", Excel "Class tests".
+  Tests: `supabase/tests/49_class_test_marks_test.py` 48/48, vitest 734, e2e `tests/e2e/attendance-marks.spec.ts` 7.
+- [x] 49 (class test marks) applied on live (8 Dec; written as 48, renumbered 49 because main's
+  48_checker_advanced.sql took 48 — same SQL) + VERIFY: rls_on true, 2 policies, anon read / direct insert / direct update / anon save /
+  helper execute all false, teacher save true. (Human runs `notify pgrst, 'reload schema';` after it.)
+- [ ] Merge PR → deploy frontend. Test: teacher marks a test on the sheet, admin opens that student's report card.
+- Known after Attendance & Marks: student portal doesn't show test marks yet; "Notify Parents" sends attendance only;
+  a never-saved attendance day older than the teacher's 2-day window can't get marks either (attendance save fails
+  first). `tests/e2e/institute-dashboard.spec.ts` has 4 stale tests (look for "Departments"/"Batches" nav, gone since
+  CLASS_SUBJECT_BATCH_ENABLED) — fail on main too.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

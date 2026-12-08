@@ -43,6 +43,8 @@ export interface AnalyticsModel {
   pending: number;
   assignmentsGiven: number;
   copyChecks: number;
+  /** class tests (Attendance & Marks) with at least one result in this period */
+  classTests: number;
   tracker: AssignmentTrack[];
   /** counted attempts of this period's assignments (question-wise data reads only these) */
   countedSubmissionIds: Set<string>;
@@ -75,7 +77,7 @@ export function buildModel(loaded: Loaded, o: ModelOptions): AnalyticsModel {
   let results: MarkResult[] = [];
   let prevMarksAvg: number | null = null;
   let prevPassRate: number | null = null;
-  let pending = 0, assignmentsGiven = 0, copyChecks = 0;
+  let pending = 0, assignmentsGiven = 0, copyChecks = 0, classTests = 0;
   let tracker: AssignmentTrack[] = [];
   const countedSubmissionIds = new Set<string>();
   if (d) {
@@ -87,18 +89,21 @@ export function buildModel(loaded: Loaded, o: ModelOptions): AnalyticsModel {
     const subsPrev = d.submissions.filter((s) => prevIds.has(s.assignmentId));
     const sheetsCur = d.sheets.filter((s) => isCurTs(s.sessionCreatedAt));
     const sheetsPrev = d.sheets.filter((s) => !isCurTs(s.sessionCreatedAt));
+    const testsCur = d.tests.filter((t) => isCurDay(t.date));
+    const testsPrev = d.tests.filter((t) => !isCurDay(t.date));
 
-    const build = buildMarkResults(asgCur, subsCur, sheetsCur, rosterById);
+    const build = buildMarkResults(asgCur, subsCur, sheetsCur, rosterById, testsCur);
     results = build.results;
     pending = build.pending;
     marks = summarizeMarks(build.results, o.pass);
     if (startMs != null) {
-      const prev = summarizeMarks(buildMarkResults(asgPrev, subsPrev, sheetsPrev, rosterById).results, o.pass);
+      const prev = summarizeMarks(buildMarkResults(asgPrev, subsPrev, sheetsPrev, rosterById, testsPrev).results, o.pass);
       prevMarksAvg = prev.avg;
       prevPassRate = prev.passRate;
     }
     assignmentsGiven = asgCur.length;
     copyChecks = new Set(sheetsCur.map((s) => s.sessionId)).size;
+    classTests = new Set(testsCur.map((t) => t.testId)).size;
     tracker = trackAssignments(asgCur, subsCur, loaded.roster, today);
     for (const s of countedAttempts(subsCur, new Map(asgCur.map((x) => [x.id, x.countPolicy])))) countedSubmissionIds.add(s.id);
   }
@@ -111,7 +116,7 @@ export function buildModel(loaded: Loaded, o: ModelOptions): AnalyticsModel {
   return {
     target: o.target, pass: o.pass, prevLabel, periodStart: start, batchName: o.batchName, roster: loaded.roster,
     att, attRecords: records, prevAttRate, prevHeld,
-    marks, results, prevMarksAvg, prevPassRate, pending, assignmentsGiven, copyChecks, tracker, countedSubmissionIds,
+    marks, results, prevMarksAvg, prevPassRate, pending, assignmentsGiven, copyChecks, classTests, tracker, countedSubmissionIds,
     rows, insights,
   };
 }

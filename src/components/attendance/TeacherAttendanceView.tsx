@@ -15,6 +15,12 @@
 //   • A failed save stays on screen until the next save works.
 //   • No connection: the marks stay on this device (encrypted) and sync on their own. "Saved on this device" is
 //     never shown as saved. If someone else changed the class meanwhile, the teacher chooses (lib/offline/attendanceQueue.ts).
+//
+// TEST MARKS ("Attendance & Marks", lib/classTests.ts, migration 49): tick "Test on this day", set "Out of", type
+//   each student's marks next to P/A/L. One Save sends attendance first, then the marks (save_class_test).
+//   Blank + Absent/Leave = absent for the test. Marks need a connection (they are not kept offline). Before 49 is
+//   on the database the tick is hidden and the sheet works as before. A failed marks load blocks the sheet too
+//   (a save would wipe the saved marks).
 
 import React, { useState, useMemo, useCallback, useEffect, memo, useRef } from "react";
 import { Link } from "react-router-dom";
@@ -28,6 +34,10 @@ import {
   queueAttendanceSave, sendAttendance, waitForFlush, type AttendanceSave, type Marks,
 } from "@/lib/offline/attendanceQueue";
 import type { QueueItem } from "@/lib/offline/secureQueue";
+import {
+  classTestErrorText, deleteClassTest, formatMarks, loadClassTest, markStats, marksRow, parseMarks, parseMaxMarks,
+  saveClassTest, savedInput, DEFAULT_TEST_TITLE, type MarksRow,
+} from "@/lib/classTests";
 import NotifyParentsModal, { type NotifyAttendanceRecord } from "./NotifyParentsModal";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -120,15 +130,32 @@ function useStickyOffset(ref: React.RefObject<HTMLElement>, active: boolean) {
   return top;
 }
 
+// Enter in a marks box jumps to the next student's box (fast entry down the list)
+function focusNextMarks(e: React.KeyboardEvent<HTMLInputElement>) {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const boxes = Array.from(document.querySelectorAll<HTMLInputElement>("input[data-marks-input]"));
+  const next = boxes[boxes.indexOf(e.currentTarget) + 1];
+  if (next) { next.focus(); next.select(); }
+}
+
 /* ───── STUDENT ROW ───── */
-const StudentRow = memo(({ s, n, onMark }: { s: Student; n: number; onMark: (id: string, st: Status) => void }) => (
+const StudentRow = memo(({ s, n, onMark, testOn, maxMarks, marks, onMarks }: {
+  s: Student; n: number; onMark: (id: string, st: Status) => void;
+  /** "Test on this day" is ticked: show the marks box */
+  testOn: boolean; maxMarks: number | null; marks: string; onMarks: (id: string, v: string) => void;
+}) => {
+  const err = testOn ? parseMarks(marks, maxMarks).error : null;
+  return (
   <li className={`flex items-center gap-3 border-l-4 px-3 py-2.5 sm:px-4 ${STATUS_CFG[s.status].edge}`}>
-    <span className="w-6 shrink-0 text-right text-xs font-medium tabular-nums text-gray-400">{n}</span>
+    <span className={`w-6 shrink-0 text-right text-xs font-medium tabular-nums text-gray-400 ${testOn ? "hidden sm:block" : ""}`}>{n}</span>
     <div className="min-w-0 flex-1">
       <p className="truncate text-sm font-semibold text-[#1B1B1B] dark:text-white">{s.name}</p>
       <p className="truncate text-xs text-gray-500 dark:text-slate-400">
-        {s.rollNo || "No roll no."}
-        {s.pct !== undefined && <> · {s.pct}% this month</>}
+        {err ? <span className="font-semibold text-red-700 dark:text-red-300">{err}</span> : <>
+          {s.rollNo || "No roll no."}
+          {s.pct !== undefined && <> · {s.pct}% this month</>}
+        </>}
       </p>
     </div>
     <div role="group" aria-label={`Attendance for ${s.name}`} className="flex shrink-0 gap-1">
@@ -146,8 +173,18 @@ const StudentRow = memo(({ s, n, onMark }: { s: Student; n: number; onMark: (id:
         );
       })}
     </div>
+    {testOn && (
+      <input type="text" inputMode="decimal" autoComplete="off" data-marks-input
+        value={marks} onChange={e => onMarks(s.id, e.target.value.replace(/[^\d.]/g, ""))} onKeyDown={focusNextMarks}
+        placeholder={s.status === "present" ? "—" : "Abs"} aria-invalid={!!err}
+        aria-label={`Marks for ${s.name}${maxMarks ? ` out of ${formatMarks(maxMarks)}` : ""}${s.status !== "present" && !marks ? " (absent)" : ""}`}
+        className={`h-11 w-14 shrink-0 rounded-lg border px-1 text-center text-sm font-semibold tabular-nums placeholder:font-normal placeholder:text-gray-400 sm:w-20 ${FOCUS} ${
+          err ? "border-red-500 bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-200" : "border-gray-300 bg-white text-[#1B1B1B] dark:border-white/20 dark:bg-slate-900 dark:text-white"
+        }`} />
+    )}
   </li>
-));
+  );
+});
 StudentRow.displayName = "StudentRow";
 
 /* ───── SAVES STILL ON THIS DEVICE ───── */
@@ -235,6 +272,19 @@ export default function TeacherAttendanceView() {
   const [savedSheet, setSavedSheet] = useState<Student[] | null>(null);
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [instName, setInstName] = useState("");
+
+  // ── Test marks of this class + day (lib/classTests.ts) ──
+  /** migration 49 is on the database (else the tick is hidden) */
+  const [testAvail, setTestAvail] = useState(false);
+  const [testOn, setTestOn] = useState(false);
+  const [testTitle, setTestTitle] = useState("");
+  const [testMax, setTestMax] = useState("");
+  /** student id → the marks box text */
+  const [marksIn, setMarksIn] = useState<Record<string, string>>({});
+  /** what the server holds (id null = no test saved for this class + day) */
+  const [testSaved, setTestSaved] = useState<{ id: string | null; title: string; max: string; marks: Record<string, string> }>(
+    { id: null, title: "", max: "", marks: {} });
+  const maxInputRef = useRef<HTMLInputElement>(null);
 
   const [instId, setInstId] = useState<string | null>(null);
   const [noInstitute, setNoInstitute] = useState(false);
@@ -355,6 +405,8 @@ export default function TeacherAttendanceView() {
     setLastSaved(null); setSaveError(null); setSheetError(null); setHasSaved(false);
     setSavedSheet(null); setNotifyOpen(false); setLoadingSheet(true);
     setQueuedLocal(false); seenQueued.current = false; baseMarks.current = {};
+    setTestAvail(false); setTestOn(false); setTestTitle(""); setTestMax(""); setMarksIn({});
+    setTestSaved({ id: null, title: "", max: "", marks: {} });
     try {
       const ds = toDateStr(date);
       // Every member of the batch (student_batches = main + lab + extra batches, migration 33) — the same list
@@ -395,6 +447,17 @@ export default function TeacherAttendanceView() {
         });
       } catch { /* the sheet works without it */ }
 
+      // the day's test: must load too (a save after a failed load would wipe the saved marks); missing tables = feature off
+      const ct = await loadClassTest(t.batchId, t.subjectId, ds);
+      if (ct.available) {
+        const savedTest = {
+          id: ct.test?.id ?? null, title: ct.test?.title ?? "", max: ct.test ? formatMarks(ct.test.maxMarks) : "",
+          marks: Object.fromEntries(stu.map((s: any) => [s.id, savedInput(ct.results[s.id])])) as Record<string, string>,
+        };
+        setTestAvail(true); setTestSaved(savedTest);
+        setTestOn(!!savedTest.id); setTestTitle(savedTest.title); setTestMax(savedTest.max); setMarksIn(savedTest.marks);
+      }
+
       // marks still waiting on this device win over the server's, and keep the starting point they were made from
       const local = user?.id ? await getQueuedSave(user.id, attendanceKey(t.batchId, t.subjectId, ds, t.timetableSlotId)) : null;
       const waiting = local?.body.state === "pending" ? local.body : null;
@@ -426,19 +489,38 @@ export default function TeacherAttendanceView() {
     open(t);
   }, [assigns, pickBatch, pickSubj, open]);
 
-  const unsaved = dirty || (!hasSaved && !queuedLocal && students.length > 0 && !sheetError);
+  // ── Test marks: what changed, what's wrong ──
+  const maxParsed = useMemo(() => parseMaxMarks(testMax), [testMax]);
+  const maxValue = testOn ? maxParsed.value : null;
+  const marksChanged = useMemo(
+    () => students.some(s => (marksIn[s.id] ?? "").trim() !== (testSaved.marks[s.id] ?? "").trim()),
+    [students, marksIn, testSaved.marks]);
+  const testDirty = testAvail && (testOn !== !!testSaved.id
+    || (testOn && (testTitle.trim() !== testSaved.title || testMax.trim() !== testSaved.max || marksChanged)));
+  /** why the marks can't be saved as they are (null = fine) */
+  const testProblem = !testOn ? null
+    : maxParsed.error ? maxParsed.error
+    : students.some(s => parseMarks(marksIn[s.id] ?? "", maxValue).error) ? "Fix the marks shown in red"
+    : null;
+  const stats = useMemo(() => (testOn ? markStats(students, marksIn, maxValue) : null), [testOn, students, marksIn, maxValue]);
+
+  const attUnsaved = dirty || (!hasSaved && !queuedLocal && students.length > 0 && !sheetError);
+  const unsaved = attUnsaved || testDirty;
   const back = useCallback(() => {
     if (unsaved && !isFuture) {
       setConfirm({
         title: "Leave without saving?",
-        msg: "Attendance for this class is not saved. If you leave now, nothing is recorded.",
+        msg: attUnsaved
+          ? `Attendance${testDirty ? " and test marks" : ""} for this class ${testDirty ? "are" : "is"} not saved. If you leave now, nothing is recorded.`
+          : "The test marks are not saved. If you leave now, they are lost.",
         ok: "Leave without saving",
         fn: () => { setSelected(null); setDirty(false); load(); },
       });
     } else { setSelected(null); load(); }
-  }, [unsaved, isFuture, load]);
+  }, [unsaved, attUnsaved, testDirty, isFuture, load]);
 
   const mark = useCallback((id: string, st: Status) => { setStudents(p => p.map(s => s.id === id ? { ...s, status: st } : s)); setDirty(true); }, []);
+  const setMark = useCallback((id: string, v: string) => setMarksIn(p => (p[id] === v ? p : { ...p, [id]: v })), []);
 
   const markAll = useCallback(() => {
     setConfirm({ title: "Mark everyone present?", msg: `All ${students.length} students will be set to Present. You still need to save.`, ok: "Mark all present",
@@ -446,57 +528,133 @@ export default function TeacherAttendanceView() {
     });
   }, [students.length]);
 
-  const undo = useCallback(() => { if (original.length) { setStudents(original.map(s => ({ ...s }))); setDirty(false); } }, [original]);
+  // Tick = this day had a test. Unticking a SAVED test asks first; it is deleted only on Save.
+  const toggleTest = useCallback(() => {
+    if (testOn) {
+      if (testSaved.id) {
+        const n = Object.values(testSaved.marks).filter(Boolean).length;
+        setConfirm({
+          title: "Remove this test?",
+          msg: `"${testSaved.title}"${n ? ` and its ${n} mark${n === 1 ? "" : "s"}` : ""} will be deleted when you save. Ticked off by mistake? Tick it again before saving.`,
+          ok: "Remove test",
+          fn: () => setTestOn(false),
+        });
+      } else setTestOn(false);
+      return;
+    }
+    setTestOn(true);
+    if (!testTitle.trim()) setTestTitle(`${date.toLocaleDateString("en-IN", { weekday: "long" })} test`);
+    if (!testMax.trim()) setTimeout(() => maxInputRef.current?.focus(), 0);
+  }, [testOn, testSaved, testTitle, testMax, date]);
 
-  const canSave = !!selected && students.length > 0 && !saving && !isFuture && !sheetError && (dirty || (!hasSaved && !queuedLocal));
+  const undo = useCallback(() => {
+    if (original.length) { setStudents(original.map(s => ({ ...s }))); setDirty(false); }
+    setTestOn(!!testSaved.id); setTestTitle(testSaved.title); setTestMax(testSaved.max); setMarksIn(testSaved.marks);
+  }, [original, testSaved]);
+
+  const canSave = !!selected && students.length > 0 && !saving && !isFuture && !sheetError && !testProblem
+    && (dirty || (!hasSaved && !queuedLocal) || testDirty);
 
   const save = useCallback(async () => {
     if (!selected || !instId || !user?.id) return;
     if (isFuture) { setSaveError("You can't mark attendance for a future date."); return; }
+    if (testProblem) { setSaveError(testProblem); return; }
+    const needAtt = dirty || (!hasSaved && !queuedLocal);
+    // a blank marks box means "absent" only for Absent / Leave students, so an attendance change re-sends the marks
+    const needTest = testDirty || (testAvail && testOn && dirty);
     setSaving(true);
     setSaveError(null);
     const ds = toDateStr(date);
-    const marks: Marks = {};
-    students.forEach(s => { marks[s.id] = s.status; });
-    const draft: AttendanceSave = {
-      key: attendanceKey(selected.batchId, selected.subjectId, ds, selected.timetableSlotId),
-      instituteId: instId, batchId: selected.batchId, subjectId: selected.subjectId, date: ds,
-      slotId: selected.timetableSlotId ?? null, sessionId: selected.sessionId ?? null,
-      marks, base: baseMarks.current,
-      subjectName: selected.subjectName, classLabel: classLabel(selected), state: "pending",
-    };
+    const done: string[] = [];
+    let attOnServer = !needAtt;
 
-    await waitForFlush();
-    const res = navigator.onLine ? await sendAttendance(draft) : { kind: "retry" as const, message: "No internet connection" };
+    if (needAtt) {
+      const marks: Marks = {};
+      students.forEach(s => { marks[s.id] = s.status; });
+      const draft: AttendanceSave = {
+        key: attendanceKey(selected.batchId, selected.subjectId, ds, selected.timetableSlotId),
+        instituteId: instId, batchId: selected.batchId, subjectId: selected.subjectId, date: ds,
+        slotId: selected.timetableSlotId ?? null, sessionId: selected.sessionId ?? null,
+        marks, base: baseMarks.current,
+        subjectName: selected.subjectName, classLabel: classLabel(selected), state: "pending",
+      };
 
-    if (res.kind === "ok") {
-      // this save was made on top of what the server has now, so it replaces anything waiting for this class
-      const old = await getQueuedSave(user.id, draft.key);
-      if (old) await discardQueuedSave(old.id);
-      baseMarks.current = marks; seenQueued.current = false; setQueuedLocal(false);
-      setSelected(prev => (prev ? { ...prev, sessionId: res.sessionId, isMarked: true } : prev));
-      setOriginal(students.map(s => ({ ...s }))); setDirty(false); setHasSaved(true);
-      setSavedSheet(students.map(s => ({ ...s })));
-      setLastSaved(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }));
-      const ctName = PROCTOR_UI_ENABLED ? classTeachers[selected.batchId] : undefined;
-      toast.success(`Saved: ${selected.subjectName} · ${classLabel(selected)}${ctName && ctName !== "you" ? ` · sent to ${ctName}` : ""}`);
-    } else if (res.kind === "retry") {
-      try {
-        await queueAttendanceSave(user.id, draft);
-        queuedMarks.current = marks; seenQueued.current = false; setQueuedLocal(true);
-        setOriginal(students.map(s => ({ ...s }))); setDirty(false);
-        toast.info("No connection. Saved on this device, it will sync on its own.");
-      } catch {
-        // no IndexedDB / WebCrypto / space: say it plainly rather than keep the marks unencrypted
-        setSaveError(`${res.message}. This browser can't keep it offline, keep this page open`);
+      await waitForFlush();
+      const res = navigator.onLine ? await sendAttendance(draft) : { kind: "retry" as const, message: "No internet connection" };
+
+      if (res.kind === "ok") {
+        // this save was made on top of what the server has now, so it replaces anything waiting for this class
+        const old = await getQueuedSave(user.id, draft.key);
+        if (old) await discardQueuedSave(old.id);
+        baseMarks.current = marks; seenQueued.current = false; setQueuedLocal(false);
+        setSelected(prev => (prev ? { ...prev, sessionId: res.sessionId, isMarked: true } : prev));
+        setOriginal(students.map(s => ({ ...s }))); setDirty(false); setHasSaved(true);
+        setSavedSheet(students.map(s => ({ ...s })));
+        attOnServer = true;
+        done.push("attendance");
+      } else if (res.kind === "retry") {
+        try {
+          await queueAttendanceSave(user.id, draft);
+          queuedMarks.current = marks; seenQueued.current = false; setQueuedLocal(true);
+          setOriginal(students.map(s => ({ ...s }))); setDirty(false);
+          toast.info("No connection. Attendance saved on this device, it will sync on its own.");
+        } catch {
+          // no IndexedDB / WebCrypto / space: say it plainly rather than keep the marks unencrypted
+          setSaveError(`${res.message}. This browser can't keep it offline, keep this page open`);
+          toast.error("Attendance not saved");
+          setSaving(false);
+          return;
+        }
+      } else {
+        setSaveError(res.message || "Save failed");
         toast.error("Attendance not saved");
+        setSaving(false);
+        return;
       }
-    } else {
-      setSaveError(res.message || "Save failed");
-      toast.error("Attendance not saved");
+    }
+
+    if (needTest) {
+      if (!attOnServer) {
+        // attendance went to this device (no connection): marks aren't kept offline, they stay on screen
+        setSaveError("Test marks need an internet connection. They are still here: tap Save again when you're online");
+      } else {
+        try {
+          if (testOn && maxValue != null) {
+            const rows = students.map(s => marksRow(s.id, marksIn[s.id] ?? "", s.status, maxValue)).filter((r): r is MarksRow => !!r);
+            const title = testTitle.trim() || DEFAULT_TEST_TITLE;
+            const id = await saveClassTest({
+              instituteId: instId, batchId: selected.batchId, subjectId: selected.subjectId, date: ds,
+              title, maxMarks: maxValue, rows,
+            });
+            // what the server now holds, written the way a reload would show it ("12.50" → "12.5")
+            const shown = Object.fromEntries(students.map(s => [s.id, formatMarks(parseMarks(marksIn[s.id] ?? "", maxValue).value)]));
+            setTestSaved({ id, title, max: formatMarks(maxValue), marks: shown });
+            setTestTitle(title); setTestMax(formatMarks(maxValue)); setMarksIn(shown);
+            done.push("marks");
+          } else if (!testOn && testSaved.id) {
+            await deleteClassTest(testSaved.id);
+            setTestSaved({ id: null, title: "", max: "", marks: {} });
+            setTestTitle(""); setTestMax(""); setMarksIn({});
+            done.push("test removed");
+          }
+        } catch (e) {
+          console.error("class test save:", e);
+          const why = classTestErrorText(e);
+          setSaveError(done.includes("attendance") ? `Attendance saved, but marks were not: ${why}` : why);
+          toast.error("Marks not saved");
+        }
+      }
+    }
+
+    if (done.length) {
+      setLastSaved(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }));
+      const ctName = PROCTOR_UI_ENABLED && done.includes("attendance") ? classTeachers[selected.batchId] : undefined;
+      const what = done.join(" + ");
+      toast.success(`Saved${what === "attendance" ? "" : ` ${what}`}: ${selected.subjectName} · ${classLabel(selected)}${ctName && ctName !== "you" ? ` · sent to ${ctName}` : ""}`);
     }
     setSaving(false);
-  }, [students, selected, instId, date, isFuture, classTeachers, user?.id]);
+  }, [students, selected, instId, date, isFuture, classTeachers, user?.id, dirty, hasSaved, queuedLocal,
+      testProblem, testDirty, testAvail, testOn, maxValue, marksIn, testTitle, testSaved.id]);
 
   // The save waiting for the open class has reached the server.
   useEffect(() => {
@@ -716,7 +874,10 @@ export default function TeacherAttendanceView() {
   const statusLine = saving ? { text: "Saving…", tone: "text-amber-700 dark:text-amber-300" }
     : saveError ? { text: `Not saved: ${saveError.replace(/\.+$/, "")}. Try Save again.`, tone: "text-red-700 dark:text-red-300" }
     : isFuture ? { text: "Future date: view only.", tone: "text-gray-500" }
-    : dirty ? { text: `${changed} change${changed === 1 ? "" : "s"} not saved yet`, tone: "text-amber-700 dark:text-amber-300" }
+    : dirty ? { text: `${changed} change${changed === 1 ? "" : "s"} not saved yet${testDirty ? " (+ test marks)" : ""}`, tone: "text-amber-700 dark:text-amber-300" }
+    : testDirty && (hasSaved || queuedLocal) ? {
+        text: testProblem ? `Marks can't be saved yet: ${testProblem}.` : testOn ? "Test marks not saved yet." : "The test will be removed when you save.",
+        tone: testProblem ? "text-red-700 dark:text-red-300" : "text-amber-700 dark:text-amber-300" }
     : queuedLocal ? (queued.some(q => q.body.key === attendanceKey(selected.batchId, selected.subjectId, toDateStr(date), selected.timetableSlotId) && q.body.state !== "pending")
         ? { text: "This save couldn't sync. Go back to your classes to sort it out.", tone: "text-red-700 dark:text-red-300" }
         : { text: "Saved on this device, not on the server yet. It will sync when the connection is back.", tone: "text-amber-700 dark:text-amber-300" })
@@ -775,7 +936,7 @@ export default function TeacherAttendanceView() {
                   <span className="text-gray-500 dark:text-slate-400"> · {pct}% present</span>
                 </p>
                 <div className="mt-2 grid grid-cols-3 gap-2 sm:mt-0 sm:flex">
-                  <button type="button" onClick={undo} disabled={!dirty} className={`${BTN_SECONDARY} ${FOCUS}`}>Undo</button>
+                  <button type="button" onClick={undo} disabled={!dirty && !testDirty} className={`${BTN_SECONDARY} ${FOCUS}`}>Undo</button>
                   <button type="button" onClick={markAll} disabled={isFuture} className={`${BTN_SECONDARY} ${FOCUS}`}>All present</button>
                   <button type="button" onClick={save} disabled={!canSave} className={`${BTN_PRIMARY} ${FOCUS}`}>
                     {saving && <Icon.Spin />}{saving ? "Saving…" : "Save"}
@@ -783,6 +944,42 @@ export default function TeacherAttendanceView() {
                 </div>
               </div>
               <p role="status" aria-live="polite" className={`mt-1.5 text-xs font-medium ${statusLine.tone}`}>{statusLine.text}</p>
+              {testAvail && (
+                <div className="mt-2 rounded-xl border border-gray-200 bg-gray-50 px-2.5 py-1.5 dark:border-white/10 dark:bg-slate-800/60" data-testid="test-bar">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <label className="flex min-h-[40px] cursor-pointer items-center gap-2">
+                      <input type="checkbox" checked={testOn} onChange={toggleTest} disabled={isFuture}
+                        className={`h-5 w-5 shrink-0 cursor-pointer rounded accent-[#111111] disabled:cursor-not-allowed dark:accent-white ${FOCUS}`} />
+                      <span className="text-sm font-semibold">Test on this day</span>
+                    </label>
+                    {testOn && stats && (
+                      <span className="ml-auto text-xs tabular-nums text-gray-500 dark:text-slate-400" aria-live="polite">
+                        {stats.entered}/{stats.expected} marks entered{stats.avg != null && maxValue ? ` · avg ${formatMarks(stats.avg)}/${formatMarks(maxValue)}` : ""}
+                      </span>
+                    )}
+                  </div>
+                  {testOn && (
+                    <>
+                      <div className="mb-1 mt-1 flex gap-2">
+                        <label className="min-w-0 flex-1">
+                          <span className="mb-0.5 block text-[11px] font-semibold text-gray-500 dark:text-slate-400">Test name</span>
+                          <input type="text" value={testTitle} maxLength={80} onChange={e => setTestTitle(e.target.value)} placeholder="e.g. Sunday test"
+                            className={`min-h-[40px] w-full rounded-lg border border-gray-200 bg-white px-2.5 text-sm dark:border-white/10 dark:bg-slate-900 ${FOCUS}`} />
+                        </label>
+                        <label className="w-24 shrink-0">
+                          <span className="mb-0.5 block text-[11px] font-semibold text-gray-500 dark:text-slate-400">Out of</span>
+                          <input ref={maxInputRef} type="text" inputMode="decimal" autoComplete="off" value={testMax} placeholder="20"
+                            onChange={e => setTestMax(e.target.value.replace(/[^\d.]/g, ""))} aria-invalid={!!maxParsed.error && testMax !== ""}
+                            className={`min-h-[40px] w-full rounded-lg border bg-white px-2.5 text-center text-sm font-semibold tabular-nums dark:bg-slate-900 ${FOCUS} ${
+                              maxParsed.error && testMax !== "" ? "border-red-500" : "border-gray-200 dark:border-white/10"}`} />
+                        </label>
+                      </div>
+                      {maxParsed.error && <p className="text-xs font-medium text-red-700 dark:text-red-300">{maxParsed.error}</p>}
+                      <p className="text-[11px] text-gray-500 dark:text-slate-400">Type marks next to each student. Leave it blank for Absent / Leave students: they're saved as absent for the test.</p>
+                    </>
+                  )}
+                </div>
+              )}
               {/* Offered only on what the server already holds: after a save, before any further edit. */}
               {savedSheet && !dirty && !saving && savedAbsent > 0 && (
                 <button type="button" onClick={() => setNotifyOpen(true)}
@@ -841,7 +1038,8 @@ export default function TeacherAttendanceView() {
               <p className="py-6 text-center text-sm text-gray-500">No students match. Clear the search or filter.</p>
             ) : (
               <ul className={`${CARD} divide-y divide-gray-100 overflow-hidden dark:divide-white/5`} aria-label="Students">
-                {filtered.map(s => <StudentRow key={s.id} s={s} n={position.get(s.id) || 0} onMark={mark} />)}
+                {filtered.map(s => <StudentRow key={s.id} s={s} n={position.get(s.id) || 0} onMark={mark}
+                  testOn={testOn} maxMarks={maxValue} marks={marksIn[s.id] ?? ""} onMarks={setMark} />)}
               </ul>
             )}
           </>

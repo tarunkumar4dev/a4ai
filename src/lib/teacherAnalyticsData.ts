@@ -7,22 +7,24 @@
 // The maths is in teacherAnalytics.ts.
 
 import { supabase } from "@/lib/supabaseClient";
+import { isMissingTable } from "@/lib/classTests";
 import {
   rangeStartDate, rangeStartTimestamp,
-  type AssignmentRow, type AttRecord, type AttSession, type CopySheetRow, type QuestionSheet, type RosterStudent,
-  type SubmissionRow, type TimeRange,
+  type AssignmentRow, type AttRecord, type AttSession, type ClassTestRow, type CopySheetRow, type QuestionSheet,
+  type RosterStudent, type SubmissionRow, type TimeRange,
 } from "@/lib/teacherAnalytics";
 
 const PAGE = 1000;
 /** pages fetched at once after the first one came back full */
 const PARALLEL = 3;
 
-type PageResult = PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>;
+type PageResult = PromiseLike<{ data: unknown[] | null; error: { message: string; code?: string } | null }>;
 
-async function allPages<T>(what: string, page: (from: number, to: number) => PageResult): Promise<T[]> {
+export async function allPages<T>(what: string, page: (from: number, to: number) => PageResult): Promise<T[]> {
   const read = async (from: number) => {
     const { data, error } = await page(from, from + PAGE - 1);
-    if (error) throw new Error(`Couldn't load ${what}: ${error.message}`);
+    // the code rides along so a caller can tell "table not there yet" from a real failure
+    if (error) throw Object.assign(new Error(`Couldn't load ${what}: ${error.message}`), { code: error.code });
     return (data ?? []) as T[];
   };
   const out = await read(0); // most teachers fit in one page — no speculative requests for them
@@ -41,6 +43,38 @@ const num = (v: unknown): number | null => {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
+
+/**
+ * Class test results (Attendance & Marks, migration 49) in these batches — this period and the previous one.
+ * `createdBy` = only tests that teacher saved (teacher analytics); null = every test (institute analytics).
+ * Before 49 is on the database the table doesn't exist: no class tests, not an error.
+ */
+export async function loadClassTestRows(batchIds: string[], range: TimeRange, createdBy: string | null): Promise<ClassTestRow[]> {
+  if (!batchIds.length) return [];
+  const since = rangeStartDate(range, new Date(), 2);
+  type Row = {
+    test_id: string; student_id: string; marks: number | string | null; absent: boolean;
+    class_tests: { title: string | null; test_date: string; max_marks: number | string | null; batch_id: string | null } | null;
+  };
+  try {
+    const rows = await allPages<Row>("class test marks", (from, to) => {
+      let q = supabase.from("class_test_marks")
+        .select("test_id, student_id, marks, absent, class_tests!inner(title, test_date, max_marks, batch_id, created_by)")
+        .in("class_tests.batch_id", batchIds);
+      if (createdBy) q = q.eq("class_tests.created_by", createdBy);
+      if (since) q = q.gte("class_tests.test_date", since);
+      return q.order("test_id").order("student_id").range(from, to);
+    });
+    return rows.map((r) => ({
+      testId: r.test_id, title: r.class_tests?.title ?? "", date: r.class_tests?.test_date ?? "",
+      maxMarks: num(r.class_tests?.max_marks), batchId: r.class_tests?.batch_id ?? null,
+      studentId: r.student_id, marks: num(r.marks), absent: !!r.absent,
+    }));
+  } catch (e) {
+    if (isMissingTable(e as { code?: string; message?: string })) return [];
+    throw e;
+  }
+}
 
 /** Active students in these batches (main, lab and extra batches — via student_batches). */
 export async function loadRoster(batchIds: string[], batchName: Map<string, string>): Promise<RosterStudent[]> {
@@ -103,7 +137,7 @@ export async function loadAttendance(userId: string, batchIds: string[], range: 
   };
 }
 
-export interface MarksData { assignments: AssignmentRow[]; submissions: SubmissionRow[]; sheets: CopySheetRow[] }
+export interface MarksData { assignments: AssignmentRow[]; submissions: SubmissionRow[]; sheets: CopySheetRow[]; tests: ClassTestRow[] }
 
 /**
  * My assignments in these batches (+ every non-rejected attempt, so the counted one can be picked) and my
@@ -163,10 +197,11 @@ export async function loadMarks(
     return q.order("id").range(from, to);
   });
 
-  const [asg, subs, sheets] = await Promise.all([assignmentsP, submissionsP, sheetsP]);
+  const [asg, subs, sheets, tests] = await Promise.all([assignmentsP, submissionsP, sheetsP, loadClassTestRows(batchIds, range, userId)]);
   const inScope = new Set(batchIds);
 
   return {
+    tests,
     assignments: asg.map((a) => ({
       id: a.id, title: a.title ?? "", maxMarks: num(a.max_marks), countPolicy: a.count_policy, createdAt: a.created_at,
       batchId: a.batch_id, deadline: a.deadline,

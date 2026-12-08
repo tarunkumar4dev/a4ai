@@ -15,7 +15,10 @@ type Entry = { state: "loading" } | { state: "error"; error: string } | { state:
 const qLabel = (q: string) => (/^\d/.test(q) ? `Q${q}` : q);
 
 export default function QuestionAnalysis({ userId, m }: { userId: string; m: AnalyticsModel }) {
-  const list = useMemo(() => [...(m.marks?.assessments ?? [])].reverse(), [m.marks]);
+  // class tests are typed in as one total per student: no question-wise data to show
+  const list = useMemo(() => (m.marks?.assessments ?? [])
+    .filter((a): a is typeof a & { kind: "assignment" | "copies" } => a.kind !== "test")
+    .reverse(), [m.marks]);
   const [selected, setSelected] = useState<string | null>(list[0]?.id ?? null);
   const [cache, setCache] = useState<Map<string, Entry>>(() => new Map());
 
