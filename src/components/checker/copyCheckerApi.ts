@@ -11,7 +11,10 @@ import { backendUrl } from "@/lib/apiBase";
 import { checkerFetch, humanError } from "./checkerFetch";
 
 export type Strictness = "easy" | "medium" | "hard" | "extreme";
+export type ReportLevel = "simple" | "advanced";
 export type SheetStatus = "pending" | "uploaded" | "checking" | "checked" | "failed" | "approved";
+export type SolutionsStatus = "none" | "building" | "ready" | "failed";
+export type AdviceStatus = "none" | "building" | "ready" | "failed";
 
 export interface RubricPoint { id: string; text: string; expected: string; marks: number }
 export interface RubricQuestion {
@@ -25,8 +28,10 @@ export interface Rubric { questions: RubricQuestion[]; total_marks: number; tota
 export interface CheckSession {
   id: string; title: string; source: "test" | "upload"; test_id: string | null; batch_id: string | null;
   subject: string | null; class_grade: string | null; strictness: Strictness;
+  report_level: ReportLevel;
   qp_paths: string[]; key_paths: string[];
   rubric: Rubric | null; rubric_status: "pending" | "building" | "ready" | "failed"; rubric_error: string | null;
+  solutions: Record<string, unknown> | null; solutions_status: SolutionsStatus;
   total_marks: number | null; created_at: string;
 }
 
@@ -36,10 +41,14 @@ export interface CheckSheet {
   final_marks: number | null; feedback: string | null; error: string | null; created_at: string; updated_at: string;
   /** teacher's grace marks on top of the AI's (migration 47; missing before it) */
   grace_marks?: number | null;
+  advice: Record<string, unknown> | null; advice_status: AdviceStatus;
 }
 
 export const STRICTNESS_LABEL: Record<Strictness, string> = {
   easy: "Lenient", medium: "Standard", hard: "Strict", extreme: "Very strict",
+};
+export const REPORT_LEVEL_LABEL: Record<ReportLevel, string> = {
+  simple: "Simple", advanced: "Advanced",
 };
 
 export const MAX_PAGES = 30;   // backend hard cap; very large photos may still be refused by size (it says how many fit)
@@ -106,7 +115,9 @@ export async function sessionJobs(sessionId: string): Promise<CheckJob[] | null>
   const { data, error } = await supabase.from("check_jobs")
     .select("sheet_id,state,error,idempotency_key").eq("session_id", sessionId).limit(1000);
   if (error) return null;
-  return (data as CheckJob[]).filter(j => j.idempotency_key.startsWith("copy:") || j.idempotency_key.startsWith("srubric:"));
+  return (data as CheckJob[]).filter(j =>
+    j.idempotency_key.startsWith("copy:") || j.idempotency_key.startsWith("srubric:")
+    || j.idempotency_key.startsWith("solutions:") || j.idempotency_key.startsWith("advice:"));
 }
 
 /** Grace marks on top of the AI's (the AI's own marks are not edited). The server (migration 47) keeps
@@ -214,4 +225,11 @@ export async function renameCheckSession(sessionId: string, title: string) {
   const { error } = await supabase.from("check_sessions")
     .update({ title: title.slice(0, 200), updated_at: new Date().toISOString() }).eq("id", sessionId);
   if (error) throw new Error(humanError(error));
+}
+
+/** Upgrade a simple session to advanced (queues solutions + advice for already-checked copies). */
+export async function upgradeCheckSession(sessionId: string): Promise<{ status: string; advice_queued: number }> {
+  const { data, error } = await supabase.rpc("upgrade_check_session", { p_session_id: sessionId });
+  if (error) throw new Error(humanError(error));
+  return data as { status: string; advice_queued: number };
 }

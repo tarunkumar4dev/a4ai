@@ -16,10 +16,12 @@ import { AlertTriangle, ArrowLeft, Trash2, BarChart3, Camera, Check, CheckCircle
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
-import { AiQuestionList } from "./AiGradeBreakdown";
+import { AiQuestionList, AdviceSummary, QuestionAdvice, type Advice, type GradedQuestion, type Solutions } from "./AiGradeBreakdown";
 import {
-  compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession, requestRubric, sessionJobs, setGraceMarks, signedUrls, uploadPage,
-  MAX_PAGES, STRICTNESS_LABEL, type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
+  compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession,
+  requestRubric, sessionJobs, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession,
+  MAX_PAGES, STRICTNESS_LABEL,
+  type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
 } from "./copyCheckerApi";
 import { baseTotal, exportSessionResults, graceOf, isChecked, marksText, sheetTotal } from "./checkerExport";
 import { humanError } from "./checkerFetch";
@@ -254,9 +256,21 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     }
   }
 
+  async function handleUpgrade() {
+    if (!session || session.report_level === "advanced") return;
+    try {
+      const { advice_queued } = await upgradeCheckSession(sessionId);
+      toast.success(advice_queued > 0
+        ? `Upgraded to Advanced — preparing fixes for ${advice_queued} ${advice_queued === 1 ? "copy" : "copies"}.`
+        : "Upgraded to Advanced.");
+    } catch (e: any) {
+      toast.error(humanError(e, "Could not upgrade"));
+    }
+  }
+
   async function deleteSession() {
     if (!session || !(await ask({
-      title: `Delete “${session.title}”?`,
+      title: `Delete "${session.title}"?`,
       description: "All students, marks and photos in this check are deleted. This cannot be undone.",
       confirmLabel: "Delete",
       destructive: true,
@@ -637,6 +651,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           retryable.length > 0 && { label: `Retry ${retryable.length} failed`, icon: RotateCw, onSelect: () => void enqueue(retryable.map(s => s.id)), className: "lg:hidden" },
           { label: hasResults ? "Export Results" : "Export Results (check a copy first)", icon: Download, disabled: !hasResults,
             onSelect: () => void exportResults(), className: "sm:hidden" },
+          session.report_level === "simple" && hasResults && { label: "Upgrade to Advanced", icon: Sparkles, onSelect: () => void handleUpgrade() },
           { label: "Delete check", icon: Trash2, danger: true, onSelect: () => void deleteSession() },
         ]} />
         </>}
@@ -703,6 +718,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
                     <span className="ck-chip ck-chip--file"><KeyRound size={14} className="shrink-0 text-amber-600" aria-hidden="true" />Answer key · {plural(session.key_paths.length, "photo")}</span>
                   )}
                   <span className="ck-chip ck-chip--file hidden sm:inline-flex"><Gauge size={14} className="shrink-0 text-gray-500" aria-hidden="true" />{STRICTNESS_LABEL[session.strictness]} checking</span>
+                  {session.report_level === "advanced" && (
+                    <span className="ck-chip ck-chip--file"><Sparkles size={14} className="shrink-0 text-indigo-500" aria-hidden="true" />Advanced</span>
+                  )}
                 </div>
               </div>
             </div>
@@ -799,6 +817,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
                   <Download size={16} aria-hidden="true" /> Export results
                 </button>
               </span>
+              {session.report_level === "simple" && hasResults && (
+                <button onClick={handleUpgrade} className="ck-btn ck-btn-secondary min-h-[48px] w-full px-4 text-sm">
+                  <Sparkles size={16} aria-hidden="true" /> Upgrade to Advanced
+                </button>
+              )}
             </div>
           </div>
           {/* Progress: under the actions on desktop, under the class list on phones (so the list stays near the top) */}
@@ -1026,6 +1049,42 @@ function Leaderboard({ sheets, nameOf, onOpen, actions }: {
 }
 
 /* ── Read-only marking scheme ── */
+/* ── Advanced details: per-question model answer + personal fixes ── */
+function AdvancedDetails({ questions, solutions, advice }: {
+  questions: GradedQuestion[]; solutions: Solutions | null; advice: Advice | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const hasContent = questions.some(q => {
+    const keys = q.has_subparts ? q.subpart_grades.map(s => s.sub_id) : [q.q_no];
+    return keys.some(k =>
+      (solutions?.by_leaf[k]?.solution) || (advice?.by_leaf[k]?.fixes?.length) || (advice?.by_leaf[k]?.encouragement));
+  });
+  if (!hasContent) return null;
+
+  return (
+    <div className="ck-panel overflow-hidden rounded-2xl">
+      <button className="flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left" onClick={() => setOpen(v => !v)} aria-expanded={open}>
+        <Sparkles size={15} className="shrink-0 text-indigo-500" aria-hidden="true" />
+        <span className="min-w-0 flex-1 text-sm font-bold text-gray-900">Model answers & personal fixes</span>
+        <ChevronDown size={16} aria-hidden="true" className={`shrink-0 text-gray-500 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="space-y-1 border-t border-gray-100 px-3 py-3 sm:px-4">
+          {questions.map(q => (
+            <QuestionAdvice
+              key={q.q_no}
+              qNo={q.q_no}
+              subIds={q.has_subparts ? q.subpart_grades.map(s => s.sub_id) : undefined}
+              solutions={solutions}
+              advice={advice}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SchemeList({ session }: { session: CheckSession }) {
   return (
     <div className="mt-1 max-h-96 space-y-2 overflow-y-auto overscroll-contain pr-1">
@@ -1156,6 +1215,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   const grace = graceOf(sheet);
   const maxMarks = Number(sheet.max_marks ?? r?.max_marks ?? 0) || null;
   const pct = percentOf(sheet);
+  const sessionSolutions = (session.solutions as Solutions | null) ?? null;
+  const sheetAdvice = (sheet.advice as Advice | null) ?? null;
 
   // Keyboard: Esc closes the page viewer, then the copy; ← / → turn pages in the viewer.
   useEffect(() => {
@@ -1338,9 +1399,25 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                 </button>
                 <p className="mt-2 text-[11.5px] leading-4 text-gray-500">The AI's marks can't be changed. Grace marks are added on top and shown with a *.</p>
               </div>
+              {session.report_level === "advanced" && sheet.advice_status === "building" && (
+                <div className="flex items-center gap-2.5 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900" role="status">
+                  <Loader2 size={16} className="shrink-0 animate-spin text-indigo-500" aria-hidden="true" />
+                  Preparing personal fixes…
+                </div>
+              )}
+              {session.report_level === "advanced" && sheet.advice_status === "failed" && (
+                <div className="flex items-start gap-2.5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  Personal fixes could not be prepared. The marks are unaffected.
+                </div>
+              )}
+              {sheetAdvice && <AdviceSummary advice={sheetAdvice} />}
               <div className="ck-panel overflow-hidden rounded-2xl">
                 <AiQuestionList questions={r.graded_questions || []} />
               </div>
+              {(sessionSolutions || sheetAdvice) && (
+                <AdvancedDetails questions={r.graded_questions || []} solutions={sessionSolutions} advice={sheetAdvice} />
+              )}
               {markedCopyPages(sheet).length > 0 && (
                 <button onClick={downloadMarked} disabled={downloadBusy}
                   className={`ck-btn ck-btn-secondary min-h-[48px] w-full rounded-2xl text-sm ${downloadBusy ? "cursor-progress" : ""}`}>
