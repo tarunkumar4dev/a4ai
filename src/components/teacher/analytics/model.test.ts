@@ -34,6 +34,7 @@ const loaded: Loaded = {
         { id: "x3", assignmentId: "a-new", studentId: "s2", submitterKey: null, guestName: null, guestRoll: null, grade: null, status: "uploaded", attemptNo: 1, submittedAt: null, sheetMax: null },
       ],
       sheets: [],
+      tests: [],
     },
   },
 };
@@ -73,5 +74,31 @@ describe("buildModel splits this period from the previous one", () => {
     const failed = buildModel({ ...loaded, attendance: { data: null, error: "boom" } }, { range: "7", target: 75, pass: 33, batchName: new Map(), today });
     expect(failed.att).toBeNull();
     expect(failed.marks).not.toBeNull();
+  });
+});
+
+describe("class tests (Attendance & Marks) count as marks", () => {
+  const t = (testId: string, date: string, studentId: string, marks: number | null, absent = false) =>
+    ({ testId, title: `Test ${date}`, date, maxMarks: 20, batchId: "b", studentId, marks, absent });
+  const withTests: Loaded = {
+    ...loaded,
+    marks: { error: null, data: { assignments: [], submissions: [], sheets: [], tests: [
+      t("t-old", "2026-11-15", "s1", 5),                                           // previous period: 25%
+      t("t-new", "2026-11-22", "s1", 18), t("t-new", "2026-11-22", "s2", null, true), // this period: 90%, Bilal absent
+      t("t-day", "2026-11-18", "s2", 10),                                          // first day of the period: 50%
+    ] } },
+  };
+  const m = buildModel(withTests, { range: "7", target: 75, pass: 33, batchName: new Map(), today });
+
+  it("this period's tests only; absent is no result (not a 0)", () => {
+    expect(m.classTests).toBe(2);
+    expect(m.results.map((r) => [r.assessmentId, r.name, r.pct, r.kind]).sort()).toEqual([
+      ["t-day", "Bilal", 50, "test"], ["t-new", "Asha", 90, "test"],
+    ]);
+    expect(m.marks!.avg).toBe(70);
+  });
+
+  it("the previous period's test only in the comparison", () => {
+    expect(m.prevMarksAvg).toBe(25);
   });
 });
