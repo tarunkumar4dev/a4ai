@@ -3,14 +3,15 @@
 // how strict. The marking scheme is prepared ONCE here, before any student copy is added.
 
 import React, { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, BookOpen, Camera, Check, Loader2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpen, Camera, Check, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
 import { useMyScope } from "@/hooks/useMyScope";
 import { humanError } from "./checkerFetch";
 import {
-  compressedText, prepareUpload, requestRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, type PdfShrinkEvent, type PreparedUpload, type Strictness,
+  compressedText, prepareUpload, requestRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, REPORT_LEVEL_LABEL,
+  type PdfShrinkEvent, type PreparedUpload, type ReportLevel, type Strictness,
 } from "./copyCheckerApi";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
 import FilePicker from "./FilePicker";
@@ -47,6 +48,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
   const [titleEdited, setTitleEdited] = useState(false);
   const [batchId, setBatchId] = useState("");
   const [strictness, setStrictness] = useState<Strictness>("medium");
+  const [reportLevel, setReportLevel] = useState<ReportLevel>("simple");
   const [busy, setBusy] = useState<string | null>(null);
   /** UI only: the test list folds to the chosen test (with "Change") so the next fields are in view. */
   const [pickingTest, setPickingTest] = useState(!initialTestId);
@@ -115,7 +117,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
         test_id: source === "test" ? testId : null,
         batch_id: batchId || null,
         subject: chosenTest?.subject || null, class_grade: chosenTest?.class_grade || null,
-        strictness,
+        strictness, report_level: reportLevel,
       }).select("id").single();
       if (error) throw error;
 
@@ -148,6 +150,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
 
   const sources = [["test", "From my tests", BookOpen], ["upload", "Photo of paper", Camera]] as const;
   const strictKeys = Object.keys(STRICTNESS_LABEL) as Strictness[];
+  const reportKeys = Object.keys(REPORT_LEVEL_LABEL) as ReportLevel[];
   /** Why "Continue" is not available yet — from the same conditions as canCreate. */
   const blockedReason = busy ? null
     : source === "test" && !testId ? "Pick a test from your list to continue."
@@ -286,6 +289,25 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
                 </button>
               ))}
             </div>
+          </div>
+          <div>
+            <p id="report-level-label" className="text-[13px] font-semibold text-gray-800">Report level</p>
+            <div className="ck-seg mt-1.5" role="group" aria-labelledby="report-level-label"
+              style={{ "--n": reportKeys.length, "--i": Math.max(0, reportKeys.indexOf(reportLevel)) } as React.CSSProperties}>
+              <span className="ck-seg-ind" aria-hidden="true" />
+              {reportKeys.map(k => (
+                <button type="button" key={k} onClick={() => setReportLevel(k)} aria-pressed={reportLevel === k}
+                  className="ck-seg-btn min-h-[44px] px-2 text-center text-[12px] leading-tight sm:text-[13px]">
+                  {k === "advanced" && <Sparkles size={13} className="shrink-0" aria-hidden="true" />}
+                  {REPORT_LEVEL_LABEL[k]}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-xs leading-5 text-gray-600">
+              {reportLevel === "advanced"
+                ? "Includes model answers and personal fixes for each student."
+                : "Marks and feedback only."}
+            </p>
           </div>
         </section>
       </div>

@@ -5,7 +5,7 @@
  */
 
 import React, { useState } from "react";
-import { Check, ChevronDown, Pencil, X } from "lucide-react";
+import { BookOpen, Check, ChevronDown, Lightbulb, Pencil, Sparkles, X } from "lucide-react";
 
 export type Verdict = "full" | "mostly" | "partial" | "none";
 
@@ -293,23 +293,123 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
 
 export function PointList({ points }: { points: PointGrade[] }) {
   return (
-    <div className="mt-2 space-y-1.5">
+    <div className=”mt-2 space-y-1.5”>
       {points.map(p => {
         const v = VERDICT_STYLE[p.verdict] || VERDICT_STYLE.none;
         return (
-          <div key={p.id} className="text-xs border border-gray-100 dark:border-gray-800 rounded-lg px-3 py-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold text-gray-700 dark:text-gray-300">{p.text || p.id}</span>
+          <div key={p.id} className=”text-xs border border-gray-100 dark:border-gray-800 rounded-lg px-3 py-2”>
+            <div className=”flex items-center gap-2 flex-wrap”>
+              <span className=”font-semibold text-gray-700 dark:text-gray-300”>{p.text || p.id}</span>
               <span className={`px-1.5 py-0.5 rounded font-bold ${v.cls}`}>{v.label} · {p.marks_awarded}/{p.max_marks}</span>
             </div>
-            {p.expected && <p className="text-gray-400 mt-1">Key: {p.expected}</p>}
+            {p.expected && <p className=”text-gray-400 mt-1”>Key: {p.expected}</p>}
             {p.evidence
-              ? <p className="text-gray-600 dark:text-gray-400 mt-0.5">Student: “{p.evidence}”</p>
-              : <p className="text-gray-400 mt-0.5 italic">Student: nothing written for this point</p>}
-            {p.reason && <p className="text-gray-500 mt-0.5">{p.reason}</p>}
+              ? <p className=”text-gray-600 dark:text-gray-400 mt-0.5”>Student: “{p.evidence}”</p>
+              : <p className=”text-gray-400 mt-0.5 italic”>Student: nothing written for this point</p>}
+            {p.reason && <p className=”text-gray-500 mt-0.5”>{p.reason}</p>}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+// ADVANCED: model answer + personal fixes (per question, from solutions + advice)
+// ═══════════════════════════════════════════════════════════════════════
+
+export interface SolutionLeaf { solution: string; marks: number }
+export interface Solutions { by_leaf: Record<string, SolutionLeaf>; language?: string; missing?: string[] }
+
+export interface AdviceLeaf { fixes: string[]; encouragement: string }
+export interface Advice { by_leaf: Record<string, AdviceLeaf>; strengths: string[]; focus: string[] }
+
+export function QuestionAdvice({ qNo, subIds, solutions, advice }: {
+  qNo: string; subIds?: string[];
+  solutions: Solutions | null; advice: Advice | null;
+}) {
+  const leaves = subIds?.length ? subIds : [qNo];
+  const hasSol = solutions && leaves.some(k => solutions.by_leaf[k]?.solution);
+  const hasAdv = advice && leaves.some(k => (advice.by_leaf[k]?.fixes?.length || advice.by_leaf[k]?.encouragement));
+  if (!hasSol && !hasAdv) return null;
+
+  return (
+    <div className=”mt-3 space-y-2 sm:ml-10”>
+      {hasSol && leaves.map(k => {
+        const sol = solutions!.by_leaf[k];
+        if (!sol?.solution) return null;
+        return (
+          <div key={`sol-${k}`} className=”rounded-lg border border-indigo-100 dark:border-indigo-900/40 bg-indigo-50/50 dark:bg-indigo-950/20 px-3.5 py-2.5”>
+            <p className=”flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-600 dark:text-indigo-400”>
+              <BookOpen size={11} className=”shrink-0” aria-hidden=”true” />
+              Model answer{subIds?.length ? ` · ${k}` : “”}
+            </p>
+            <p className=”mt-1 whitespace-pre-line text-xs leading-5 text-gray-700 dark:text-gray-300”>{sol.solution}</p>
+          </div>
+        );
+      })}
+      {hasAdv && leaves.map(k => {
+        const adv = advice!.by_leaf[k];
+        if (!adv?.fixes?.length && !adv?.encouragement) return null;
+        return (
+          <div key={`adv-${k}`} className=”rounded-lg border border-amber-100 dark:border-amber-900/40 bg-amber-50/50 dark:bg-amber-950/20 px-3.5 py-2.5”>
+            <p className=”flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400”>
+              <Lightbulb size={11} className=”shrink-0” aria-hidden=”true” />
+              Personal fixes{subIds?.length ? ` · ${k}` : “”}
+            </p>
+            {adv.fixes?.length > 0 && (
+              <ul className=”mt-1 space-y-0.5”>
+                {adv.fixes.map((f, i) => (
+                  <li key={i} className=”flex items-start gap-1.5 text-xs leading-5 text-gray-700 dark:text-gray-300”>
+                    <span className=”mt-1.5 h-1 w-1 shrink-0 rounded-full bg-amber-400” aria-hidden=”true” />
+                    {f}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {adv.encouragement && (
+              <p className=”mt-1.5 text-xs italic leading-5 text-emerald-700 dark:text-emerald-400”>{adv.encouragement}</p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function AdviceSummary({ advice }: { advice: Advice }) {
+  if (!advice.strengths?.length && !advice.focus?.length) return null;
+  return (
+    <div className=”space-y-3”>
+      {advice.strengths.length > 0 && (
+        <div className=”rounded-2xl border border-emerald-100 dark:border-emerald-900/40 bg-emerald-50/50 dark:bg-emerald-950/20 px-4 py-3.5”>
+          <p className=”flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400”>
+            <Sparkles size={12} className=”shrink-0” aria-hidden=”true” /> Strengths
+          </p>
+          <ul className=”mt-1.5 space-y-1”>
+            {advice.strengths.map((s, i) => (
+              <li key={i} className=”flex items-start gap-2 text-[13px] leading-5 text-gray-800 dark:text-gray-200”>
+                <Check size={13} className=”mt-0.5 shrink-0 text-emerald-500” aria-hidden=”true” /> {s}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {advice.focus.length > 0 && (
+        <div className=”rounded-2xl border border-amber-100 dark:border-amber-900/40 bg-amber-50/50 dark:bg-amber-950/20 px-4 py-3.5”>
+          <p className=”flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400”>
+            <Lightbulb size={12} className=”shrink-0” aria-hidden=”true” /> Focus areas
+          </p>
+          <ul className=”mt-1.5 space-y-1”>
+            {advice.focus.map((f, i) => (
+              <li key={i} className=”flex items-start gap-2 text-[13px] leading-5 text-gray-800 dark:text-gray-200”>
+                <span className=”mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400” aria-hidden=”true” /> {f}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
