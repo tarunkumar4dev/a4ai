@@ -41,7 +41,7 @@ export function wrapText(text: string, maxW: number, measure: Measure, font: str
 
 /** "(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6" — only for questions graded in sub-parts. */
 export function subpartLine(q: GradedQuestion): string | null {
-  const subs = q.has_subparts ? q.subpart_grades || [] : [];
+  const subs = (q.has_subparts ? q.subpart_grades || [] : []).filter(s => s.counted !== false);
   if (subs.length < 2) return null;
   const label = (id: string) => {
     const bare = id.replace(new RegExp(`^Q?${q.q_no.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`, "i"), "").trim() || id;
@@ -55,7 +55,8 @@ export function subpartLine(q: GradedQuestion): string | null {
 export function questionComment(q: GradedQuestion): string | null {
   if (q.teacher_note?.trim()) return q.teacher_note.trim();
   if (q.not_attempted || effectiveMarks(q) >= q.max_marks) return null;
-  const points = q.has_subparts ? (q.subpart_grades || []).flatMap(s => s.points || []) : q.points || [];
+  const counted = q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false) : [];
+  const points = q.has_subparts ? counted.flatMap(s => s.points || []) : q.points || [];
   const lost = points.filter(p => p.marks_awarded < p.max_marks && p.reason?.trim()).map(p => p.reason.trim());
   const text = (lost.length ? lost.join(" ") : q.feedback || "").trim();
   return text && text !== "See sub-part feedback" ? text : null;
@@ -144,7 +145,7 @@ export function summaryRows(questions: GradedQuestion[]): SummaryRow[] {
     comment: q.not_attempted ? "Not attempted" : questionComment(q) || (effectiveMarks(q) >= q.max_marks ? "Correct" : ""),
     review: [
       ...(q.needs_review || q.review_reasons?.length ? (q.review_reasons?.length ? q.review_reasons : ["low_confidence"]) : []),
-      ...(q.has_subparts ? (q.subpart_grades || []).flatMap(s => s.review_reasons || []) : []),
+      ...(q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false).flatMap(s => s.review_reasons || []) : []),
       ...(q.legibility_issue ? ["illegible"] : []),
     ].filter((r, i, a) => a.indexOf(r) === i).map(reviewText),
   }));

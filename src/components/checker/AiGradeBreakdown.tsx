@@ -31,6 +31,8 @@ export interface SubpartGrade {
   points?: PointGrade[];
   needs_review?: boolean;
   review_reasons?: string[];
+  counted?: boolean;
+  or_group?: string | null;
 }
 
 export interface GradedQuestion {
@@ -100,7 +102,7 @@ export function feedbackFromAi(r: AiResult): string {
     const got = effectiveMarks(q);
     if (q.counted === false || got >= q.max_marks) continue;
     const note = q.has_subparts
-      ? (q.subpart_grades || []).filter(s => s.marks_awarded < s.max_marks).map(s => `${s.sub_id}: ${s.feedback}`).join("; ")
+      ? (q.subpart_grades || []).filter(s => s.counted !== false && s.marks_awarded < s.max_marks).map(s => `${s.sub_id}: ${s.feedback}`).join("; ")
       : q.feedback;
     lines.push(`Q${q.q_no}: ${got}/${q.max_marks}${note ? ` — ${note}` : ""}`);
   }
@@ -226,24 +228,27 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
           {q.has_subparts && q.subpart_grades.length > 0 && (
             <div className="space-y-2 sm:ml-10">
               {q.subpart_grades.map((sp, i) => {
+                const uncounted = sp.counted === false;
                 const spFull = sp.marks_awarded >= sp.max_marks;
                 const spZero = sp.marks_awarded === 0;
-                const spBg = spFull ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                const spBg = uncounted ? "bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500"
+                  : spFull ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
                   : spZero ? "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
                   : "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300";
 
                 return (
-                  <div key={i} className="bg-gray-50 dark:bg-gray-800 rounded-lg px-4 py-3">
+                  <div key={i} className={`rounded-lg px-4 py-3 ${uncounted ? "bg-gray-50/50 dark:bg-gray-800/30 opacity-50" : "bg-gray-50 dark:bg-gray-800"}`}>
                     <div className="flex items-center gap-3 mb-1">
                       <span className="text-xs font-bold text-gray-500 uppercase">{sp.sub_id}</span>
                       <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${spBg}`}>
                         {sp.marks_awarded}/{sp.max_marks}
                       </span>
+                      {uncounted && <span className="text-[10px] text-gray-400 dark:text-gray-500">not counted (OR)</span>}
                     </div>
                     <p className="text-xs text-gray-600 dark:text-gray-400">{sp.feedback}</p>
-                    {sp.points && sp.points.length > 0
+                    {!uncounted && sp.points && sp.points.length > 0
                       ? <PointList points={sp.points} />
-                      : sp.key_concepts_missed.length > 0 && (
+                      : !uncounted && sp.key_concepts_missed.length > 0 && (
                         <p className="text-xs text-red-500 mt-1">Missed: {sp.key_concepts_missed.join(", ")}</p>
                       )}
                   </div>
