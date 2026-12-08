@@ -82,6 +82,7 @@ import {
   facetCount,
   groupByChapter,
   isPyq,
+  listHasMore,
   loadLanguagePref,
   marksLabel,
   paperMixesLanguages,
@@ -100,12 +101,26 @@ import {
   type FigureFilter,
   type LanguageFilter,
   type PyqRowFields,
+  type QuestionListResponse,
   type QuestionQuery,
   type SortKey,
   type SourceFilter,
   type StatsFacets,
 } from "@/lib/ncert/builderQuery";
 import { CheckingLinkButton } from "@/components/teacher/copySubmissions/CheckingLink";
+import {
+  bilingualHistoryFields,
+  blockAsRow,
+  isBilingualItem,
+  isSamePaperQuestion,
+  itemRowIds,
+  paperQuestionPayload,
+  regroupSavedRows,
+  sanitizeSavedSelection,
+  savedSelectionIds,
+  savedSelectionItem,
+  type SavedSelectionItem,
+} from "@/lib/ncert/bilingualPaper";
 
 // ── Config ──────────────────────────────────────────────────────
 const API_BASE = `${getBackendApiBase()}/v1`;
@@ -151,13 +166,6 @@ interface TestQuestion extends NCERTQuestion {
   paperId: string;
   options: string[];
   content_hash?: string;
-}
-
-interface SavedSelectionItem {
-  id: number;
-  content_hash?: string;
-  /** the teacher can edit marks on the paper — kept so a reload does not reset them */
-  marks?: number;
 }
 
 interface ChapterStat {
@@ -232,11 +240,12 @@ function loadQuestionPage(url: string): Promise<QuestionPage> {
   const req = fetch(url, { headers: getAuthHeaders() })
     .then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data: QuestionListResponse<NCERTQuestion> = await res.json();
       if (!data.ok) throw new Error("NCERT fetch failed");
       const page: QuestionPage = {
         questions: (data.questions || []).map((q: NCERTQuestion) => ({ ...q, options: parseOptions(q.options) })),
-        hasMore: !!data.hasMore,
+        // "Both": a page counts questions (pairs) and `total` is pairs (the next offset = + this page's length)
+        hasMore: listHasMore(data, Number(data.offset) || 0),
       };
       if (questionPageCache.size > 300) questionPageCache.clear();
       questionPageCache.set(url, page);
@@ -366,10 +375,8 @@ function QuestionLabel({ q }: { q: NCERTQuestion }) {
 
 function loadSavedSelection(): SavedSelectionItem[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(SELECTION_STORAGE_KEY) || "[]");
-    return Array.isArray(parsed)
-      ? parsed.filter((s) => s && Number.isInteger(s.id)).slice(0, MAX_PAPER_QUESTIONS)
-      : [];
+    // older saves (one id per question) load as before; a bilingual item also has ids [en, hi] + pair_key
+    return sanitizeSavedSelection(JSON.parse(localStorage.getItem(SELECTION_STORAGE_KEY) || "[]"), MAX_PAPER_QUESTIONS);
   } catch {
     return [];
   }
@@ -583,9 +590,43 @@ function QuestionContent({ question, truncateAt }: { question: NCERTQuestion; tr
   );
 }
 
-// ── Draggable Question Card (Library Stream) ────────────────────
 // Memoised: KaTeX + table rendering is the expensive part of the library list.
 const MemoQuestionContent = React.memo(QuestionContent);
+
+/**
+ * A question in any mode. "Both" pair (en + hi blocks): English, then Hindi below it (lang="hi" + .a4-deva come
+ * from QuestionContent for the Hindi block), each with its own options. A PYQ with one version: a small note.
+ * Everything else: exactly the QuestionContent it always was.
+ */
+function QuestionBody({ question, truncateAt }: { question: NCERTQuestion; truncateAt?: number }) {
+  const enRow = useMemo(() => (isBilingualItem(question) ? blockAsRow(question, "en") : null), [question]);
+  const hiRow = useMemo(() => (isBilingualItem(question) ? blockAsRow(question, "hi") : null), [question]);
+  if (enRow && hiRow) {
+    return (
+      <div className="space-y-2.5">
+        <MemoQuestionContent question={enRow} truncateAt={truncateAt} />
+        <div className="border-t border-dashed border-gray-200 pt-2.5">
+          <MemoQuestionContent question={hiRow} truncateAt={truncateAt} />
+        </div>
+      </div>
+    );
+  }
+  const missing =
+    question.single_language && isPyq(question)
+      ? question.single_language === "en"
+        ? "Hindi version not available"
+        : "English version not available"
+      : null;
+  return (
+    <>
+      <MemoQuestionContent question={question} truncateAt={truncateAt} />
+      {missing && <p className="mt-2 text-[11px] font-medium text-gray-500">{missing}</p>}
+    </>
+  );
+}
+const MemoQuestionBody = React.memo(QuestionBody);
+
+// ── Draggable Question Card (Library Stream) ────────────────────
 function DraggableQuestion({
   question,
   onAdd,
@@ -654,7 +695,7 @@ function DraggableQuestion({
             </span>
           </div>
 
-          <MemoQuestionContent question={question} truncateAt={isMobile ? 180 : 300} />
+          <MemoQuestionBody question={question} truncateAt={isMobile ? 180 : 300} />
         </div>
 
         {/* Action Button */}
@@ -742,7 +783,7 @@ function SortableTestQuestion({
           </div>
 
           <div className="flex-1 min-w-0">
-            <MemoQuestionContent question={question} truncateAt={isMobile ? 160 : 250} />
+            <MemoQuestionBody question={question} truncateAt={isMobile ? 160 : 250} />
 
             <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-gray-400">
               <span className="min-w-0 max-w-full font-medium text-gray-600">
@@ -1175,8 +1216,9 @@ export default function TestBuilderPage() {
 
   const isMobile = useIsMobile();
 
+  // every row id on the paper (both versions of a bilingual item), so a library card shows "Added" in any mode
   const addedIds = useMemo(
-    () => new Set(testQuestions.map((q) => q.id)),
+    () => new Set(testQuestions.flatMap((q) => itemRowIds(q))),
     [testQuestions]
   );
 
@@ -1184,7 +1226,7 @@ export default function TestBuilderPage() {
     const saved = loadSavedSelection();
     if (!saved.length) return;
     let cancelled = false;
-    fetch(`${API_BASE}/test-generator/ncert-questions/by-ids?ids=${saved.map((s) => s.id).join(",")}`, {
+    fetch(`${API_BASE}/test-generator/ncert-questions/by-ids?ids=${savedSelectionIds(saved).join(",")}`, {
       headers: getAuthHeaders(),
     })
       .then(async (res) => {
@@ -1192,24 +1234,22 @@ export default function TestBuilderPage() {
         const data = await res.json();
         if (!data.ok) throw new Error("NCERT fetch failed");
         if (cancelled) return;
-        const byId = new Map<number, NCERTQuestion>((data.questions || []).map((q: NCERTQuestion) => [q.id, q]));
-        const restored: TestQuestion[] = [];
-        for (const s of saved) {
-          const q = byId.get(s.id);
-          if (!q) continue;
-          restored.push({
-            ...q,
-            options: parseOptions(q.options),
-            paperId: `paper-${q.id}-restored`,
-            content_hash: s.content_hash || q.content_hash || undefined,
-            marks: typeof s.marks === "number" ? s.marks : q.marks,
-          });
-        }
+        // /by-ids returns one row per language: a bilingual save becomes one item again (pure helper, unit tested)
+        const { items, gone } = regroupSavedRows<NCERTQuestion>(saved, data.questions || []);
+        const restored: TestQuestion[] = items.map(({ saved: s, row: q }) => ({
+          ...q,
+          options: parseOptions(q.options),
+          paperId: `paper-${q.id}-restored`,
+          content_hash: s.content_hash || q.content_hash || undefined,
+          marks: typeof s.marks === "number" ? s.marks : q.marks,
+        }));
         // anything added while this was loading goes after the restored paper
         setTestQuestions((prev) =>
-          [...restored, ...prev.filter((p) => !restored.some((r) => r.id === p.id))].slice(0, MAX_PAPER_QUESTIONS)
+          [...restored, ...prev.filter((p) => !restored.some((r) => isSamePaperQuestion(r, p)))].slice(
+            0,
+            MAX_PAPER_QUESTIONS
+          )
         );
-        const gone = saved.length - restored.length;
         if (gone > 0) {
           toast.info(
             `${gone} question${gone === 1 ? "" : "s"} in your saved selection ${gone === 1 ? "is" : "are"} no longer available`
@@ -1232,11 +1272,8 @@ export default function TestBuilderPage() {
     // saved selection until the teacher starts a new paper.
     if (restoreState === "loading" || (restoreState === "failed" && testQuestions.length === 0)) return;
     try {
-      const items: SavedSelectionItem[] = testQuestions.map((q) => ({
-        id: q.id,
-        content_hash: q.content_hash,
-        marks: q.marks,
-      }));
+      // a bilingual item also stores both ids + pair_key; every other item exactly what was stored before
+      const items: SavedSelectionItem[] = testQuestions.map(savedSelectionItem);
       localStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(items));
     } catch {
       /* storage full / private mode — the paper still works for this session */
@@ -1517,8 +1554,9 @@ export default function TestBuilderPage() {
       // backend's (audited rows: Class 10 Maths today) or computed here with the same v2 normalize
       // (@/lib/ncert/contentHash), so both sides of the comparison always have one. Only text is compared, not
       // class/subject — cross-class near-duplicates are future work.
+      // A "Both" item (pair_key): same pair_key or a shared row id (its English row added in English mode, say).
       const hash = q.content_hash || (await contentHash(q.question_text));
-      const isDuplicate = (p: TestQuestion) => p.id === q.id || p.content_hash === hash;
+      const isDuplicate = (p: TestQuestion) => isSamePaperQuestion(p, q) || p.content_hash === hash;
       if (paperRef.current.some(isDuplicate)) {
         toast.info("This question is already in your paper.");
         return;
@@ -1614,20 +1652,24 @@ export default function TestBuilderPage() {
       });
 
       if (!testErr) {
-        const qRows = testQuestions.map((q, idx) => ({
-          test_id: testId,
-          text: q.question_text || (q as any).text || "",
-          options: Array.isArray(q.options) ? q.options : [],
-          correct_answer: q.answer || (q as any).correctAnswer || (q as any).solution || "",
-          explanation: (q as any).solution || (q as any).explanation || "",
-          marks: q.marks || 1,
-          difficulty: q.difficulty || "medium",
-          chapter: q.chapter || chapterName || "",
-          topic: (q as any).topic || "",
-          format: (q as any).format || (q.options && q.options.length > 0 ? "mcq" : "short_answer"),
-          position: idx + 1,
-          image_url: q.image_url || undefined,
-        }));
+        const qRows = testQuestions.map((q, idx) => {
+          // "Both" pair: English + Hindi kept in one row (Test History, Checking Link); others unchanged
+          const bi = bilingualHistoryFields(q);
+          return {
+            test_id: testId,
+            text: bi ? bi.text : q.question_text || (q as any).text || "",
+            options: bi ? bi.options : Array.isArray(q.options) ? q.options : [],
+            correct_answer: bi ? bi.correct_answer : q.answer || (q as any).correctAnswer || (q as any).solution || "",
+            explanation: (q as any).solution || (q as any).explanation || "",
+            marks: q.marks || 1,
+            difficulty: q.difficulty || "medium",
+            chapter: q.chapter || chapterName || "",
+            topic: (q as any).topic || "",
+            format: (q as any).format || (q.options && q.options.length > 0 ? "mcq" : "short_answer"),
+            position: idx + 1,
+            image_url: q.image_url || undefined,
+          };
+        });
         const { error: qErr } = await supabase.from("questions").insert(qRows);
         if (!qErr) {
           setSavedPaper({ id: testId, sig });
@@ -1653,25 +1695,13 @@ export default function TestBuilderPage() {
   };
   const linkTest = savedPaper && savedPaper.sig === paperSignature() ? linkTestRef(savedPaper.id) : null;
 
+  // A "Both" pair adds en / hi blocks (the backend prints English, then Hindi, under one number); every other
+  // question is the exact object sent before (paperQuestionPayload, unit tested against the old mapping).
   const buildQuestionsPayload = (includeAnswers: boolean) =>
-    testQuestions.map((q) => ({
-      id: String(q.id),
-      text: q.question_text,
-      options: q.options || [],
-      correctAnswer: includeAnswers ? q.answer || "" : "",
-      explanation: "",
-      marks: q.marks,
-      difficulty: q.difficulty,
-      chapter: q.chapter,
-      format: q.options && q.options.length > 0 ? "mcq" : "short_answer",
-      section: q.section,
-      subParts: (q as any).subParts || (q as any).sub_parts || undefined,
-      image_url: q.image_url || undefined,
-      imageUrl: q.image_url || undefined,
-      question_table: q.question_table || undefined,
-      isManual: false,
-      validationStatus: "valid",
-    }));
+    testQuestions.map((q) => paperQuestionPayload(q, includeAnswers));
+
+  /** The browser PDF (jsPDF) has no Devanagari font: a paper with a Hindi version must come from the server. */
+  const needsServerPdf = () => testQuestions.some((q) => !!q.hi);
 
   const handleExport = async (format: "pdf" | "docx") => {
     if (testQuestions.length === 0) {
@@ -1718,7 +1748,9 @@ export default function TestBuilderPage() {
       URL.revokeObjectURL(url);
       toast.success("Test Paper downloaded successfully!");
     } catch {
-      if (format === "pdf") {
+      if (format === "pdf" && needsServerPdf()) {
+        toast.error("PDF export needs the server. Please try again.");
+      } else if (format === "pdf") {
         try {
           await generateTestPaperPdf(
             {
@@ -1803,7 +1835,9 @@ export default function TestBuilderPage() {
       URL.revokeObjectURL(url);
       toast.success("Answer Key downloaded successfully!");
     } catch {
-      if (format === "pdf") {
+      if (format === "pdf" && needsServerPdf()) {
+        toast.error("PDF export needs the server. Please try again.");
+      } else if (format === "pdf") {
         try {
           await generateAnswerKeyPdf(
             {
@@ -2776,7 +2810,7 @@ export default function TestBuilderPage() {
             // No truncateAt and no small fixed height: the whole question, options and math (G5 #6).
             // pointer-events-none so the ghost never blocks the drop target under it.
             <div className="p-3 bg-white border-2 border-gray-900 rounded-xl shadow-2xl w-[min(90vw,420px)] max-h-[70vh] overflow-hidden pointer-events-none">
-              <MemoQuestionContent question={draggedQuestion} />
+              <MemoQuestionBody question={draggedQuestion} />
             </div>
           ) : null}
         </DragOverlay>

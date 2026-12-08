@@ -44,6 +44,51 @@ export interface PyqRowFields {
   pair_id?: string | null;
   question_number?: string | null;
   question_type?: string;
+  // ── "Both" (language=all) list items only: one item per question, both versions under it ──
+  /** 1-based position in the library list (informational: a paper numbers by position) */
+  number?: number | null;
+  /** same for the English and the Hindi version of one question */
+  pair_key?: string | null;
+  languages?: ("en" | "hi")[] | null;
+  /** null when both versions exist, else the one language there is */
+  single_language?: "en" | "hi" | null;
+  en?: LanguageBlock | null;
+  hi?: LanguageBlock | null;
+}
+
+/** One language's version of a "Both" item (the per-language fields of that row). */
+export interface LanguageBlock {
+  id: number;
+  question_text: string;
+  options: string[] | string;
+  answer: string | null;
+  question_table?: unknown;
+  image_url?: string | null;
+  figure_missing?: boolean;
+  structured_segments?: unknown;
+  content_hash?: string | null;
+}
+
+/** GET /ncert-questions. With language=all the backend sets `bilingual` and `total` counts questions (pairs). */
+export interface QuestionListResponse<Q> {
+  ok: boolean;
+  questions: Q[];
+  total?: number;
+  limit?: number;
+  offset?: number;
+  hasMore?: boolean;
+  bilingual?: boolean;
+}
+
+/**
+ * hasMore of a list page. A bilingual page counts questions (pairs), so offset + length is compared with `total`
+ * (pairs); otherwise the backend's hasMore as before.
+ */
+export function listHasMore(data: QuestionListResponse<unknown>, offset: number): boolean {
+  if (data.bilingual && typeof data.total === "number" && Array.isArray(data.questions)) {
+    return offset + data.questions.length < data.total;
+  }
+  return !!data.hasMore;
 }
 
 export interface FacetEntry<T extends string | number> {
@@ -183,11 +228,15 @@ export function pyqPapersTitle(q: PyqRowFields): string | undefined {
   return papers.length ? `Q.P. ${papers.join(", ")}` : undefined;
 }
 
-/** True when the paper holds both English and Hindi questions. */
+/**
+ * True when the paper holds separate English and Hindi questions. A bilingual pair (both `en` and `hi` blocks) is
+ * printed in both languages under one number, so it never makes a mix by itself.
+ */
 export function paperMixesLanguages(questions: PyqRowFields[]): boolean {
   let en = false;
   let hi = false;
   for (const q of questions) {
+    if (q.en && q.hi) continue;
     if (rowLanguage(q) === "hi") hi = true;
     else en = true;
     if (en && hi) return true;
