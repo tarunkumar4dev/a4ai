@@ -23,7 +23,7 @@ export interface RubricQuestion {
   points: RubricPoint[];
   subparts: { sub_id: string; text: string; marks: number; points: RubricPoint[] }[];
 }
-export interface Rubric { questions: RubricQuestion[]; total_marks: number; total_questions: number; marks_mismatch?: string }
+export interface Rubric { questions: RubricQuestion[]; total_marks: number; total_questions: number; marks_mismatch?: string; stated_max_marks?: number }
 
 /** Detect OR alternatives the AI didn't tag and assign or_group (mirrors backend _auto_or_groups). */
 function autoOrGroups(questions: RubricQuestion[]): void {
@@ -48,7 +48,8 @@ function autoOrGroups(questions: RubricQuestion[]): void {
   }
 }
 
-/** Paper total respecting OR groups (each group counted once). */
+/** Paper total respecting OR groups (each group counted once).
+ *  Falls back to stated_max_marks when OR detection can't fully resolve the inflation. */
 export function countedTotal(rubric: Rubric): number {
   autoOrGroups(rubric.questions);
   let total = 0;
@@ -61,6 +62,7 @@ export function countedTotal(rubric: Rubric): number {
     }
   }
   for (const v of groups.values()) total += v;
+  if (rubric.stated_max_marks && total > rubric.stated_max_marks) return rubric.stated_max_marks;
   return total || rubric.total_marks;
 }
 
