@@ -332,7 +332,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** Grace marks on top of the AI's marks (the AI's marks themselves are not edited). */
   async function giveGrace(s: CheckSheet) {
     const base = baseTotal(s) ?? 0;
-    const max = Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null;
+    const max = (session?.rubric ? countedTotal(session.rubric) : null) ?? Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null;
     const room = Math.min(100, max != null ? Math.max(0, Math.floor((max - base) * 2) / 2) : 100);
     const v = await edit({
       title: `Grace marks · ${nameOf(s)}`,
@@ -589,7 +589,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           </span>
           <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-1.5">
             {scored && (
-              <span className="ck-chip ck-chip--green font-bold tabular-nums">{marksText(s)}/{s.max_marks ?? s.ai_result?.max_marks}</span>
+              <span className="ck-chip ck-chip--green font-bold tabular-nums">{marksText(s)}/{session?.rubric ? countedTotal(session.rubric) : (s.max_marks ?? s.ai_result?.max_marks)}</span>
             )}
           </span>
         </button>
@@ -731,7 +731,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           <div className="order-2 min-w-0 space-y-3">
             {phase === "results" ? (
               <>
-                <Leaderboard sheets={sheets} nameOf={nameOf} onOpen={setOpenId} actions={studentActions} />
+                <Leaderboard sheets={sheets} paperMax={session?.rubric ? countedTotal(session.rubric) : null} nameOf={nameOf} onOpen={setOpenId} actions={studentActions} />
                 {notChecked.length > 0 && (
                   <div className="space-y-2">
                     <h3 className="ck-eyebrow px-1 pt-1">Not checked yet · {notChecked.length}</h3>
@@ -975,8 +975,9 @@ const MEDAL: Record<number, string> = {
 };
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-function Leaderboard({ sheets, nameOf, onOpen, actions }: {
+function Leaderboard({ sheets, paperMax, nameOf, onOpen, actions }: {
   sheets: CheckSheet[];
+  paperMax: number | null;
   /** how to show a student (blind mode masks names) */
   nameOf: (s: CheckSheet) => string;
   onOpen: (sheetId: string) => void;
@@ -985,7 +986,7 @@ function Leaderboard({ sheets, nameOf, onOpen, actions }: {
 }) {
   const rows = sheets
     .filter(isChecked)
-    .map(s => ({ s, total: sheetTotal(s), pct: percentOf(s), max: Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null, rank: 0 }))
+    .map(s => ({ s, total: sheetTotal(s), pct: percentOf(s, paperMax), max: paperMax ?? Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null, rank: 0 }))
     .filter(r => r.total != null)
     .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.total! - a.total! || nameOf(a.s).localeCompare(nameOf(b.s), undefined, { numeric: true }));
   // equal scores share a rank: 1, 2, 2, 4
@@ -1214,8 +1215,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   /** checked = final (no approval step) */
   const done = isChecked(sheet) && !!r;
   const grace = graceOf(sheet);
-  const maxMarks = Number(sheet.max_marks ?? r?.max_marks ?? 0) || null;
-  const pct = percentOf(sheet);
+  const maxMarks = (session.rubric ? countedTotal(session.rubric) : null) ?? Number(sheet.max_marks ?? r?.max_marks ?? 0) || null;
+  const pct = percentOf(sheet, maxMarks);
   const sessionSolutions = (session.solutions as Solutions | null) ?? null;
   const sheetAdvice = (sheet.advice as Advice | null) ?? null;
 

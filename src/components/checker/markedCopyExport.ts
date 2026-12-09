@@ -11,7 +11,7 @@
 // filename — never a blob: URL (the Android WebView app can't save those).
 
 import { supabase } from "@/lib/supabaseClient";
-import { BUCKET, signedUrls } from "./copyCheckerApi";
+import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
 import { effectiveTotal } from "./AiGradeBreakdown";
 import { graceOf, marksText } from "./checkerExport";
@@ -298,7 +298,8 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
   }
 
   // with grace marks: "27+2*/40" on the copy, and the * explained on the summary page
-  const totalText = `${marksText(sheet) ?? effectiveTotal(r)}/${r.max_marks}`;
+  const paperMax = session.rubric ? countedTotal(session.rubric) : r.max_marks;
+  const totalText = `${marksText(sheet) ?? effectiveTotal(r)}/${paperMax}`;
   const summaryTotal = graceOf(sheet) ? `${totalText}  (* grace marks)` : totalText;
   const notes = sheetNotes(r.sheet_flags);
   let pdf: InstanceType<typeof jsPDF> | null = null;
