@@ -333,7 +333,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** Grace marks on top of the AI's marks (the AI's marks themselves are not edited). */
   async function giveGrace(s: CheckSheet) {
     const base = baseTotal(s) ?? 0;
-    const max = (session?.rubric ? countedTotal(session.rubric) : null) ?? Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null;
+    const max = (session?.rubric ? countedTotal(session.rubric) : null) ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null);
     const room = Math.min(100, max != null ? Math.max(0, Math.floor((max - base) * 2) / 2) : 100);
     const v = await edit({
       title: `Grace marks · ${nameOf(s)}`,
@@ -997,7 +997,7 @@ function Leaderboard({ sheets, paperMax, nameOf, onOpen, actions }: {
 }) {
   const rows = sheets
     .filter(isChecked)
-    .map(s => ({ s, total: sheetTotal(s), pct: percentOf(s, paperMax), max: paperMax ?? Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null, rank: 0 }))
+    .map(s => ({ s, total: sheetTotal(s), pct: percentOf(s, paperMax), max: paperMax ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null), rank: 0 }))
     .filter(r => r.total != null)
     .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.total! - a.total! || nameOf(a.s).localeCompare(nameOf(b.s), undefined, { numeric: true }));
   // equal scores share a rank: 1, 2, 2, 4
@@ -1232,7 +1232,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   /** checked = final (no approval step) */
   const done = isChecked(sheet) && !!r;
   const grace = graceOf(sheet);
-  const maxMarks = (session.rubric ? countedTotal(session.rubric) : null) ?? Number(sheet.max_marks ?? r?.max_marks ?? 0) || null;
+  const maxMarks = (session.rubric ? countedTotal(session.rubric) : null) ?? (Number(sheet.max_marks ?? r?.max_marks ?? 0) || null);
   const pct = percentOf(sheet, maxMarks);
   const sessionSolutions = (session.solutions as Solutions | null) ?? null;
   const sheetAdvice = (sheet.advice as Advice | null) ?? null;
