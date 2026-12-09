@@ -27,6 +27,7 @@ import {
 import { baseTotal, exportSessionResults, graceOf, isChecked, marksText, sheetTotal } from "./checkerExport";
 import { humanError } from "./checkerFetch";
 import { downloadMarkedCopy, markedCopyPages } from "./markedCopyExport";
+import { downloadAdvancedReport } from "./advancedReportExport";
 import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import StudentPicker from "./StudentPicker";
 import CheckSteps, { currentStep } from "./CheckSteps";
@@ -332,7 +333,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** Grace marks on top of the AI's marks (the AI's marks themselves are not edited). */
   async function giveGrace(s: CheckSheet) {
     const base = baseTotal(s) ?? 0;
-    const max = Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null;
+    const max = (session?.rubric ? countedTotal(session.rubric) : null) ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null);
     const room = Math.min(100, max != null ? Math.max(0, Math.floor((max - base) * 2) / 2) : 100);
     const v = await edit({
       title: `Grace marks · ${nameOf(s)}`,
@@ -364,9 +365,16 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** The checked copy with the AI's ticks, marks and comments on each page, as a PDF. */
   async function downloadChecked(s: CheckSheet) {
     if (!session) return;
-    const t = toast.loading(`Preparing ${nameOf(s)}'s checked copy…`);
+    const sol = (session.solutions as Solutions | null) ?? null;
+    const adv = (s.advice as Advice | null) ?? null;
+    const isAdvanced = session.report_level === "advanced" && (sol || adv);
+    const t = toast.loading(isAdvanced ? `Preparing ${nameOf(s)}'s advanced report…` : `Preparing ${nameOf(s)}'s checked copy…`);
     try {
-      await downloadMarkedCopy(session, s, { urls: {}, blind });
+      if (isAdvanced) {
+        await downloadAdvancedReport(session, s, sol, adv, { urls: {}, blind });
+      } else {
+        await downloadMarkedCopy(session, s, { urls: {}, blind });
+      }
       toast.success("Download started", { id: t });
     } catch (e) {
       toast.error(`Download failed: ${humanError(e)}`, { id: t });
@@ -392,7 +400,10 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const studentActions = (s: CheckSheet): (Action | false)[] => {
     const done = isChecked(s) && !!s.ai_result;
     return [
-      done && markedCopyPages(s).length > 0 && { label: "Download checked copy", icon: Download, onSelect: () => void downloadChecked(s) },
+      done && markedCopyPages(s).length > 0 && {
+        label: session?.report_level === "advanced" && (session.solutions || s.advice) ? "Download advanced report" : "Download checked copy",
+        icon: Download, onSelect: () => void downloadChecked(s),
+      },
       done && { label: graceOf(s) ? `Change grace marks (+${graceOf(s)})` : "Give grace marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
       { label: "Edit name & roll no", icon: Pencil, onSelect: () => void editStudent(s) },
       s.status === "uploaded" && s.pages.length > 0 && { label: "Check this copy", icon: ScanSearch, onSelect: () => void enqueue([s.id]) },
@@ -589,7 +600,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           </span>
           <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-1.5">
             {scored && (
-              <span className="ck-chip ck-chip--green font-bold tabular-nums">{marksText(s)}/{s.max_marks ?? s.ai_result?.max_marks}</span>
+              <span className="ck-chip ck-chip--green font-bold tabular-nums">{marksText(s)}/{session?.rubric ? countedTotal(session.rubric) : (s.max_marks ?? s.ai_result?.max_marks)}</span>
             )}
           </span>
         </button>
@@ -731,7 +742,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           <div className="order-2 min-w-0 space-y-3">
             {phase === "results" ? (
               <>
-                <Leaderboard sheets={sheets} nameOf={nameOf} onOpen={setOpenId} actions={studentActions} />
+                <Leaderboard sheets={sheets} paperMax={session?.rubric ? countedTotal(session.rubric) : null} nameOf={nameOf} onOpen={setOpenId} actions={studentActions} />
                 {notChecked.length > 0 && (
                   <div className="space-y-2">
                     <h3 className="ck-eyebrow px-1 pt-1">Not checked yet · {notChecked.length}</h3>
@@ -975,8 +986,9 @@ const MEDAL: Record<number, string> = {
 };
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-function Leaderboard({ sheets, nameOf, onOpen, actions }: {
+function Leaderboard({ sheets, paperMax, nameOf, onOpen, actions }: {
   sheets: CheckSheet[];
+  paperMax: number | null;
   /** how to show a student (blind mode masks names) */
   nameOf: (s: CheckSheet) => string;
   onOpen: (sheetId: string) => void;
@@ -985,7 +997,7 @@ function Leaderboard({ sheets, nameOf, onOpen, actions }: {
 }) {
   const rows = sheets
     .filter(isChecked)
-    .map(s => ({ s, total: sheetTotal(s), pct: percentOf(s), max: Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null, rank: 0 }))
+    .map(s => ({ s, total: sheetTotal(s), pct: percentOf(s, paperMax), max: paperMax ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null), rank: 0 }))
     .filter(r => r.total != null)
     .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.total! - a.total! || nameOf(a.s).localeCompare(nameOf(b.s), undefined, { numeric: true }));
   // equal scores share a rank: 1, 2, 2, 4
@@ -1146,10 +1158,16 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheet.pages]);
 
+  const isAdvanced = session.report_level === "advanced" && (sessionSolutions || sheetAdvice);
+
   async function downloadMarked() {
     setDownloadBusy(true);
     try {
-      await downloadMarkedCopy(session, sheet, { urls, blind });
+      if (isAdvanced) {
+        await downloadAdvancedReport(session, sheet, sessionSolutions, sheetAdvice, { urls, blind });
+      } else {
+        await downloadMarkedCopy(session, sheet, { urls, blind });
+      }
     } catch (e: any) {
       toast.error(`Download failed: ${humanError(e)}`);
     }
@@ -1214,8 +1232,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   /** checked = final (no approval step) */
   const done = isChecked(sheet) && !!r;
   const grace = graceOf(sheet);
-  const maxMarks = Number(sheet.max_marks ?? r?.max_marks ?? 0) || null;
-  const pct = percentOf(sheet);
+  const maxMarks = (session.rubric ? countedTotal(session.rubric) : null) ?? (Number(sheet.max_marks ?? r?.max_marks ?? 0) || null);
+  const pct = percentOf(sheet, maxMarks);
   const sessionSolutions = (session.solutions as Solutions | null) ?? null;
   const sheetAdvice = (sheet.advice as Advice | null) ?? null;
 
@@ -1422,7 +1440,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
               {markedCopyPages(sheet).length > 0 && (
                 <button onClick={downloadMarked} disabled={downloadBusy}
                   className={`ck-btn ck-btn-secondary min-h-[48px] w-full rounded-2xl text-sm ${downloadBusy ? "cursor-progress" : ""}`}>
-                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : "Download checked copy"}
+                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : isAdvanced ? "Download advanced report" : "Download checked copy"}
                 </button>
               )}
             </>

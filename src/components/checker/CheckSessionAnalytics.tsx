@@ -5,7 +5,7 @@
 import React, { useMemo } from "react";
 import { effectiveMarks } from "./AiGradeBreakdown";
 import { isChecked, questionNumbers, sheetTotal } from "./checkerExport";
-import type { CheckSession, CheckSheet } from "./copyCheckerApi";
+import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -16,9 +16,9 @@ const BUCKETS = [
   { label: "Below 60%", min: -Infinity, max: 60, cls: "bg-red-500" },
 ];
 
-export function percentOf(s: CheckSheet): number | null {
+export function percentOf(s: CheckSheet, maxOverride?: number | null): number | null {
   const total = sheetTotal(s);
-  const max = Number(s.max_marks ?? s.ai_result?.max_marks ?? 0);
+  const max = maxOverride ?? Number(s.max_marks ?? s.ai_result?.max_marks ?? 0);
   return total != null && max > 0 ? (total / max) * 100 : null;
 }
 
@@ -31,7 +31,8 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
 }) {
   const stats = useMemo(() => {
     const approved = sheets.filter(s => isChecked(s) && s.ai_result);
-    const pcts = approved.map(percentOf).filter((p): p is number => p != null);
+    const pm = session.rubric ? countedTotal(session.rubric) : null;
+    const pcts = approved.map(s => percentOf(s, pm)).filter((p): p is number => p != null);
     const avg = pcts.length ? round1(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null;
 
     const maxOf = new Map((session.rubric?.questions ?? []).map(q => [q.q_no, q.marks]));
