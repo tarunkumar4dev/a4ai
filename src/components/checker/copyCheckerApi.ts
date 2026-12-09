@@ -25,8 +25,32 @@ export interface RubricQuestion {
 }
 export interface Rubric { questions: RubricQuestion[]; total_marks: number; total_questions: number; marks_mismatch?: string }
 
+/** Detect OR alternatives the AI didn't tag and assign or_group (mirrors backend _auto_or_groups). */
+function autoOrGroups(questions: RubricQuestion[]): void {
+  const byQno = new Map<string, RubricQuestion[]>();
+  for (const q of questions) byQno.set(q.q_no, [...(byQno.get(q.q_no) ?? []), q]);
+
+  const orSuffix = /^(.+?)[-\s]*OR$/i;
+  for (const q of questions) {
+    if (q.or_group) continue;
+    const m = q.q_no.match(orSuffix);
+    if (!m) continue;
+    const base = m[1].trim();
+    for (const p of byQno.get(base) ?? []) {
+      if (p !== q && !p.or_group) { p.or_group = base; q.or_group = base; }
+    }
+  }
+  for (const [qno, members] of byQno) {
+    const ungrouped = members.filter(m => !m.or_group);
+    if (ungrouped.length >= 2 && new Set(ungrouped.map(m => m.marks)).size === 1) {
+      for (const m of ungrouped) m.or_group = qno;
+    }
+  }
+}
+
 /** Paper total respecting OR groups (each group counted once). */
 export function countedTotal(rubric: Rubric): number {
+  autoOrGroups(rubric.questions);
   let total = 0;
   const groups = new Map<string, number>();
   for (const q of rubric.questions) {
