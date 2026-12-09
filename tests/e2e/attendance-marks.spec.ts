@@ -17,10 +17,16 @@ const session = { access_token: jwt, refresh_token: "r1", token_type: "bearer", 
 const access = { institute_id: INST, institute_name: "MSIT", primary_role: "teacher", home_route: "/dashboard", hod_department_ids: [], proctor_section_ids: [], teaching_batch_ids: [BATCH] };
 
 const STUDENTS = [
-  { id: "s1", name: "Asha Rao", roll_no: "1", parent_phone: null, parent_name: null, student_batches: [{ batch_id: BATCH }] },
+  { id: "s1", name: "Asha Rao", roll_no: "1", parent_phone: "+919876543210", parent_name: "Mrs Rao", student_batches: [{ batch_id: BATCH }] },
   { id: "s2", name: "Bilal Khan", roll_no: "2", parent_phone: null, parent_name: null, student_batches: [{ batch_id: BATCH }] },
-  { id: "s3", name: "Chitra Iyer", roll_no: "3", parent_phone: null, parent_name: null, student_batches: [{ batch_id: BATCH }] },
+  { id: "s3", name: "Chitra Iyer", roll_no: "3", parent_phone: "98123 45678", parent_name: null, student_batches: [{ batch_id: BATCH }] },
 ];
+
+// wa.me links are recorded, not opened
+function recordWindowOpen() {
+  (window as any).__opened = [];
+  window.open = ((u?: string | URL, n?: string) => { (window as any).__opened.push([String(u), n]); return null; }) as typeof window.open;
+}
 
 type Opts = { savedTest?: boolean; noTables?: boolean; testError?: string; attendanceSaved?: boolean };
 class Db {
@@ -29,6 +35,7 @@ class Db {
 
   async install(page: Page) {
     await page.addInitScript(([s]) => { localStorage.setItem("a4ai.auth.token", s); }, [JSON.stringify(session)]);
+    await page.addInitScript(recordWindowOpen);
     await page.route((u) => !["localhost", "mock.supabase.local"].includes(u.hostname), (r) => r.abort());
     await page.route(`${MOCK}/**`, (route) => this.handle(route));
   }
@@ -75,7 +82,7 @@ class Db {
     if (path === "institute_members") return this.json(route, one ? { institute_id: INST } : [{ institute_id: INST }]);
     if (path === "institutes") return this.json(route, one ? { id: INST, name: "MSIT" } : [{ id: INST, name: "MSIT" }]);
     if (path === "students") {
-      if (one) return this.json(route, { id: "s1", institute_id: INST, name: "Asha Rao", roll_no: "1", batch_id: BATCH, class_level: "10", gender: "female" });
+      if (one) return this.json(route, { id: "s1", institute_id: INST, name: "Asha Rao", roll_no: "1", batch_id: BATCH, class_level: "10", gender: "female", parent_phone: "+919876543210", parent_name: "Mrs Rao" });
       return this.json(route, STUDENTS);
     }
     if (path === "batches") return this.json(route, one ? { name: "ECE-2", class_level: "10" } : []);
@@ -232,4 +239,207 @@ test("report card before migration 49: no marks card, page still works", async (
   await page.goto("/institute/students/s1");
   await expect(page.getByText("Monthly Attendance")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("test-marks-card")).toHaveCount(0);
+});
+
+const opened = (page: Page) => page.evaluate(() => (window as any).__opened as [string, string][]);
+// searchParams already decodes (a second decodeURIComponent would break on the "%" in "(90%)")
+const waText = (url: string) => new URL(url).searchParams.get("text") || "";
+
+test("after saving, Send marks to parents opens WhatsApp with the SAVED marks", async ({ page }) => {
+  const db = new Db();
+  await openClass(page, db);
+  await sheet(page).getByLabel("Test on this day").check();
+  await sheet(page).getByLabel("Test name").fill("Sunday test");
+  await sheet(page).getByLabel("Out of", { exact: true }).fill("20");
+  await statusOf(page, "Chitra Iyer", "Absent").click();
+  await marksBox(page, "Asha Rao").fill("18");
+  await expect(sheet(page).getByTestId("send-marks")).toHaveCount(0);          // nothing saved yet
+  await sheet(page).getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved attendance + marks: Physics · ECE-2")).toBeVisible();
+
+  await sheet(page).getByTestId("send-marks").click();
+  const dlg = page.getByRole("dialog", { name: "Send marks to parents" });
+  await expect(dlg).toContainText("Physics · Sunday test · out of 20");
+  const list = dlg.getByRole("list", { name: "Parents to message" });
+  await expect(list).toContainText("Asha Rao");
+  await expect(list).toContainText("Chitra Iyer");
+  await expect(list).not.toContainText("Bilal Khan");                            // no result → not listed
+  await dlg.getByRole("button", { name: "WhatsApp Asha Rao's parent" }).click();
+  await expect(dlg.getByRole("button", { name: "WhatsApp Asha Rao's parent" })).toHaveText("Sent ✓");
+  await dlg.getByRole("button", { name: "WhatsApp Chitra Iyer's parent" }).click();
+  const [[asha, win], [chitra]] = await opened(page);
+  expect(asha.startsWith("https://wa.me/919876543210?text=")).toBe(true);
+  expect(win).toBe("a4ai_wa");
+  expect(waText(asha)).toContain("Hi Mrs Rao");
+  expect(waText(asha)).toContain('Asha Rao (ECE-2) scored *18 / 20* (90%) in the Physics test "Sunday test"');
+  expect(waText(asha)).not.toContain("Class average");                          // fewer than 5 results
+  expect(chitra.startsWith("https://wa.me/919812345678?text=")).toBe(true);
+  expect(waText(chitra)).toContain("*ABSENT*");
+
+  // an unsaved edit hides the button again (only saved marks go to parents)
+  await dlg.getByRole("button", { name: "Close" }).last().click();
+  await marksBox(page, "Asha Rao").fill("17");
+  await expect(sheet(page).getByTestId("send-marks")).toHaveCount(0);
+});
+
+test("report card: Share with parent sends attendance + marks summary", async ({ page }) => {
+  const db = new Db();
+  await db.install(page);
+  await page.goto("/institute/students/s1");
+  await expect(page.getByTestId("test-marks-card")).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("share-report").click();
+  const [[url]] = await opened(page);
+  expect(url.startsWith("https://wa.me/919876543210?text=")).toBe(true);
+  const text = waText(url);
+  expect(text).toContain("Hi Mrs Rao, here is Asha Rao's report");
+  expect(text).toContain("Test marks overall: *80%*");
+  expect(text).toContain("• Physics: 18/20 (90%)");
+  expect(text).toContain("Maths – Unit test 1: Absent");
+});
+
+/* ─────────────── student portal (/student, access code) ─────────────── */
+
+const PORTAL_RESULTS = [
+  { test_id: "t2", test_date: "2026-12-06", title: "Sunday test", subject_name: "Physics", max_marks: 20, marks: 18, absent: false, class_avg: 14.5, class_highest: 20, class_taken: 30 },
+  { test_id: "t1", test_date: "2026-11-29", title: "Unit test 1", subject_name: "Maths", max_marks: 40, marks: null, absent: true, class_avg: null, class_highest: null, class_taken: 3 },
+  { test_id: "t0", test_date: "2026-11-22", title: "Quiz", subject_name: "Maths", max_marks: 10, marks: 6, absent: false, class_avg: null, class_highest: null, class_taken: 2 },
+];
+
+async function openPortal(page: Page, marks: "ok" | "missing" | "none") {
+  const calls: { name: string; body: any }[] = [];
+  await page.addInitScript(() => { localStorage.setItem("a4ai_student_code", "AMAN01"); });
+  await page.route((u) => !["localhost", "mock.supabase.local"].includes(u.hostname), (r) => r.abort());
+  await page.route(`${MOCK}/**`, (route) => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    const path = new URL(req.url()).pathname.replace("/rest/v1/", "");
+    const json = (b: unknown, status = 200) => route.fulfill({ status, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(b) });
+    if (path.startsWith("rpc/")) {
+      let body: any = null;
+      try { body = req.postDataJSON(); } catch { /* GET */ }
+      calls.push({ name: path.slice(4), body });
+    }
+    if (path === "rpc/get_student_by_code") return json({ id: "s1", name: "Asha Rao", roll_no: "1", batch_id: BATCH, batch_name: "ECE-2", institute_id: INST, institute_name: "MSIT", class_level: "10" });
+    if (path === "rpc/get_student_feed") return json({ assignments: [], announcements: [], events: [] });
+    if (path === "rpc/get_portal_test_marks") {
+      if (marks === "missing") return json({ code: "PGRST202", message: "Could not find the function public.get_portal_test_marks" }, 404);
+      return json({ state: "ok", results: marks === "ok" ? PORTAL_RESULTS : [] });
+    }
+    return json([]);
+  });
+  await page.goto("/student");
+  await expect(page.getByRole("heading", { name: /Welcome back, Asha/ })).toBeVisible({ timeout: 30_000 });
+  return calls;
+}
+
+test("portal: Home shows the latest marks, Marks shows every test with the class average", async ({ page }) => {
+  const calls = await openPortal(page, "ok");
+  const latest = page.getByRole("list", { name: "Latest test marks" });
+  await expect(latest).toContainText("Physics · Sunday test");
+  await expect(latest).toContainText("18/20");
+  expect(calls.find((c) => c.name === "get_portal_test_marks")?.body).toEqual({ p_code: "AMAN01" });
+
+  await page.getByRole("button", { name: "All marks" }).click();
+  await expect(page.getByRole("heading", { name: "My marks" })).toBeVisible();
+  const view = page.getByTestId("student-test-marks");
+  await expect(view).toContainText("80%");                                     // (18 + 6) / (20 + 10)
+  await expect(view).toContainText("class avg 14.5, highest 20");
+  await expect(view).toContainText("Absent");
+  await expect(view.getByText(/class avg/)).toHaveCount(1);                    // hidden below 5 results
+});
+
+test("portal: no marks yet", async ({ page }) => {
+  await openPortal(page, "none");
+  await expect(page.getByRole("list", { name: "Latest test marks" })).toHaveCount(0);
+  await page.getByRole("navigation").first().getByRole("button", { name: "Marks" }).click();
+  await expect(page.getByText("No test marks yet")).toBeVisible();
+});
+
+test("portal: before migration 50 the Marks view says so, Home has no marks card", async ({ page }) => {
+  await openPortal(page, "missing");
+  await expect(page.getByRole("list", { name: "Latest test marks" })).toHaveCount(0);
+  await page.getByRole("navigation").first().getByRole("button", { name: "Marks" }).click();
+  await expect(page.getByText("Marks aren't available yet")).toBeVisible();
+});
+
+/* ─────────────── institute dashboard: test register ─────────────── */
+
+test("institute: Attendance & Marks lists class tests; a test opens with ranks, Excel and WhatsApp", async ({ page }) => {
+  const adminUser = { ...user, id: "user-admin", user_metadata: { full_name: "Demo Admin" } };
+  const adminJwt = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: "user-admin", role: "authenticated", aud: "authenticated", exp })}.sig`;
+  await page.addInitScript(([s]) => { localStorage.setItem("a4ai.auth.token", s); },
+    [JSON.stringify({ ...session, access_token: adminJwt, user: adminUser })]);
+  await page.addInitScript(recordWindowOpen);
+  await page.route((u) => !["localhost", "mock.supabase.local"].includes(u.hostname), (r) => r.abort());
+  await page.route(`${MOCK}/**`, (route) => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    const url = new URL(req.url());
+    const json = (b: unknown, status = 200) => route.fulfill({ status, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(b) });
+    if (url.pathname.startsWith("/auth/v1/user")) return json(adminUser);
+    if (url.pathname.startsWith("/auth/")) return json({});
+    if (url.pathname.startsWith("/storage/")) return route.fulfill({ status: 404, headers: cors, body: "" });
+    const path = url.pathname.replace("/rest/v1/", "");
+    const one = (req.headers()["accept"] || "").includes("vnd.pgrst.object");
+    if (req.method() === "HEAD") return route.fulfill({ status: 200, headers: { ...cors, "content-range": "*/3" }, body: "" });
+    if (path === "rpc/get_my_access") return json([{ ...access, primary_role: "admin", home_route: "/institute" }]);
+    if (path === "institutes") {
+      if (url.searchParams.get("owner_id")) return json([{ id: INST }]);
+      return json({ id: INST, name: "MSIT", join_code: "JOIN42", max_teachers: 50, max_students: 500, monthly_test_limit: 100 });
+    }
+    if (path === "batches") return json([{ id: BATCH, institute_id: INST, name: "ECE-2", class_level: "2025", is_active: true, department_id: null, section_id: null, created_at: "2026-10-10T00:00:00Z" }]);
+    if (path === "class_tests") return json([
+      { id: TEST_ID, title: "Sunday test", test_date: "2026-12-06", max_marks: 20, batch_id: BATCH, subjects: { name: "Physics" },
+        class_test_marks: [{ marks: 18, absent: false }, { marks: 12, absent: false }, { marks: null, absent: true }] },
+    ]);
+    if (path === "class_test_marks") return json([
+      { student_id: "s1", marks: 18, absent: false, students: null },
+      { student_id: "s2", marks: 12, absent: false, students: null },
+      { student_id: "s3", marks: null, absent: true, students: null },
+    ]);
+    if (path === "students") return json(STUDENTS);
+    return json(one ? {} : []);
+  });
+
+  await page.goto("/institute");
+  await page.locator("aside nav button").filter({ hasText: "Attendance & Marks" }).click();
+  const panel = page.getByTestId("class-tests-panel");
+  await expect(panel).toBeVisible({ timeout: 30_000 });
+  await expect(panel).toContainText("Physics · Sunday test");
+  await expect(panel).toContainText("2 marked · 1 absent");
+  await expect(panel).toContainText("avg 15 (75%)");
+  await panel.getByRole("button", { name: /Physics · Sunday test/ }).click();
+
+  const sheetDlg = page.getByRole("dialog", { name: "Physics · Sunday test" });
+  const table = sheetDlg.getByRole("table", { name: "Marks" });
+  await expect(table.getByRole("row").nth(1)).toContainText("Asha Rao");
+  await expect(table.getByRole("row").nth(1)).toContainText("90%");
+  await expect(table.getByRole("row").nth(3)).toContainText("Absent");
+
+  await sheetDlg.getByRole("button", { name: "📱 Send to parents" }).click();
+  const wa = page.getByRole("dialog", { name: "Send marks to parents" });
+  await wa.getByRole("button", { name: "WhatsApp Asha Rao's parent" }).click();
+  const [[link]] = await opened(page);
+  expect(waText(link)).toContain("scored *18 / 20* (90%)");
+  // closing the WhatsApp list keeps the marks sheet open
+  await wa.getByRole("button", { name: "Close" }).last().click();
+  await expect(wa).toHaveCount(0);
+  await expect(sheetDlg).toBeVisible();
+
+  const [download] = await Promise.all([page.waitForEvent("download"), sheetDlg.getByRole("button", { name: "⬇ Excel" }).click()]);
+  expect(download.suggestedFilename()).toBe("a4ai_marks_ECE-2_Physics_2026-12-06.xlsx");
+});
+
+test.describe("portal on a 360 px phone", () => {
+  test.use({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+  test("6-item bottom bar fits, Marks view has no sideways scroll", async ({ page }) => {
+    await openPortal(page, "ok");
+    const bar = page.getByRole("navigation", { name: "Student portal" }).last();
+    for (const label of ["Home", "Tasks", "Marks", "Calendar", "Files", "Activity"]) await expect(bar.getByRole("button", { name: label })).toBeVisible();
+    await bar.getByRole("button", { name: "Marks" }).click();
+    await expect(page.getByTestId("student-test-marks")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const clipped = await bar.getByRole("button").evaluateAll((bs) => bs.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent));
+    expect(clipped).toEqual([]);
+  });
 });

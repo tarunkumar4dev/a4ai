@@ -720,6 +720,26 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   first). `tests/e2e/institute-dashboard.spec.ts` has 4 stale tests (look for "Departments"/"Batches" nav, gone since
   CLASS_SUBJECT_BATCH_ENABLED) — fail on main too.
 
+- [x] Marks for students, parents, institute (9 Dec, branch feat/student-marks, uncommitted; needs 49).
+  `50_student_test_marks.sql` (+ rollback, NOT applied): internal a4_student_test_marks_json (own results + class
+  avg / highest / count, class numbers only when ≥ 5 students have marks — fewer would reveal classmates' marks);
+  get_portal_test_marks(code) = a4_code_gate (wrong-code limits, same as verify_access_code), anon + authenticated;
+  get_my_test_marks() for a signed-in student (students.user_id). Local test `supabase/tests/50_student_test_marks_test.py`
+  17/17 (a4_code_gate is a stand-in there; the real gate is covered by supabase/tests/upload_flow).
+  /student portal: "Marks" view + "Latest test marks" on Home (`src/components/student/TestMarksView.tsx`; phone bar
+  = 6 short labels); missing function → "Marks aren't available yet". /student/dashboard: "School test marks" only when
+  the account is linked and has results. WhatsApp to parents: `src/components/attendance/TestMarksNotifyModal.tsx`
+  (saved marks only; sheet button "Send marks to parents" after a save, hidden while edits are unsaved; institute
+  register "Send to parents"); report card "Share with parent" (attendance % + subject-wise + latest 5 tests).
+  Institute: nav + heading "Attendance & Marks", `src/components/institute/ClassTestsPanel.tsx` (lazy) = tests by class
+  + period, open one → every student's marks, %, rank (ties share), Excel, WhatsApp; data `src/lib/classTestRegister.ts`.
+  Tests: vitest 743, e2e attendance-marks 14 + student dashboard 2 + institute-dashboard 8 (4 stale ones unchanged).
+- [x] 50 applied on live (9 Dec) + VERIFY: portal_anon true, dashboard_auth true, dashboard_anon false, helper_open false,
+  wrong_code_refused true (so a4_code_gate exists on live).
+- [ ] Merge PR → deploy frontend. Test: student code → Marks tab; teacher "Send marks to parents"; institute register.
+- Known after student marks: `tests/e2e/student.spec.ts` "school portal is for access codes…" expects `/signup` but the
+  portal links `/signup?role=student` (stale on main too). Marks message is English only (attendance one too).
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

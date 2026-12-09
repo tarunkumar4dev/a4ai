@@ -118,3 +118,52 @@ describe("summarizeBySubject (report card)", () => {
     expect(overall).toBeNull();
   });
 });
+
+import { buildReportCardMessage, buildTestMarksMessage, parseStudentMarks } from "./classTests";
+
+describe("parseStudentMarks (get_portal_test_marks / get_my_test_marks rows)", () => {
+  it("maps a row, keeps class numbers, computes %", () => {
+    const [r] = parseStudentMarks([{ test_id: "t", test_date: "2026-12-06", title: "Sunday test", subject_name: "Physics",
+      max_marks: "20.00", marks: "18.00", absent: false, class_avg: "15.0", class_highest: "20.00", class_taken: 6 }]);
+    expect(r).toMatchObject({ testId: "t", maxMarks: 20, marks: 18, pct: 90, classAvg: 15, classHighest: 20, classTaken: 6, subjectName: "Physics" });
+  });
+  it("absent → no %; hidden class numbers stay null; junk rows are dropped", () => {
+    const rows = parseStudentMarks([
+      { test_id: "a", test_date: "2026-12-01", title: "", max_marks: 10, marks: null, absent: true, class_avg: null, class_highest: null, class_taken: 2 },
+      { nope: true }, null,
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ absent: true, pct: null, classAvg: null, title: "Class test" });
+    expect(parseStudentMarks("not a list")).toEqual([]);
+  });
+});
+
+describe("WhatsApp messages", () => {
+  const base = { guardianName: "Mrs Rao", instituteName: "MSIT", studentName: "Asha", className: "ECE-2", subjectName: "Physics",
+    testTitle: "Sunday test", date: "2026-12-06", maxMarks: 20, teacherName: "Priya" };
+  it("test marks: marks, %, class average", () => {
+    const m = buildTestMarksMessage({ ...base, marks: 18, absent: false, classAvg: 14.5 });
+    expect(m).toContain("Hi Mrs Rao, this is a message from MSIT.");
+    expect(m).toContain('Asha (ECE-2) scored *18 / 20* (90%) in the Physics test "Sunday test"');
+    expect(m).toContain("Class average: 14.5.");
+    expect(m).toContain("\n\n— MSIT");
+  });
+  it("test marks: absent, no class average line without it", () => {
+    const m = buildTestMarksMessage({ ...base, guardianName: "", marks: null, absent: true });
+    expect(m).toContain("Hi Parent/Guardian");
+    expect(m).toContain("*ABSENT*");
+    expect(m).not.toContain("Class average");
+  });
+  it("report card: attendance, overall, per subject, latest tests", () => {
+    const r = (subjectName: string, marks: number | null, maxMarks: number, absent = false) =>
+      ({ testId: subjectName + marks, date: "2026-12-06", title: "T", maxMarks, marks, absent, subjectName, batchName: "", pct: null });
+    const m = buildReportCardMessage({ guardianName: null, instituteName: "MSIT", studentName: "Asha", className: "ECE-2",
+      attendancePct: 82, results: [r("Maths", 18, 20), r("SST", null, 20, true)] });
+    expect(m).toContain("Attendance: *82%*");
+    expect(m).toContain("Test marks overall: *90%*");
+    expect(m).toContain("• Maths: 18/20 (90%)");
+    expect(m).toContain("• SST: absent in every test");
+    expect(m).toContain("SST – T: Absent");
+    expect(m.split("\n").length).toBeGreaterThan(5);
+  });
+});

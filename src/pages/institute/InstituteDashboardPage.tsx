@@ -39,6 +39,7 @@ const loadBulkUpload = () => import("@/components/institute/BulkStudentUpload");
 const HODAttendanceDashboard = lazy(loadAttendance);
 const BatchManagementPanel = lazy(loadBatchSettings);
 const BulkStudentUpload = lazy(loadBulkUpload);
+const ClassTestsPanel = lazy(() => import("@/components/institute/ClassTestsPanel"));
 // Class → Subject → Batch screens (CLASS_SUBJECT_BATCH_ENABLED only; never loaded while the flag is off)
 const ClassesTab = lazy(() => import("@/pages/institute/classes/ClassesTab"));
 const TeachersSimple = lazy(() => import("@/pages/institute/classes/TeachersSimple"));
@@ -889,7 +890,7 @@ export default function InstituteDashboardPage() {
     { id: "classes", icon: Icons.Layers, label: "Classes", badge: totalDepartments || undefined },
     { id: "teachers", icon: Icons.Users, label: "Teachers", badge: totalTeachersAll || undefined },
     { id: "students", icon: Icons.User, label: "Students", badge: totalStudents || undefined },
-    { id: "attendance", icon: Icons.Calendar, label: "Attendance" },
+    { id: "attendance", icon: Icons.Calendar, label: "Attendance & Marks" },
     { id: "analytics", icon: Icons.Chart, label: "Analytics" },
   ] : [
     { id: "overview", icon: Icons.Grid, label: "Dashboard" },
@@ -897,7 +898,7 @@ export default function InstituteDashboardPage() {
     { id: "teachers", icon: Icons.Users, label: "Teachers", badge: totalTeachersAll || undefined },
     { id: "students", icon: Icons.User, label: "Students", badge: totalStudents || undefined },
     { id: "batches", icon: Icons.Layers, label: "Batches", badge: totalBatches || undefined },
-    { id: "attendance", icon: Icons.Calendar, label: "Attendance" },
+    { id: "attendance", icon: Icons.Calendar, label: "Attendance & Marks" },
     { id: "analytics", icon: Icons.Chart, label: "Analytics" },
   ];
 
@@ -1729,8 +1730,8 @@ export default function InstituteDashboardPage() {
             <div className="anim-entrance" style={{ animationDelay: "0.05s" }}>
               <div className="mb-4 sm:mb-6 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Attendance</h2>
-                  <p className="text-sm text-slate-400 mt-1">Monitor teacher marking status and export monthly reports</p>
+                  <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Attendance &amp; Marks</h2>
+                  <p className="text-sm text-slate-400 mt-1">Monitor teacher marking status, class test marks and export monthly reports</p>
                 </div>
                 {!isHod && (
                   <button onClick={() => setShowDailyReport(true)}
@@ -1750,6 +1751,12 @@ export default function InstituteDashboardPage() {
                   subjects={subjects}
                 />
               </LazySection>
+              <div className="mt-6">
+                <LazySection label="Class test marks">
+                  <ClassTestsPanel instituteId={institute.id} instituteName={institute.name} senderName={displayName}
+                    batches={batches.map(b => ({ id: b.id, name: b.name }))} />
+                </LazySection>
+              </div>
             </div>
           )}
 

@@ -1,10 +1,11 @@
 // /student/dashboard — the student's home. Real data only:
 //   contests → get_my_contests (same cache as /contests), coins → CoinContext (real balance or "—"),
 //   practice → this device's marks (always labelled), profile → profiles.full_name / school_name.
+//   class test marks → get_my_test_marks (migration 50; only when this account is linked to a school's student record).
 // No streak or study time (no data for them), no sample numbers, no "free coins" popup (it credited nothing).
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight, Award, BookOpen, CalendarClock, CheckCircle2, Circle, History, KeyRound, Languages, Layers, ListChecks,
   RotateCcw, Settings, Target, Trophy, UserRound,
@@ -25,6 +26,8 @@ import { ContestCard } from "@/components/contests/ContestCard";
 import { ContestCalendar } from "@/components/contests/ContestCalendar";
 import StaticSarthi from "@/components/chat/StaticSarthi";
 import { cn } from "@/lib/utils";
+import { loadMyTestMarks } from "@/lib/classTests";
+import { LatestTestMarks } from "@/components/student/TestMarksView";
 
 const T = {
   en: {
@@ -75,6 +78,9 @@ export default function StudentDashboardPage() {
   useContestsChangedListener(uid);
   const upcoming = useContestFeed(uid, "upcoming", "", "");
   const past = useContestFeed(uid, "past", "", "");
+  // school class test marks: shown only when this account is linked to a student record and has results
+  const testMarks = useQuery({ queryKey: ["student", uid, "test-marks"], queryFn: loadMyTestMarks, enabled: !!uid, staleTime: 60_000 });
+  const marks = testMarks.data?.available ? testMarks.data.results : [];
   const contestsMissing = [upcoming.error, past.error].some((e) => e instanceof FeedError && e.kind === "missing");
 
   const up = upcoming.data?.pages[0];
@@ -241,6 +247,15 @@ export default function StudentDashboardPage() {
           <EmptyState icon={<Trophy size={24} aria-hidden />} title="No upcoming contests" body="Got a code from your teacher? Register and you'll see a countdown here." action={<Link to="/contests?join=1" className={BTN_PRIMARY_MD}>Enter a code</Link>} />
         )}
       </section>
+
+      {marks.length > 0 && (
+        <section aria-labelledby="test-marks-title" className="mt-8" data-testid="dashboard-test-marks">
+          <SectionHeader id="test-marks-title" title={lang === "hi" ? "स्कूल टेस्ट के अंक" : "School test marks"} dot="#5B4BC4" />
+          <div className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-1">
+            <LatestTestMarks results={marks} limit={5} />
+          </div>
+        </section>
+      )}
 
       <div className="mt-8 grid grid-cols-1 gap-6 xl:grid-cols-2">
         <section aria-labelledby="subjects-title">

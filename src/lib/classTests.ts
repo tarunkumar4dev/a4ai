@@ -157,6 +157,8 @@ export interface StudentTestResult {
   subjectName: string; batchName: string;
   /** null when absent */
   pct: number | null;
+  /** class numbers for that test (students' view, migration 50): null when fewer than 5 students have marks */
+  classAvg?: number | null; classHighest?: number | null; classTaken?: number;
 }
 export interface SubjectMarks { subject: string; tests: number; taken: number; scored: number; outOf: number; pct: number | null }
 
@@ -200,4 +202,89 @@ export function summarizeBySubject(results: StudentTestResult[]): { subjects: Su
     .map((s) => ({ ...s, scored: Math.round(s.scored * 100) / 100, outOf: Math.round(s.outOf * 100) / 100, pct: pct(s.scored, s.outOf) }))
     .sort((a, b) => a.subject.localeCompare(b.subject));
   return { subjects, overall: pct(scored, outOf) };
+}
+
+/* ───────────── Students' own view (migration 50) ───────────── */
+
+/**
+ * The rows get_portal_test_marks / get_my_test_marks return (a4_student_test_marks_json). Bad rows are dropped,
+ * never shown half-filled.
+ */
+export function parseStudentMarks(json: unknown): StudentTestResult[] {
+  if (!Array.isArray(json)) return [];
+  const out: StudentTestResult[] = [];
+  for (const r of json as Record<string, unknown>[]) {
+    if (!r || typeof r.test_id !== "string" || typeof r.test_date !== "string") continue;
+    const max = num(r.max_marks) ?? 0, marks = num(r.marks), absent = r.absent === true;
+    out.push({
+      testId: r.test_id, date: r.test_date, title: (r.title as string) || DEFAULT_TEST_TITLE, maxMarks: max,
+      marks, absent, subjectName: (r.subject_name as string) || "Subject", batchName: "",
+      pct: !absent && marks != null && max > 0 ? Math.round((marks / max) * 1000) / 10 : null,
+      classAvg: num(r.class_avg), classHighest: num(r.class_highest), classTaken: num(r.class_taken) ?? 0,
+    });
+  }
+  return out;
+}
+
+/** Signed-in student (/student/dashboard). `available: false` before migration 50. */
+export async function loadMyTestMarks(): Promise<{ available: boolean; results: StudentTestResult[] }> {
+  const { data, error } = await supabase.rpc("get_my_test_marks");
+  if (error) {
+    if (isMissingFunction(error) || isMissingTable(error)) return { available: false, results: [] };
+    throw error;
+  }
+  return { available: true, results: parseStudentMarks(data) };
+}
+
+/* ───────────── WhatsApp messages to parents ───────────── */
+
+const shortDay = (iso: string) => {
+  const d = new Date(`${iso}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+};
+
+/** One test's result for one student. */
+export function buildTestMarksMessage(p: {
+  guardianName?: string | null; instituteName: string; studentName: string; className: string; subjectName: string;
+  testTitle: string; date: string; marks: number | null; maxMarks: number; absent: boolean;
+  classAvg?: number | null; teacherName: string;
+}): string {
+  const guardian = (p.guardianName || "").trim() || "Parent/Guardian";
+  const test = `${p.subjectName} test "${p.testTitle}" (${shortDay(p.date)})`;
+  const result = p.absent || p.marks == null
+    ? `${p.studentName} (${p.className}) was *ABSENT* for the ${test}.`
+    : `${p.studentName} (${p.className}) scored *${formatMarks(p.marks)} / ${formatMarks(p.maxMarks)}*` +
+      ` (${Math.round((p.marks / p.maxMarks) * 100)}%) in the ${test}.` +
+      (p.classAvg != null ? ` Class average: ${formatMarks(p.classAvg)}.` : "");
+  return (
+    `Hi ${guardian}, this is a message from ${p.instituteName}.\n\n${result}\n\n` +
+    `For any queries, please contact ${p.teacherName}.\n\n— ${p.instituteName}`
+  );
+}
+
+/** Report card summary: overall + every subject + the latest tests. */
+export function buildReportCardMessage(p: {
+  guardianName?: string | null; instituteName: string; studentName: string; className: string;
+  attendancePct: number | null; results: StudentTestResult[]; latest?: number;
+}): string {
+  const guardian = (p.guardianName || "").trim() || "Parent/Guardian";
+  const { subjects, overall } = summarizeBySubject(p.results);
+  const lines = [`Hi ${guardian}, here is ${p.studentName}'s report from ${p.instituteName} (${p.className}).`, ""];
+  if (p.attendancePct != null) lines.push(`Attendance: *${p.attendancePct}%*`);
+  if (overall != null) lines.push(`Test marks overall: *${overall}%*`);
+  if (subjects.length) {
+    lines.push("", "Subject-wise:");
+    for (const s of subjects) {
+      lines.push(s.taken ? `• ${s.subject}: ${formatMarks(s.scored)}/${formatMarks(s.outOf)} (${s.pct}%)` : `• ${s.subject}: absent in every test`);
+    }
+  }
+  const latest = p.results.slice(0, p.latest ?? 5);
+  if (latest.length) {
+    lines.push("", "Latest tests:");
+    for (const r of latest) {
+      lines.push(`• ${shortDay(r.date)} ${r.subjectName} – ${r.title}: ${r.absent ? "Absent" : `${formatMarks(r.marks)}/${formatMarks(r.maxMarks)}`}`);
+    }
+  }
+  lines.push("", `— ${p.instituteName}`);
+  return lines.join("\n");
 }
