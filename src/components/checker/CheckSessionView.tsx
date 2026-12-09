@@ -27,6 +27,7 @@ import {
 import { baseTotal, exportSessionResults, graceOf, isChecked, marksText, sheetTotal } from "./checkerExport";
 import { humanError } from "./checkerFetch";
 import { downloadMarkedCopy, markedCopyPages } from "./markedCopyExport";
+import { downloadAdvancedReport } from "./advancedReportExport";
 import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import StudentPicker from "./StudentPicker";
 import CheckSteps, { currentStep } from "./CheckSteps";
@@ -364,9 +365,16 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** The checked copy with the AI's ticks, marks and comments on each page, as a PDF. */
   async function downloadChecked(s: CheckSheet) {
     if (!session) return;
-    const t = toast.loading(`Preparing ${nameOf(s)}'s checked copy…`);
+    const sol = (session.solutions as Solutions | null) ?? null;
+    const adv = (s.advice as Advice | null) ?? null;
+    const isAdvanced = session.report_level === "advanced" && (sol || adv);
+    const t = toast.loading(isAdvanced ? `Preparing ${nameOf(s)}'s advanced report…` : `Preparing ${nameOf(s)}'s checked copy…`);
     try {
-      await downloadMarkedCopy(session, s, { urls: {}, blind });
+      if (isAdvanced) {
+        await downloadAdvancedReport(session, s, sol, adv, { urls: {}, blind });
+      } else {
+        await downloadMarkedCopy(session, s, { urls: {}, blind });
+      }
       toast.success("Download started", { id: t });
     } catch (e) {
       toast.error(`Download failed: ${humanError(e)}`, { id: t });
@@ -392,7 +400,10 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const studentActions = (s: CheckSheet): (Action | false)[] => {
     const done = isChecked(s) && !!s.ai_result;
     return [
-      done && markedCopyPages(s).length > 0 && { label: "Download checked copy", icon: Download, onSelect: () => void downloadChecked(s) },
+      done && markedCopyPages(s).length > 0 && {
+        label: session?.report_level === "advanced" && (session.solutions || s.advice) ? "Download advanced report" : "Download checked copy",
+        icon: Download, onSelect: () => void downloadChecked(s),
+      },
       done && { label: graceOf(s) ? `Change grace marks (+${graceOf(s)})` : "Give grace marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
       { label: "Edit name & roll no", icon: Pencil, onSelect: () => void editStudent(s) },
       s.status === "uploaded" && s.pages.length > 0 && { label: "Check this copy", icon: ScanSearch, onSelect: () => void enqueue([s.id]) },
@@ -1147,10 +1158,16 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheet.pages]);
 
+  const isAdvanced = session.report_level === "advanced" && (sessionSolutions || sheetAdvice);
+
   async function downloadMarked() {
     setDownloadBusy(true);
     try {
-      await downloadMarkedCopy(session, sheet, { urls, blind });
+      if (isAdvanced) {
+        await downloadAdvancedReport(session, sheet, sessionSolutions, sheetAdvice, { urls, blind });
+      } else {
+        await downloadMarkedCopy(session, sheet, { urls, blind });
+      }
     } catch (e: any) {
       toast.error(`Download failed: ${humanError(e)}`);
     }
@@ -1423,7 +1440,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
               {markedCopyPages(sheet).length > 0 && (
                 <button onClick={downloadMarked} disabled={downloadBusy}
                   className={`ck-btn ck-btn-secondary min-h-[48px] w-full rounded-2xl text-sm ${downloadBusy ? "cursor-progress" : ""}`}>
-                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : "Download checked copy"}
+                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : isAdvanced ? "Download advanced report" : "Download checked copy"}
                 </button>
               )}
             </>
