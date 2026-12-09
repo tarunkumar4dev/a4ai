@@ -7,7 +7,8 @@ import { motion } from "framer-motion";
 import { supabase } from "@/lib/supabaseClient";
 import { useAccess } from "@/context/AccessProvider";
 import { INSTITUTE_STUDENTS_URL } from "@/pages/institute/instituteUrlState";
-import { formatMarks, loadStudentTestMarks, summarizeBySubject, type StudentTestResult } from "@/lib/classTests";
+import { buildReportCardMessage, formatMarks, loadStudentTestMarks, summarizeBySubject, type StudentTestResult } from "@/lib/classTests";
+import { waLink, WA_WINDOW } from "@/lib/parentNotify";
 
 /** text → safe inside the printed report's HTML (names, notes and test titles are typed by people) */
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -355,6 +356,12 @@ export default function StudentProfilePage() {
   ].filter(Boolean);
 
   const testSummary = summarizeBySubject(tests.results);
+  // WhatsApp the report summary to the parent (their own number only; null = no valid Indian mobile)
+  const shareLink = waLink(student.parent_phone, buildReportCardMessage({
+    guardianName: student.parent_name, instituteName, studentName: student.name,
+    className: student.batchName || student.class_level || "class",
+    attendancePct: att.total > 0 ? att.pct : null, results: tests.results,
+  }));
   const marksColor = (p: number) => (p >= 75 ? "#16A34A" : p >= 50 ? "#D97706" : "#DC2626");
 
   return (
@@ -372,6 +379,14 @@ export default function StudentProfilePage() {
           📄 Report Card
         </button>
       </div>
+      {shareLink && (
+        <div style={{ maxWidth: 640, margin: "12px auto 0", padding: "0 16px", display: "flex", justifyContent: "flex-end" }}>
+          <button type="button" onClick={() => window.open(shareLink, WA_WINDOW)} data-testid="share-report"
+            style={{ display: "flex", alignItems: "center", gap: 6, background: "#25D366", color: "#fff", border: "none", borderRadius: 10, padding: "8px 16px", fontWeight: 700, fontSize: "0.8125rem", cursor: "pointer" }}>
+            📱 Share with parent
+          </button>
+        </div>
+      )}
 
       <div style={{ maxWidth: 640, margin: "24px auto", padding: "0 16px", display: "flex", flexDirection: "column", gap: 14 }}>
 

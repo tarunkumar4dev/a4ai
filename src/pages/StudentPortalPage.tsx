@@ -10,6 +10,7 @@ import { FontSizeMenu } from "@/components/FontSizeMenu";
 import {
   Activity,
   ArrowLeft,
+  Award,
   Bell,
   CalendarDays,
   CheckCircle2,
@@ -35,6 +36,9 @@ import {
 import { portalSupabase as supabase } from "@/lib/supabasePortalClient";
 import StudentCalendar, { type CalEvent } from "@/components/student/StudentCalendar";
 import UploadAttempts, { type UploadTokens } from "@/components/student/UploadAttempts";
+import TestMarksView, { LatestTestMarks } from "@/components/student/TestMarksView";
+// pure helpers only; the marks are read with the portal client below (get_portal_test_marks, migration 50)
+import { isMissingFunction, parseStudentMarks, type StudentTestResult } from "@/lib/classTests";
 
 /* ─── Types ────────────────────────────────────────────────────── */
 type StudentData = {
@@ -87,7 +91,7 @@ type Announcement = {
   created_at: string;
 };
 
-type View = "dashboard" | "tasks" | "calendar" | "files" | "activity";
+type View = "dashboard" | "tasks" | "marks" | "calendar" | "files" | "activity";
 type TaskFilter = "all" | "pending" | "submitted" | "graded";
 
 /* ─── Helpers ───────────────────────────────────────────────────── */
@@ -141,12 +145,14 @@ const UPLOAD_TOKENS: UploadTokens = {
   textMuted: "#5D6570", accent: "#5B4BC4", accentHover: "#4C3DB0", accentBg: "#EFEDFF", teal: "#047857", tealBg: "#E4F8F3",
 };
 
-const NAV: { id: View; label: string; Icon: LucideIcon }[] = [
-  { id: "dashboard", label: "Home", Icon: LayoutGrid },
-  { id: "tasks", label: "Assignments", Icon: ClipboardList },
-  { id: "calendar", label: "Calendar", Icon: CalendarDays },
-  { id: "files", label: "Files", Icon: FolderOpen },
-  { id: "activity", label: "Activity", Icon: Activity },
+// short = the phone bottom bar (6 columns on a 360 px screen)
+const NAV: { id: View; label: string; short: string; Icon: LucideIcon }[] = [
+  { id: "dashboard", label: "Home", short: "Home", Icon: LayoutGrid },
+  { id: "tasks", label: "Assignments", short: "Tasks", Icon: ClipboardList },
+  { id: "marks", label: "Marks", short: "Marks", Icon: Award },
+  { id: "calendar", label: "Calendar", short: "Calendar", Icon: CalendarDays },
+  { id: "files", label: "Files", short: "Files", Icon: FolderOpen },
+  { id: "activity", label: "Activity", short: "Activity", Icon: Activity },
 ];
 
 const BTN_BLACK = "inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#111111] px-5 text-[15px] font-bold text-white hover:bg-[#222222] disabled:cursor-not-allowed disabled:opacity-50";
@@ -200,6 +206,11 @@ export default function StudentPortalPage() {
   const [fileSearchQuery, setFileSearchQuery] = useState("");
   const [fileCategoryFilter, setFileCategoryFilter] = useState<"all" | "assignments" | "submissions">("all");
   const [taskStatusFilter, setTaskStatusFilter] = useState<TaskFilter>("all");
+  // class test marks (get_portal_test_marks, migration 50); available false = not on this database yet
+  const [marks, setMarks] = useState<{ available: boolean; loaded: boolean; results: StudentTestResult[]; error: string | null }>(
+    { available: false, loaded: false, results: [], error: null });
+  /** whose marks may land in state: a reply for a code that was signed out meanwhile is dropped */
+  const marksCode = useRef<string | null>(null);
 
   useEffect(() => {
     const saved = localStorage.getItem("a4ai_student_code");
@@ -248,8 +259,28 @@ export default function StudentPortalPage() {
     setLoading(false);
   }
 
+  /* ── Test marks: own results only, class average only when 5+ students have marks (50_student_test_marks.sql).
+     A failed refresh keeps the marks already on screen. ── */
+  async function loadMarks(s: StudentData) {
+    marksCode.current = s.access_code;
+    const { data, error: mErr } = await supabase.rpc("get_portal_test_marks", { p_code: s.access_code });
+    if (marksCode.current !== s.access_code) return;
+    if (mErr) {
+      if (isMissingFunction(mErr)) { setMarks((m) => ({ ...m, available: false, loaded: true })); return; }
+      console.error("get_portal_test_marks:", mErr);
+      setMarks((m) => ({ ...m, available: true, loaded: true, error: "Couldn't load your marks. Check your connection and try again." }));
+      return;
+    }
+    if (data?.state === "ok") setMarks({ available: true, loaded: true, results: parseStudentMarks(data.results), error: null });
+    else setMarks((m) => ({
+      ...m, available: true, loaded: true,
+      error: data?.state === "locked" ? "Too many tries from this network. Try again in a few minutes." : "Couldn't load your marks. Sign in again with your code.",
+    }));
+  }
+
   /* ── Feed (get_student_feed RPC): own batch + lab batch only ── */
   async function loadDashboard(s: StudentData): Promise<Assignment[]> {
+    loadMarks(s);
     const { data: feed, error: feedErr } = await supabase.rpc("get_student_feed", { p_code: s.access_code });
     if (feedErr || !feed) {
       if (feedErr) console.error("get_student_feed:", feedErr);
@@ -325,6 +356,9 @@ export default function StudentPortalPage() {
     setAssignments([]);
     setAnnouncements([]);
     setCalEvents([]);
+    marksCode.current = null;
+    setMarks({ available: false, loaded: false, results: [], error: null });
+    setSideView("dashboard");
     setView("login");
     setCode("");
   }
@@ -599,8 +633,8 @@ export default function StudentPortalPage() {
       </div>
 
       {/* Bottom nav (phones) */}
-      <nav aria-label="Student portal" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-[#E5E7EB] bg-white lg:hidden">
-        {NAV.map(({ id, label, Icon }) => {
+      <nav aria-label="Student portal" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-6 border-t border-[#E5E7EB] bg-white lg:hidden">
+        {NAV.map(({ id, short, Icon }) => {
           const active = current === id;
           return (
             <button
@@ -611,7 +645,7 @@ export default function StudentPortalPage() {
               className={`relative flex min-h-[60px] flex-col items-center justify-center gap-1 text-[11px] font-semibold ${active ? "text-[#D93F4D]" : "text-[#5D6570]"}`}
             >
               <Icon className="h-5 w-5" aria-hidden="true" />
-              {label}
+              {short}
               {id === "tasks" && pending.length > 0 && (
                 <span className="absolute right-[calc(50%-20px)] top-2 rounded-full bg-[#D93F4D] px-1.5 text-[10px] font-bold leading-4 text-white">{pending.length}</span>
               )}
@@ -813,6 +847,17 @@ export default function StudentPortalPage() {
             ))}
           </ul>
 
+          {marks.available && marks.results.length > 0 && (
+            <div className="mt-5">
+              <Card>
+                <SectionTitle action={<button type="button" onClick={() => go("marks")} className={BTN_GHOST}>All marks</button>}>
+                  Latest test marks
+                </SectionTitle>
+                <LatestTestMarks results={marks.results} />
+              </Card>
+            </div>
+          )}
+
           <div className="mt-9 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]">
             <div className="space-y-9">
               <section>
@@ -963,6 +1008,24 @@ export default function StudentPortalPage() {
               ? <Empty Icon={CheckCircle2} title="Nothing here" body="You are all caught up." />
               : <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">{filteredTasks.map(assignmentRow)}</ul>}
           </div>
+        </>
+      )}
+
+      {/* ── Marks ── */}
+      {sideView === "marks" && (
+        <>
+          <h1 className="mb-1 font-halenoir text-2xl font-bold sm:text-[1.9rem]">My marks</h1>
+          <p className="mb-5 text-[14px] text-[#5D6570]">Class tests your teachers marked. The class average shows when at least 5 students have marks.</p>
+          {marks.error && (
+            <p role="alert" className="mb-4 rounded-xl bg-[#FFF1F0] px-4 py-3 text-[14px] font-semibold text-[#B42318]">{marks.error}</p>
+          )}
+          {!marks.loaded
+            ? <p className="text-[14px] text-[#5D6570]" aria-busy="true">Loading your marks…</p>
+            : !marks.available
+            ? <Empty Icon={Award} title="Marks aren't available yet" body="Your school hasn't switched on test marks yet." />
+            : marks.results.length === 0
+            ? (!marks.error && <Empty Icon={Award} title="No test marks yet" body="When your teacher adds marks for a class test, they show up here." />)
+            : <TestMarksView results={marks.results} />}
         </>
       )}
 

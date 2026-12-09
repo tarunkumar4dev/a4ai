@@ -39,6 +39,7 @@ import {
   saveClassTest, savedInput, DEFAULT_TEST_TITLE, type MarksRow,
 } from "@/lib/classTests";
 import NotifyParentsModal, { type NotifyAttendanceRecord } from "./NotifyParentsModal";
+import TestMarksNotifyModal from "./TestMarksNotifyModal";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -282,8 +283,12 @@ export default function TeacherAttendanceView() {
   /** student id → the marks box text */
   const [marksIn, setMarksIn] = useState<Record<string, string>>({});
   /** what the server holds (id null = no test saved for this class + day) */
-  const [testSaved, setTestSaved] = useState<{ id: string | null; title: string; max: string; marks: Record<string, string> }>(
-    { id: null, title: "", max: "", marks: {} });
+  const [testSaved, setTestSaved] = useState<{
+    id: string | null; title: string; max: string; marks: Record<string, string>;
+    /** saved as absent for the test (the box shows blank) — what "Send marks to parents" tells */
+    absent: Record<string, boolean>;
+  }>({ id: null, title: "", max: "", marks: {}, absent: {} });
+  const [marksNotifyOpen, setMarksNotifyOpen] = useState(false);
   const maxInputRef = useRef<HTMLInputElement>(null);
 
   const [instId, setInstId] = useState<string | null>(null);
@@ -403,10 +408,10 @@ export default function TeacherAttendanceView() {
   const open = useCallback(async (t: SessionTarget) => {
     setSelected(t); setStudents([]); setOriginal([]); setDirty(false); setSearch(""); setFilter("all");
     setLastSaved(null); setSaveError(null); setSheetError(null); setHasSaved(false);
-    setSavedSheet(null); setNotifyOpen(false); setLoadingSheet(true);
+    setSavedSheet(null); setNotifyOpen(false); setMarksNotifyOpen(false); setLoadingSheet(true);
     setQueuedLocal(false); seenQueued.current = false; baseMarks.current = {};
     setTestAvail(false); setTestOn(false); setTestTitle(""); setTestMax(""); setMarksIn({});
-    setTestSaved({ id: null, title: "", max: "", marks: {} });
+    setTestSaved({ id: null, title: "", max: "", marks: {}, absent: {} });
     try {
       const ds = toDateStr(date);
       // Every member of the batch (student_batches = main + lab + extra batches, migration 33) — the same list
@@ -453,6 +458,7 @@ export default function TeacherAttendanceView() {
         const savedTest = {
           id: ct.test?.id ?? null, title: ct.test?.title ?? "", max: ct.test ? formatMarks(ct.test.maxMarks) : "",
           marks: Object.fromEntries(stu.map((s: any) => [s.id, savedInput(ct.results[s.id])])) as Record<string, string>,
+          absent: Object.fromEntries(stu.map((s: any) => [s.id, !!ct.results[s.id]?.absent])) as Record<string, boolean>,
         };
         setTestAvail(true); setTestSaved(savedTest);
         setTestOn(!!savedTest.id); setTestTitle(savedTest.title); setTestMax(savedTest.max); setMarksIn(savedTest.marks);
@@ -628,12 +634,12 @@ export default function TeacherAttendanceView() {
             });
             // what the server now holds, written the way a reload would show it ("12.50" → "12.5")
             const shown = Object.fromEntries(students.map(s => [s.id, formatMarks(parseMarks(marksIn[s.id] ?? "", maxValue).value)]));
-            setTestSaved({ id, title, max: formatMarks(maxValue), marks: shown });
+            setTestSaved({ id, title, max: formatMarks(maxValue), marks: shown, absent: Object.fromEntries(rows.map(r => [r.student_id, r.absent])) });
             setTestTitle(title); setTestMax(formatMarks(maxValue)); setMarksIn(shown);
             done.push("marks");
           } else if (!testOn && testSaved.id) {
             await deleteClassTest(testSaved.id);
-            setTestSaved({ id: null, title: "", max: "", marks: {} });
+            setTestSaved({ id: null, title: "", max: "", marks: {}, absent: {} });
             setTestTitle(""); setTestMax(""); setMarksIn({});
             done.push("test removed");
           }
@@ -907,6 +913,22 @@ export default function TeacherAttendanceView() {
           }}
         />
       )}
+      {marksNotifyOpen && testSaved.id && (
+        <TestMarksNotifyModal
+          onClose={() => setMarksNotifyOpen(false)}
+          rows={students.map(s => {
+            const v = parseMarks(testSaved.marks[s.id] ?? "", null).value;
+            return {
+              student_id: s.id, student_name: s.name, guardian_phone: s.parentPhone ?? null, guardian_name: s.parentName ?? null,
+              marks: v, absent: v == null && !!testSaved.absent[s.id],
+            };
+          })}
+          info={{
+            institute_name: instName || "your institute", class_name: classLabel(selected), subject_name: selected.subjectName,
+            test_title: testSaved.title, date: toDateStr(date), max_marks: Number(testSaved.max), teacher_name: name,
+          }}
+        />
+      )}
       {/* att-sheet: index.css hides the help bubble while this is open (it sat on the P/A/L buttons) */}
       <div ref={sheetRef} className="att-root att-sheet space-y-3 text-[#1B1B1B] dark:text-white">
         {/* Header — sticky at every width so Save stays in reach after scrolling a long class */}
@@ -985,6 +1007,13 @@ export default function TeacherAttendanceView() {
                 <button type="button" onClick={() => setNotifyOpen(true)}
                   className={`${BTN_SECONDARY} mt-2 w-full border-[#25D366] text-[#128C4A] sm:w-auto ${FOCUS}`}>
                   📱 Notify Parents (Absent: {savedAbsent})
+                </button>
+              )}
+              {/* saved marks only: the boxes may hold unsaved edits */}
+              {testSaved.id && !testDirty && !saving && (
+                <button type="button" onClick={() => setMarksNotifyOpen(true)} data-testid="send-marks"
+                  className={`${BTN_SECONDARY} mt-2 w-full border-[#25D366] text-[#128C4A] sm:ml-2 sm:w-auto ${FOCUS}`}>
+                  📱 Send marks to parents
                 </button>
               )}
             </>

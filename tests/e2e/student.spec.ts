@@ -16,7 +16,7 @@ function session(name: string) {
   return { access_token: jwt, refresh_token: "r1", token_type: "bearer", expires_in: 3600, expires_at: exp, user };
 }
 
-type Opts = { empty?: boolean; coins?: number | null; backendDown?: boolean; signedOut?: boolean };
+type Opts = { empty?: boolean; coins?: number | null; backendDown?: boolean; signedOut?: boolean; testMarks?: boolean };
 
 class StudentDb {
   opts: Opts;
@@ -97,6 +97,10 @@ class StudentDb {
     const table = url.pathname.replace("/rest/v1/", "");
     const one = (req.headers()["accept"] || "").includes("vnd.pgrst.object");
     if (table === "rpc/get_my_access") return this.json(route, [{ institute_id: null, institute_name: null, primary_role: "none", home_route: "/dashboard", hod_department_ids: [], proctor_section_ids: [], teaching_batch_ids: [] }]);
+    if (table === "rpc/get_my_test_marks" && this.opts.testMarks) return this.json(route, [
+      { test_id: "t2", test_date: "2026-12-06", title: "Sunday test", subject_name: "Physics", max_marks: 20, marks: 18, absent: false, class_avg: 14.5, class_highest: 20, class_taken: 30 },
+      { test_id: "t1", test_date: "2026-11-29", title: "Unit test 1", subject_name: "Maths", max_marks: 40, marks: null, absent: true, class_avg: null, class_highest: null, class_taken: 3 },
+    ]);
     if (table === "rpc/get_my_contests") { this.hit("feed"); return this.json(route, this.feed(JSON.parse(req.postData() || "{}").p_view)); }
     if (table === "profiles") {
       if (this.opts.coins === null) return this.json(route, { message: "boom" }, 500);
@@ -170,6 +174,25 @@ test.describe("desktop", () => {
     await page.getByRole("button", { name: "हिंदी में देखें" }).click();
     await expect(page.getByRole("heading", { name: "आपकी प्रगति" })).toBeVisible();
     await shot(page, "dashboard-1366");
+  });
+
+  test("dashboard: school test marks show only for a linked account with results", async ({ page }) => {
+    const db = new StudentDb({ testMarks: true });
+    await db.install(page);
+    await page.goto("/student/dashboard");
+    const marks = page.getByTestId("dashboard-test-marks");
+    await expect(marks).toBeVisible();
+    await expect(marks).toContainText("Physics · Sunday test");
+    await expect(marks).toContainText("18/20");
+    await expect(marks).toContainText("Absent");
+  });
+
+  test("dashboard: no school marks section for an account without results", async ({ page }) => {
+    const db = new StudentDb();
+    await db.install(page);
+    await page.goto("/student/dashboard");
+    await expect(page.getByRole("heading", { level: 1, name: /, Asha!/ })).toBeVisible();
+    await expect(page.getByTestId("dashboard-test-marks")).toHaveCount(0);
   });
 
   test("practice: class → subject counts → chapter → session; marks are idempotent and survive refresh", async ({ page }) => {
