@@ -22,6 +22,7 @@ import {
   requestRubric, sessionJobs, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
+  countedTotal,
 } from "./copyCheckerApi";
 import { baseTotal, exportSessionResults, graceOf, isChecked, marksText, sheetTotal } from "./checkerExport";
 import { humanError } from "./checkerFetch";
@@ -532,7 +533,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       <section className="ck-panel rounded-2xl p-4 sm:p-5" aria-labelledby="ck-scheme-title">
         <div className="flex items-center justify-between gap-2">
           <h3 id="ck-scheme-title" className="ck-eyebrow">Marking scheme</h3>
-          <span className="ck-chip ck-chip--green">{session.rubric!.total_marks} marks</span>
+          <span className="ck-chip ck-chip--green">{countedTotal(session.rubric!)} marks</span>
         </div>
         {session.rubric!.marks_mismatch && <p className="mt-2.5 flex items-start gap-1.5 text-xs leading-5 text-amber-800"><AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> {session.rubric!.marks_mismatch}</p>}
         {schemeQuestions.some(q => q.scheme_source === "estimated") && (
@@ -618,7 +619,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const copies = (n: number) => n === 1 ? "1 copy" : `${n} copies`;
-  const meta = [session.class_grade && `Class ${session.class_grade}`, session.subject, session.total_marks && `${session.total_marks} marks`].filter(Boolean).join(" · ");
+  const meta = [session.class_grade && `Class ${session.class_grade}`, session.subject, (session.rubric ? countedTotal(session.rubric) : session.total_marks) && `${session.rubric ? countedTotal(session.rubric) : session.total_marks} marks`].filter(Boolean).join(" · ");
 
   return (
     <div className="ck-view space-y-4 pb-40 sm:space-y-5 sm:pb-32 lg:pb-12">
