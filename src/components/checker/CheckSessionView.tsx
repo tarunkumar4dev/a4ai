@@ -1158,12 +1158,10 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheet.pages]);
 
-  const isAdvanced = session.report_level === "advanced" && (sessionSolutions || sheetAdvice);
-
   async function downloadMarked() {
     setDownloadBusy(true);
     try {
-      if (isAdvanced) {
+      if (session.report_level === "advanced" && (sessionSolutions || sheetAdvice)) {
         await downloadAdvancedReport(session, sheet, sessionSolutions, sheetAdvice, { urls, blind });
       } else {
         await downloadMarkedCopy(session, sheet, { urls, blind });
@@ -1440,7 +1438,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
               {markedCopyPages(sheet).length > 0 && (
                 <button onClick={downloadMarked} disabled={downloadBusy}
                   className={`ck-btn ck-btn-secondary min-h-[48px] w-full rounded-2xl text-sm ${downloadBusy ? "cursor-progress" : ""}`}>
-                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : isAdvanced ? "Download advanced report" : "Download checked copy"}
+                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : session.report_level === "advanced" && (sessionSolutions || sheetAdvice) ? "Download advanced report" : "Download checked copy"}
                 </button>
               )}
             </>
