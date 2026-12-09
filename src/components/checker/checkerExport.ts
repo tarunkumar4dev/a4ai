@@ -3,7 +3,7 @@
 // SheetJS is loaded only when the teacher exports (keeps it out of the page bundle).
 
 import { effectiveMarks, effectiveTotal } from "./AiGradeBreakdown";
-import type { CheckSession, CheckSheet } from "./copyCheckerApi";
+import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -52,7 +52,7 @@ export async function exportSessionResults(session: CheckSession, sheets: CheckS
     const r = s.ai_result;
     const base = baseTotal(s);
     const total = sheetTotal(s);
-    const max = Number(s.max_marks ?? r?.max_marks ?? session.total_marks ?? 0) || null;
+    const max = Number(s.max_marks ?? r?.max_marks ?? (session.rubric ? countedTotal(session.rubric) : session.total_marks) ?? 0) || null;
     const byQ = new Map((r?.graded_questions ?? []).map(q => [q.q_no, q]));
     return [
       s.student_name,

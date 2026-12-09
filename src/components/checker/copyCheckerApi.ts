@@ -25,6 +25,21 @@ export interface RubricQuestion {
 }
 export interface Rubric { questions: RubricQuestion[]; total_marks: number; total_questions: number; marks_mismatch?: string }
 
+/** Paper total respecting OR groups (each group counted once). */
+export function countedTotal(rubric: Rubric): number {
+  let total = 0;
+  const groups = new Map<string, number>();
+  for (const q of rubric.questions) {
+    if (q.or_group) {
+      groups.set(q.or_group, Math.max(groups.get(q.or_group) ?? 0, q.marks));
+    } else {
+      total += q.marks;
+    }
+  }
+  for (const v of groups.values()) total += v;
+  return total || rubric.total_marks;
+}
+
 export interface CheckSession {
   id: string; title: string; source: "test" | "upload"; test_id: string | null; batch_id: string | null;
   subject: string | null; class_grade: string | null; strictness: Strictness;
