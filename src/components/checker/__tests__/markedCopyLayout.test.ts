@@ -28,7 +28,7 @@ const OPTS = {
 };
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const boxes = (placed: ReturnType<typeof layoutOnPage>["placed"]) =>
-  placed.flatMap(p => (p.block ? [p.chip, p.block] : [p.chip]));
+  placed.flatMap(p => [p.chip, ...(p.block ? [p.block] : []), ...(p.stroke ? [p.stroke] : [])]);
 
 describe("text helpers", () => {
   it("wraps without dropping a single word", () => {
@@ -121,6 +121,45 @@ describe("marks on the page (2-page fixture copy)", () => {
     expect(notes[3].text).toBe(`${subpartLine(qs[5])} — Missing the final numerical answer with units.`);
     expect(placed.find(p => p.q_no === "8")!.text).toBe("2/4 ③");
     expect(placed.find(p => p.q_no === "12")!.text).toBe("N.A.");   // nothing to say: no marker
+  });
+
+  it("like a teacher: marks in the margin right beside the question number, on its line", () => {
+    // writing from x=160 (a ruled margin on the left), every line of the page
+    const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x >= 160 && x < 1150) });
+    for (const p of placed) {
+      const q = onPage(1).find(x => x.q_no === p.q_no)!;
+      expect(p.chip.ink).toBe(0);
+      expect(p.chip.x + p.chip.w).toBeLessThanOrEqual(160);             // in the margin, not the far right
+      expect(Math.abs(p.chip.y - q.prefY)).toBeLessThanOrEqual(2 * 50);  // on the question's own line
+    }
+  });
+
+  it("no margin: marks just above the 'Ans N)' label, at its left — not in the blank space at the far right", () => {
+    // each answer is written in a block from its start to 40 px before the next one: the gap above a label is blank
+    const qsP = onPage(0);
+    const inked = (x: number, y: number) => x < 1000 && qsP.some((q, i) => {
+      const end = i + 1 < qsP.length ? qsP[i + 1].prefY - 60 : H;
+      return y >= q.prefY && y < end;
+    });
+    const { placed } = layoutOnPage(qsP, { ...OPTS, grid: grid(inked) });
+    for (const p of placed) {
+      const q = qsP.find(x => x.q_no === p.q_no)!;
+      expect(p.chip.x).toBeLessThan(W * 0.3);
+      expect(p.chip.y).toBeLessThan(q.prefY);
+      expect(q.prefY - p.chip.y).toBeLessThanOrEqual(90);
+    }
+  });
+
+  it("a big tick / cross across each long answer; none for a blank answer", () => {
+    const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x < 800) });
+    const q12 = placed.find(p => p.q_no === "12")!;
+    expect(q12.stroke).toBeNull();
+    const withStroke = placed.filter(p => p.stroke);
+    expect(withStroke.length).toBeGreaterThan(0);
+    for (const p of withStroke) {
+      const q = onPage(1).find(x => x.q_no === p.q_no)!;
+      expect(p.stroke!.y).toBeGreaterThan(q.prefY);                      // over the answer, below its label
+    }
   });
 
   it("taken boxes (the total on page 1) are never written over", () => {

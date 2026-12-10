@@ -18,6 +18,17 @@ export interface PointGrade {
   verdict: Verdict;
   evidence: string;
   reason: string;
+  borderline?: boolean;
+}
+
+/** How far a mark can be trusted (backend reliability.py) — deterministic, never 100. */
+export interface Reliability { score: number; level: "high" | "medium" | "low"; good: string[]; bad: string[] }
+/** An independent second AI examiner's marks for the same answer (backend verify.py). Marks are never changed by it. */
+export interface SecondCheck { marks: number; agree: boolean; points: { id: string; first: Verdict; second: Verdict; reason: string }[] }
+export interface CopyReliability {
+  score: number | null; level: Reliability["level"] | null;
+  questions: Record<Reliability["level"], number>;
+  second_check?: { checked: number; agreed: number; disagreed: number };
 }
 
 export interface SubpartGrade {
@@ -33,6 +44,8 @@ export interface SubpartGrade {
   review_reasons?: string[];
   counted?: boolean;
   or_group?: string | null;
+  reliability?: Reliability;
+  second_check?: SecondCheck;
 }
 
 export interface GradedQuestion {
@@ -60,6 +73,71 @@ export interface GradedQuestion {
   /** Red-pen overlay: which page image (0-based) and where on it (0=top, 1000=bottom). */
   page_index?: number | null;
   y_start?: number | null;
+  reliability?: Reliability;
+  second_check?: SecondCheck;
+}
+
+export const RELIABILITY_STYLE: Record<Reliability["level"], { label: string; cls: string; dot: string }> = {
+  high:   { label: "Reliable",       dot: "bg-emerald-500", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" },
+  medium: { label: "Fairly reliable", dot: "bg-amber-500",  cls: "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300" },
+  low:    { label: "Check this",     dot: "bg-red-500",     cls: "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300" },
+};
+
+export function reliabilityTitle(r: Reliability): string {
+  return [`Reliability ${r.score}/100`, ...r.good.map(g => `✓ ${g}`), ...r.bad.map(b => `! ${b}`)].join("\n");
+}
+
+export function ReliabilityChip({ r }: { r?: Reliability }) {
+  if (!r) return null;
+  const s = RELIABILITY_STYLE[r.level];
+  return (
+    <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0 tabular-nums ${s.cls}`}
+      title={reliabilityTitle(r)} aria-label={`Reliability ${r.score} out of 100, ${s.label}`}>
+      <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} aria-hidden="true" />{r.score}
+    </span>
+  );
+}
+
+function ReliabilityDetail({ r, sc, maxMarks }: { r?: Reliability; sc?: SecondCheck; maxMarks: number }) {
+  if (!r && !sc) return null;
+  return (
+    <div className="text-xs rounded-lg border border-gray-100 dark:border-gray-800 px-3 py-2 space-y-0.5">
+      {r && (
+        <p className="font-semibold text-gray-700 dark:text-gray-300">
+          Reliability {r.score}/100 · {RELIABILITY_STYLE[r.level].label}
+        </p>
+      )}
+      {r?.good.map(g => <p key={g} className="text-emerald-700 dark:text-emerald-400">✓ {g}</p>)}
+      {r?.bad.map(b => <p key={b} className="text-red-600 dark:text-red-400">! {b}</p>)}
+      {sc && !sc.agree && (
+        <div className="pt-1 text-orange-700 dark:text-orange-300">
+          <p>Second AI examiner: {sc.marks}/{maxMarks}. Marks were not changed — your call.</p>
+          {sc.points.map(p => (
+            <p key={p.id} className="text-gray-600 dark:text-gray-400">
+              {p.id}: first {VERDICT_STYLE[p.first]?.label ?? p.first}, second {VERDICT_STYLE[p.second]?.label ?? p.second}{p.reason ? ` — ${p.reason}` : ""}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Copy-level line: how many answers can be trusted as-is, and what the second examiner found. */
+export function CopyReliabilitySummary({ r }: { r?: CopyReliability | null }) {
+  if (!r || r.score == null || !r.level) return null;
+  const s = RELIABILITY_STYLE[r.level];
+  const q = r.questions;
+  const sc = r.second_check;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400">
+      <span className={`inline-flex items-center gap-1 font-semibold px-2 py-0.5 rounded ${s.cls}`}>
+        <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} aria-hidden="true" />Marking reliability {r.score}/100
+      </span>
+      <span>{q.high} reliable · {q.medium} fairly · {q.low} to check</span>
+      {sc && <span>Second AI examiner re-marked {sc.checked}: agreed on {sc.agreed}{sc.disagreed ? `, differed on ${sc.disagreed} (in Review)` : ""}</span>}
+    </div>
+  );
 }
 
 export const VERDICT_STYLE: Record<Verdict, { label: string; cls: string }> = {
@@ -79,6 +157,7 @@ export type AiResult = {
    * then page_index refers to the uploaded photos). */
   norm_pages?: NormPage[];
   sheet_flags?: SheetFlag[];
+  reliability?: CopyReliability;
 };
 
 export type NormPage = {
@@ -188,7 +267,9 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
           <button onClick={startEdit} title="Change marks" aria-label={`Change marks for Q${q.q_no}`}
             className="ck-focus -my-1 h-9 w-9 shrink-0 rounded-full text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-900"><Pencil size={14} /></button>
         )}
-        {!isNotAttempted && <span className={`w-2 h-2 rounded-full shrink-0 ${confDot}`} title={`Confidence: ${q.confidence}`} />}
+        {!isNotAttempted && (q.reliability
+          ? <ReliabilityChip r={q.reliability} />
+          : <span className={`w-2 h-2 rounded-full shrink-0 ${confDot}`} title={`Confidence: ${q.confidence}`} />)}
         <span className="order-last basis-full text-sm leading-5 text-gray-700 dark:text-gray-400 xl:order-none xl:basis-auto xl:truncate xl:flex-1">{q.feedback}</span>
         <div className="flex flex-wrap gap-1 shrink-0">
           {q.needs_review && q.counted !== false && <span className="text-xs bg-orange-100 dark:bg-orange-900/40 text-orange-700 px-2 py-0.5 rounded" title={(q.review_reasons || []).join(" · ")}>Review</span>}
@@ -224,6 +305,9 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
           {q.needs_review && q.review_reasons && q.review_reasons.length > 0 && (
             <p className="text-xs text-orange-600 dark:text-orange-300 sm:ml-10">Review: {q.review_reasons.join(" · ")}</p>
           )}
+          {!q.has_subparts && !isNotAttempted && (
+            <div className="sm:ml-10"><ReliabilityDetail r={q.reliability} sc={q.second_check} maxMarks={q.max_marks} /></div>
+          )}
           {/* Sub-parts */}
           {q.has_subparts && q.subpart_grades.length > 0 && (
             <div className="space-y-2 sm:ml-10">
@@ -244,8 +328,12 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
                         {sp.marks_awarded}/{sp.max_marks}
                       </span>
                       {uncounted && <span className="text-[10px] text-gray-400 dark:text-gray-500">not counted (OR)</span>}
+                      {!uncounted && <ReliabilityChip r={sp.reliability} />}
                     </div>
                     <p className="text-xs text-gray-600 dark:text-gray-400">{sp.feedback}</p>
+                    {!uncounted && sp.second_check && !sp.second_check.agree && (
+                      <div className="mt-1"><ReliabilityDetail sc={sp.second_check} maxMarks={sp.max_marks} /></div>
+                    )}
                     {!uncounted && sp.points && sp.points.length > 0
                       ? <PointList points={sp.points} />
                       : !uncounted && sp.key_concepts_missed.length > 0 && (

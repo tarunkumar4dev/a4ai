@@ -276,3 +276,42 @@ export async function upgradeCheckSession(sessionId: string): Promise<{ status: 
   if (error) throw new Error(humanError(error));
   return data as { status: string; advice_queued: number };
 }
+
+/** What the advanced report of one copy needs, read fresh from the server (the copy's row in memory may be from
+ *  before its advice / the session's model answers were ready). */
+export interface AdvancedParts {
+  solutions: Record<string, unknown> | null; solutions_status: SolutionsStatus;
+  advice: Record<string, unknown> | null; advice_status: AdviceStatus;
+}
+
+const ADVANCED_POLL_MS = 3_000;
+/** Advice usually lands 15–60 s after a copy is checked. */
+export const ADVANCED_WAIT_MS = 75_000;
+
+/** Reads the model answers + this copy's advice. While either is still being prepared ("building") it reads again
+ *  every few seconds, up to `waitMs`; `onWait` is called once when it starts waiting. Never throws for "not ready":
+ *  the caller builds the advanced report with whatever is there. */
+export async function freshAdvancedParts(sessionId: string, sheetId: string,
+  opts: { waitMs?: number; onWait?: () => void; sleep?: (ms: number) => Promise<void> } = {}): Promise<AdvancedParts> {
+  const waitMs = opts.waitMs ?? ADVANCED_WAIT_MS;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
+  const started = Date.now();
+  let waited = false;
+  for (;;) {
+    const [{ data: s, error: se }, { data: sh, error: she }] = await Promise.all([
+      supabase.from("check_sessions").select("solutions,solutions_status").eq("id", sessionId).maybeSingle(),
+      supabase.from("check_sheets").select("advice,advice_status").eq("id", sheetId).maybeSingle(),
+    ]);
+    if (se || she) throw new Error(humanError(se || she));
+    const parts: AdvancedParts = {
+      solutions: (s?.solutions as Record<string, unknown> | null) ?? null,
+      solutions_status: (s?.solutions_status as SolutionsStatus) ?? "none",
+      advice: (sh?.advice as Record<string, unknown> | null) ?? null,
+      advice_status: (sh?.advice_status as AdviceStatus) ?? "none",
+    };
+    const pending = parts.advice_status === "building" || parts.solutions_status === "building";
+    if (!pending || Date.now() - started >= waitMs) return parts;
+    if (!waited) { waited = true; opts.onWait?.(); }
+    await sleep(ADVANCED_POLL_MS);
+  }
+}

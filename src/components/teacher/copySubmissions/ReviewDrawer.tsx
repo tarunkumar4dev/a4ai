@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Download, FileText, PenLine } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { AiQuestionList, effectiveTotal } from "@/components/checker/AiGradeBreakdown";
+import { AiQuestionList, CopyReliabilitySummary, effectiveTotal } from "@/components/checker/AiGradeBreakdown";
 import { buildMarkedCopyPdf, downloadMarkedCopy } from "@/components/checker/markedCopyExport";
 import type { CheckSession, CheckSheet } from "@/components/checker/copyCheckerApi";
 import { supabase } from "@/lib/supabaseClient";
@@ -185,6 +185,7 @@ export default function ReviewDrawer({ attempt, student, onClose, onChanged }: {
                 {!r ? <p className="text-sm text-muted-foreground">No AI result yet.</p> : (
                   <>
                     {r.overall_remarks && <p className="rounded-lg bg-muted p-2 text-sm">{r.overall_remarks}</p>}
+                    <CopyReliabilitySummary r={r.reliability} />
                     <AiQuestionList questions={r.graded_questions || []}
                       onOverride={["checked", "approved"].includes(sheet?.status || "") ? onOverride : undefined} />
                     <div className="flex flex-wrap gap-2">
