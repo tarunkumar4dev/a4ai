@@ -19,7 +19,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { AiQuestionList, AdviceSummary, CopyReliabilitySummary, QuestionAdvice, type Advice, type GradedQuestion, type Solutions } from "./AiGradeBreakdown";
 import {
   compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession,
-  requestRubric, sessionJobs, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession, freshAdvancedParts,
+  requestRubric, sessionJobs, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
   countedTotal,
@@ -244,6 +244,21 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       toast.error(humanError(e));
     }
   }, [refresh]);
+
+  /** "This paper is out of N marks": saved on the scheme, which is rebuilt to add up to N. */
+  const [totalFix, setTotalFix] = useState("");
+  async function fixPaperTotal() {
+    const n = Number(totalFix);
+    if (!session?.rubric || !Number.isFinite(n) || n <= 0 || n > 1000) return;
+    try {
+      await setPaperTotal(sessionId, session.rubric, n);
+      setTotalFix("");
+      await retryRubric();
+      toast.success(`Rebuilding the marking scheme for ${n} marks. Copies already checked keep their marks — check them again to use it.`);
+    } catch (e) {
+      toast.error(humanError(e, "Could not save the total"));
+    }
+  }
 
   async function retryRubric() {
     setRubricBusy(true);
@@ -574,6 +589,22 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           <span className="ck-chip ck-chip--green">{countedTotal(session.rubric!)} marks</span>
         </div>
         {session.rubric!.marks_mismatch && <p className="mt-2.5 flex items-start gap-1.5 text-xs leading-5 text-amber-800"><AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> {session.rubric!.marks_mismatch}</p>}
+        {session.source === "upload" && (!session.rubric!.stated_max_marks || session.rubric!.marks_mismatch) && (
+          <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+            <p className="text-xs leading-5 text-amber-900">
+              {session.rubric!.stated_max_marks
+                ? "Fix the marks: enter the paper's total and the scheme is rebuilt to match it."
+                : `The paper doesn't show its total marks, so the AI estimated ${countedTotal(session.rubric!)}. Is the paper out of a different total?`}
+            </p>
+            <div className="mt-2 flex gap-2">
+              <input inputMode="decimal" value={totalFix} onChange={e => setTotalFix(e.target.value.replace(/[^0-9.]/g, ""))}
+                placeholder="e.g. 35" aria-label="Total marks of the paper" className="ck-input min-h-[40px] w-24 text-sm"
+                onKeyDown={e => e.key === "Enter" && fixPaperTotal()} />
+              <button onClick={fixPaperTotal} disabled={rubricBusy || !(Number(totalFix) > 0)}
+                className="ck-btn ck-btn-secondary min-h-[40px] flex-1 px-3 text-[13px]">Rebuild for this total</button>
+            </div>
+          </div>
+        )}
         {schemeQuestions.some(q => q.scheme_source === "estimated") && (
           <p className="mt-2.5 flex items-start gap-1.5 text-xs leading-5 text-amber-800"><AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> Some marks splits were estimated by AI (orange) — open the scheme to check them.</p>
         )}

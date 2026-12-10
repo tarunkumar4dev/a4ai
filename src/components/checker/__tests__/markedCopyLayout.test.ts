@@ -96,6 +96,26 @@ describe("marks on the page (2-page fixture copy)", () => {
     expect(notes).toHaveLength(0);
   });
 
+  it("the remark is written ON the answer, under its last line, from the answer's left edge — not in a side column", () => {
+    const q2 = onPage(0).find(q => q.q_no === "2")!;
+    const end = q2.prefY + 400;
+    const g = grid((x, y) => x >= 90 && x < 700 && y >= q2.prefY && y < end);
+    const p = layoutOnPage(onPage(0), { ...OPTS, grid: g }).placed.find(x => x.q_no === "2")!;
+    expect(p.block).not.toBeNull();
+    expect(p.block!.y).toBeGreaterThanOrEqual(end);
+    expect(p.block!.y).toBeLessThanOrEqual(end + 40);
+    expect(p.block!.x).toBeLessThanOrEqual(100);               // starts where the answer starts, not at the right
+    expect(p.block!.ink).toBe(0);
+  });
+
+  it("an answer that runs to the page bottom: the remark goes to the notes, never beside the writing", () => {
+    const q2 = onPage(0).find(q => q.q_no === "2")!;
+    const g = grid((x, y) => x >= 90 && x < 700 && y >= q2.prefY);
+    const { placed, notes } = layoutOnPage(onPage(0), { ...OPTS, grid: g });
+    expect(placed.find(x => x.q_no === "2")!.block).toBeNull();
+    expect(notes.map(n => n.q_no)).toContain("2");
+  });
+
   it("the red pen avoids the student's writing", () => {
     const g = grid((x) => x < 800);
     const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: g });
@@ -180,9 +200,10 @@ describe("answer regions (advanced report crops)", () => {
         expect(got[i].bottom).toBeCloseTo(b, 6);
       });
     };
-    near(r[0], [[0, 0.065, 0.295]]);                        // Q1: 80 → stops just above Q2 at 300
-    near(r[1], [[0, 0.285, 1], [1, 0, 0.115]]);             // Q2 → stops just above Q8 on p.2
-    near(r[6], [[1, 0.915, 1]]);                            // last answer: to the page end
+    // tops start ~2 ruled lines above y_start (the AI's estimate often lands a line or two low)
+    near(r[0], [[0, 0.045, 0.295]]);                        // Q1: 80 → stops just above Q2 at 300
+    near(r[1], [[0, 0.265, 1], [1, 0, 0.115]]);             // Q2 → stops just above Q8 on p.2
+    near(r[6], [[1, 0.895, 1]]);                            // last answer: to the page end
   });
 
   it("inkRowRuns groups written rows; stray dots don't count", () => {

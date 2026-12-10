@@ -2,9 +2,10 @@
 // Where the red pen writes on a marked copy — pure functions (no canvas), so they can be tested with a fixture copy.
 // Rule (like a teacher checking in school): the circled marks of every answer are written AT the question's number
 // (page_index + y_start; margin or just above the "Ans 3)" label, found with an ink map of the page so the red pen
-// avoids the student's words), with a big tick / cross across the answer itself. The comment goes beside the marks only where the paper is
-// blank; otherwise the marks get a numbered marker (①, ②) and the comment is written in full under the page
-// ("Teacher's notes", a white band added below the image). Nothing is cut short.
+// avoids the student's words), with a big tick / cross across the answer itself. The remark is written ON the answer,
+// right under its last written line (never in a side column); where the answer runs straight into the next one, the
+// marks get a numbered marker (①, ②) and the remark is written in full under the page ("Teacher's notes", a white
+// band added below the image). Nothing is cut short.
 
 import { effectiveMarks } from "./AiGradeBreakdown";
 import type { GradedQuestion } from "./AiGradeBreakdown";
@@ -189,12 +190,42 @@ export function teacherSpot(g: InkGrid, w: number, h: number, o: {
   return best;
 }
 
+/**
+ * Where the teacher's remark goes: on blank paper right under the answer's last written line, starting at the
+ * answer's own left edge (and before the next answer starts) — the way a teacher writes a remark at the end of an
+ * answer. Tries the normal width, then the full width from the answer's edge (fewer, longer lines). null when the
+ * answer runs straight into the next one or to the page bottom: the remark then goes to the notes under the page.
+ */
+export function answerEndSpot(g: InkGrid, fit: (width: number) => { lines: string[]; subLines: number; h: number }, o: {
+  startY: number; endY: number; pageW: number; pad: number; taken: Rect[]; maxInk: number; blockWidth: number;
+}): (Rect & { ink: number; lines: string[]; subLines: number }) | null {
+  // no ink found (faint pencil the map missed): just under the answer's start line
+  const last = inkBottomAt(g, o.startY + 1, o.endY - 2) ?? o.startY + g.cell;
+  const left = Math.max(o.pad, inkLeftAt(g, o.startY, last) ?? o.pad);
+  // a remark under an answer reads best as one or two long lines; the narrow block only when that doesn't fit
+  const widths = [Math.min(o.pageW - o.pad - left, o.pageW * 0.75), o.blockWidth].filter((w, i, a) => w >= 160 && a.indexOf(w) === i);
+  for (const width of widths) {
+    const t = fit(width);
+    const y = last + Math.max(6, g.cell);
+    if (y + t.h > o.endY - 4) continue;
+    const step = Math.max(g.cell, width / 8);
+    for (let x = left; x + width <= o.pageW - o.pad + 1e-6; x += step) {
+      const r = { x, y, w: width, h: t.h };
+      if (o.taken.some(tk => overlaps(r, tk, 6))) continue;
+      const ink = inkIn(g, r);
+      if (ink <= o.maxInk) return { ...r, ink, lines: t.lines, subLines: t.subLines };
+      break;                                   // writing right under the answer: moving sideways would be "the side"
+    }
+  }
+  return null;
+}
+
 /** The big tick / cross a teacher draws across the answer itself (a see-through pen stroke, no backing). */
 function strokeSpot(g: InkGrid, startY: number, endY: number, chipH: number, pageW: number, taken: Rect[]): Rect | null {
   const top = startY + chipH * 0.5;
   // over the writing, not the blank paper after it: stop at the answer's last inked row
   const last = inkBottomAt(g, top, endY);
-  const bottom = Math.min(endY - chipH * 0.15, last == null ? endY : last + chipH * 0.3);
+  const bottom = Math.min(endY - chipH * 0.15, last == null ? endY : last);   // the remark goes right below
   const size = Math.min((bottom - top) * 0.85, pageW * 0.13);
   if (size < chipH * 1.1) return null;                    // a one-line answer: the small tick by the marks is enough
   const y = top + (bottom - top - size) / 2;
@@ -272,17 +303,17 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
     let block: OnPage["block"] = null;
     const body = [sub, comment].filter(Boolean) as string[];
     if (body.length) {
-      const subL = sub ? wrapText(sub, o.blockWidth, o.measure, o.fonts.sub) : [];
-      const comL = comment ? wrapText(comment, o.blockWidth, o.measure, o.fonts.comment) : [];
-      const lines = [...subL, ...comL];
-      const subLines = subL.length;
-      const h = subLines * o.fonts.subH + comL.length * o.fonts.commentH;
-      const spot = findSpot(o.grid, o.blockWidth, h, {
-        anchorY: chip.y + chip.h, minY: chip.y, maxY: Math.min(o.bottom, Math.max(nextY, chip.y + chip.h) + near),
-        minX: o.pageW * 0.25, pageW: o.pageW, pad: o.pad, taken,
+      const fit = (width: number) => {
+        const subL = sub ? wrapText(sub, width, o.measure, o.fonts.sub) : [];
+        const comL = comment ? wrapText(comment, width, o.measure, o.fonts.comment) : [];
+        return { lines: [...subL, ...comL], subLines: subL.length, h: subL.length * o.fonts.subH + comL.length * o.fonts.commentH };
+      };
+      // on the answer, like a teacher: right under the last line the student wrote — never in a side column
+      const spot = answerEndSpot(o.grid, fit, {
+        startY: q.prefY, endY: Math.min(o.bottom, nextY), pageW: o.pageW, pad: o.pad, taken, maxInk, blockWidth: o.blockWidth,
       });
-      if (spot && spot.ink <= maxInk) {
-        block = { ...spot, lines, subLines };
+      if (spot) {
+        block = spot;
         taken.push(spot);
       } else {
         n += 1;
@@ -328,7 +359,9 @@ export function answerRegions(questions: GradedQuestion[], pageCount: number): S
     // a little air above (the question number); stop just before the next answer's number, so a one-line
     // answer doesn't drag in the next one; still at least about two ruled lines tall
     return out.map(s => {
-      const top = Math.max(0, s.top - 0.015);
+      // ~2 ruled lines of air above: the AI's y_start often lands a line or two low on a dense page, and the
+      // answer's own first line (with its number) must never be cut off the top
+      const top = Math.max(0, s.top - 0.035);
       const bottom = Math.min(1, Math.max(s.bottom < 1 ? s.bottom - 0.005 : 1, top + 0.045));
       return { page: s.page, top, bottom };
     });

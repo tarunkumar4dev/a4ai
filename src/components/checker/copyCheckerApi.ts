@@ -20,10 +20,38 @@ export interface RubricPoint { id: string; text: string; expected: string; marks
 export interface RubricQuestion {
   q_no: string; question_text: string; marks: number; answer_type?: string;
   scheme_source?: "key" | "estimated" | "adjusted"; or_group?: string | null;
+  /** mcq: the key's option letter ("b") */
+  correct_option?: string;
   points: RubricPoint[];
   subparts: { sub_id: string; text: string; marks: number; points: RubricPoint[] }[];
 }
-export interface Rubric { questions: RubricQuestion[]; total_marks: number; total_questions: number; marks_mismatch?: string; stated_max_marks?: number }
+export interface Rubric {
+  questions: RubricQuestion[]; total_marks: number; total_questions: number; marks_mismatch?: string; stated_max_marks?: number;
+  /** the paper's total as the teacher typed it; the scheme is built to add up to it */
+  teacher_total?: number;
+}
+
+/** Saves the paper's real total on the scheme; a rebuild (requestRubric force) then makes the marks add up to it. */
+export async function setPaperTotal(sessionId: string, rubric: Rubric, total: number): Promise<void> {
+  const { error } = await supabase.from("check_sessions").update({ rubric: { ...rubric, teacher_total: total } }).eq("id", sessionId);
+  if (error) throw new Error(humanError(error));
+}
+
+/** Q16 (i)/(ii)/(iii)/(iv) wrongly stored as "OR" choices by older schemes (mirrors backend repair_roman_subparts):
+ *  all parts count. Returns the question's marks with that undone. */
+function questionMarks(q: RubricQuestion): number {
+  const subs = (q.subparts || []) as (RubricQuestion["subparts"][number] & { or_group?: string | null })[];
+  const roman = (g: string) => /^[ivx]+$/i.test(g.replace(q.q_no, "").replace(/^\d+/, "").replace(/[\s().[\]-]/g, ""));
+  if (!subs.some(s => s.or_group && roman(String(s.or_group)))) return q.marks;
+  const groups = new Map<string, number>();
+  let t = 0;
+  for (const s of subs) {
+    if (s.or_group && !roman(String(s.or_group))) groups.set(s.or_group, Math.max(groups.get(s.or_group) ?? 0, s.marks));
+    else t += s.marks;
+  }
+  for (const v of groups.values()) t += v;
+  return t;
+}
 
 /** Detect OR alternatives the AI didn't tag and assign or_group (mirrors backend _auto_or_groups). */
 function autoOrGroups(questions: RubricQuestion[]): void {
@@ -55,10 +83,11 @@ export function countedTotal(rubric: Rubric): number {
   let total = 0;
   const groups = new Map<string, number>();
   for (const q of rubric.questions) {
+    const m = questionMarks(q);
     if (q.or_group) {
-      groups.set(q.or_group, Math.max(groups.get(q.or_group) ?? 0, q.marks));
+      groups.set(q.or_group, Math.max(groups.get(q.or_group) ?? 0, m));
     } else {
-      total += q.marks;
+      total += m;
     }
   }
   for (const v of groups.values()) total += v;
