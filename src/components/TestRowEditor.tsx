@@ -50,7 +50,8 @@ interface ChapterGroup {
   book: string;
   chapter_type: string;
   label: string;
-  chapters: { name: string; order: number | null }[];
+  // topics / hasNcertText: sent for a class + subject the backend has the official CBSE syllabus for
+  chapters: { name: string; order: number | null; topics?: string[]; hasNcertText?: boolean }[];
 }
 
 interface RowProps {
@@ -75,19 +76,20 @@ interface FormValues {
 // API base: backendUrl() in src/lib/apiBase.ts (also covers the LAN dev host on :8000).
 
 // ==================== MOCK FALLBACK ====================
+// Used only when the backend cannot be reached. Science = the 13 chapters of the CBSE 2026-27 Class 10 syllabus,
+// named as the backend names them (app/services/cbse_syllabus.py).
 const MOCK_CHAPTERS: Record<string, string[]> = {
   Science: [
     "Chemical Reactions and Equations",
-    "Acids Bases and Salts",
+    "Acids, Bases and Salts",
     "Metals and Non-metals",
-    "Carbon and Its Compounds",
-    "Periodic Classification",
+    "Carbon and its Compounds",
     "Life Processes",
     "Control and Coordination",
-    "How do Organisms Reproduce",
-    "Heredity and Evolution",
-    "Light Reflection and Refraction",
-    "Human Eye and Colorful World",
+    "How do Organisms Reproduce?",
+    "Heredity",
+    "Light - Reflection and Refraction",
+    "The Human Eye and the Colourful World",
     "Electricity",
     "Magnetic Effects of Electric Current",
     "Our Environment",
@@ -163,6 +165,10 @@ function useChapters(classLevel: string, subject: string) {
         flat.forEach((ch) => {
           if (COMMON_SUBTOPICS[ch]) sMap[ch] = COMMON_SUBTOPICS[ch];
         });
+        // The backend's syllabus topics (official CBSE wording) win over the local list.
+        groups?.forEach((g) => g.chapters.forEach((c) => {
+          if (c.topics?.length) sMap[c.name] = c.topics;
+        }));
         setSubtopicsMap(sMap);
       })
       .catch((err: Error) => {
@@ -241,19 +247,20 @@ const COMMON_SUBTOPICS: Record<string, string[]> = {
   
   // ─────────── Class X Science ───────────
   "Chemical Reactions and Equations": ["Chemical reactions", "Balanced chemical equations", "Types of reactions", "Oxidation and reduction", "Corrosion and rancidity"],
-  "Acids Bases and Salts": ["Properties of acids and bases", "pH scale", "Common salts", "Uses of acids, bases and salts"],
-  "Metals and Non-metals": ["Physical and chemical properties", "Reactivity series", "Extraction of metals", "Corrosion and prevention"],
-  "Carbon and Its Compounds": ["Covalent bonding", "Homologous series", "Functional groups", "Ethanol and ethanoic acid", "Soaps and detergents"],
-  "Periodic Classification": ["Mendeleev's table", "Modern periodic table", "Trends in periodic table"],
-  "Light Reflection and Refraction": ["Reflection by mirrors", "Refraction", "Lenses", "Power of lens"],
-  "Human Eye and Colorful World": ["Structure of eye", "Defects of vision", "Dispersion and scattering of light"],
-  "Electricity": ["Electric current", "Ohm's law", "Resistance", "Electric power"],
-  "Magnetic Effects of Electric Current": ["Magnetic field", "Electric motor", "Electromagnetic induction", "Generator"],
+  // Fallback only: the backend sends the official CBSE 2026-27 topics for each chapter. Topics CBSE does not
+  // assess (electric motor, electromagnetic induction, generator, evolution, periodic classification) are left out.
+  "Acids, Bases and Salts": ["Properties of acids and bases", "Indicators", "pH scale and its importance", "Sodium hydroxide, bleaching powder, baking soda, washing soda, plaster of Paris"],
+  "Metals and Non-metals": ["Physical and chemical properties", "Reactivity series", "Ionic compounds", "Basic metallurgical processes", "Corrosion and prevention"],
+  "Carbon and its Compounds": ["Covalent bonding", "Versatile nature of carbon", "Homologous series", "Nomenclature and functional groups", "Chemical properties of carbon compounds", "Ethanol and ethanoic acid", "Soaps and detergents"],
+  "Light - Reflection and Refraction": ["Spherical mirrors and mirror formula", "Refraction and refractive index", "Spherical lenses and lens formula", "Power of a lens"],
+  "The Human Eye and the Colourful World": ["Human eye and defects of vision", "Refraction through a prism", "Dispersion of light", "Scattering of light"],
+  "Electricity": ["Electric current and potential difference", "Ohm's law", "Resistance and resistivity", "Resistors in series and parallel", "Heating effect of current", "Electric power"],
+  "Magnetic Effects of Electric Current": ["Magnetic field and field lines", "Field due to a current-carrying conductor and solenoid", "Force on a current-carrying conductor", "Fleming's left-hand rule", "AC and DC", "Domestic electric circuits"],
   "Life Processes": ["Nutrition", "Respiration", "Transportation", "Excretion"],
-  "Control and Coordination": ["Nervous system", "Hormonal coordination", "Endocrine glands"],
-  "How do Organisms Reproduce": ["Asexual reproduction", "Sexual reproduction", "Reproductive health"],
-  "Heredity and Evolution": ["Mendel's experiments", "Inheritance of traits", "Evolution and speciation"],
-  "Our Environment": ["Ecosystem", "Food chains", "Energy flow", "Pollution"],
+  "Control and Coordination": ["Tropic movements in plants", "Plant hormones", "Nervous system", "Reflex action", "Animal hormones"],
+  "How do Organisms Reproduce?": ["Asexual reproduction", "Sexual reproduction in plants", "Sexual reproduction in humans", "Reproductive health"],
+  "Heredity": ["Mendel's contribution", "Inheritance of traits", "Sex determination"],
+  "Our Environment": ["Ecosystem", "Food chains and webs", "Ozone depletion", "Waste management", "Biodegradable and non-biodegradable substances"],
 
   // ─────────── Class X Maths ───────────
   "Real Numbers": ["Euclid's division", "Fundamental theorem", "Irrational numbers", "Decimal expansions"],
