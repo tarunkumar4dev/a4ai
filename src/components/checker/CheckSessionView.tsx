@@ -16,10 +16,10 @@ import { AlertTriangle, ArrowLeft, Trash2, BarChart3, Camera, Check, CheckCircle
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
-import { AiQuestionList, AdviceSummary, QuestionAdvice, type Advice, type GradedQuestion, type Solutions } from "./AiGradeBreakdown";
+import { AiQuestionList, AdviceSummary, CopyReliabilitySummary, QuestionAdvice, type Advice, type GradedQuestion, type Solutions } from "./AiGradeBreakdown";
 import {
   compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession,
-  requestRubric, sessionJobs, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession,
+  requestRubric, sessionJobs, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession, freshAdvancedParts,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
   countedTotal,
@@ -169,26 +169,47 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const sheetsRef = useRef<CheckSheet[]>([]);
   useEffect(() => { sheetsRef.current = sheets; }, [sheets]);
   const refresh = useCallback(async () => {
-    const schemePending = sessionRef.current?.rubric_status !== "ready";
+    const cur = sessionRef.current;
+    const advanced = cur?.report_level === "advanced";
+    const schemePending = cur?.rubric_status !== "ready";
+    // Advanced: the model answers (once per check) and each copy's advice arrive AFTER the marks. Without
+    // re-reading them here the copy in memory has none, and its download used to fall back to the simple copy.
+    const solutionsPending = advanced && cur?.solutions_status !== "ready" && cur?.solutions_status !== "failed";
     const ids = sheetsRef.current.filter(s => s.status === "checking").map(s => s.id);
-    const [sRes, shRes, j] = await Promise.all([
-      schemePending
-        ? supabase.from("check_sessions").select("rubric,rubric_status,rubric_error,total_marks").eq("id", sessionId).maybeSingle()
+    const adviceIds = advanced
+      ? sheetsRef.current.filter(s => isChecked(s) && s.advice_status === "building").map(s => s.id) : [];
+    const sessionCols = [
+      ...(schemePending ? ["rubric", "rubric_status", "rubric_error", "total_marks"] : []),
+      ...(solutionsPending ? ["solutions", "solutions_status"] : []),
+    ];
+    const [sRes, shRes, adRes, j] = await Promise.all([
+      sessionCols.length
+        ? supabase.from("check_sessions").select(sessionCols.join(",")).eq("id", sessionId).maybeSingle()
         : Promise.resolve({ data: null }),
       ids.length ? supabase.from("check_sheets").select("*").in("id", ids) : Promise.resolve({ data: null }),
+      adviceIds.length ? supabase.from("check_sheets").select("id,advice,advice_status").in("id", adviceIds) : Promise.resolve({ data: null }),
       readJobs(),
     ]);
     if (sRes.data) setSession(prev => prev && { ...prev, ...(sRes.data as Partial<CheckSession>) });
     const fresh = new Map(((shRes.data || []) as CheckSheet[]).map(d => [d.id, d]));
-    // only copies still "checking" here are replaced: a copy open in the camera keeps its local pages
-    setSheets(prev => unstick(prev.map(s => s.status === "checking" && fresh.has(s.id) ? fresh.get(s.id)! : s), j));
+    const advice = new Map(((adRes.data || []) as Pick<CheckSheet, "id" | "advice" | "advice_status">[]).map(d => [d.id, d]));
+    // only copies still "checking" are replaced whole: a copy open in the camera keeps its local pages;
+    // checked copies only get their advice fields
+    setSheets(prev => unstick(prev.map(s => {
+      if (s.status === "checking" && fresh.has(s.id)) return fresh.get(s.id)!;
+      const a = advice.get(s.id);
+      return a ? { ...s, advice: a.advice, advice_status: a.advice_status } : s;
+    }), j));
   }, [sessionId, readJobs]);
 
   /** Copies sent for checking that the server is working on now (not held by the daily limit). */
   const activeWaiting = sheets.filter(s => s.status === "checking" && jobs?.copies.get(s.id)?.state !== "blocked_quota").length;
   const anyChecking = sheets.some(s => s.status === "checking");
   const schemeBuilding = session?.rubric_status === "building";
-  const pollEvery = activeWaiting > 0 || schemeBuilding ? POLL_MS : anyChecking ? POLL_SLOW_MS : null;
+  /** Advanced check: model answers / a copy's personal fixes are still being prepared after its marks. */
+  const advancedPending = session?.report_level === "advanced" && (
+    session.solutions_status === "building" || sheets.some(s => isChecked(s) && s.advice_status === "building"));
+  const pollEvery = activeWaiting > 0 || schemeBuilding || advancedPending ? POLL_MS : anyChecking ? POLL_SLOW_MS : null;
   useEffect(() => {
     if (!pollEvery) return;
     const tick = () => { if (!document.hidden) void refresh(); };
@@ -365,13 +386,19 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** The checked copy with the AI's ticks, marks and comments on each page, as a PDF. */
   async function downloadChecked(s: CheckSheet) {
     if (!session) return;
-    const sol = (session.solutions as Solutions | null) ?? null;
-    const adv = (s.advice as Advice | null) ?? null;
-    const isAdvanced = session.report_level === "advanced" && (sol || adv);
+    // An advanced check ALWAYS gives the advanced report (never silently the simple copy): its parts are read
+    // fresh from the server, waiting a little while the AI is still preparing them.
+    const isAdvanced = session.report_level === "advanced";
     const t = toast.loading(isAdvanced ? `Preparing ${nameOf(s)}'s advanced report…` : `Preparing ${nameOf(s)}'s checked copy…`);
     try {
       if (isAdvanced) {
-        await downloadAdvancedReport(session, s, sol, adv, { urls: {}, blind });
+        const parts = await freshAdvancedParts(session.id, s.id, {
+          onWait: () => toast.loading(`AI is still analysing ${nameOf(s)}'s answers — about a minute…`, { id: t }),
+        });
+        patchSheet(s.id, { advice: parts.advice, advice_status: parts.advice_status });
+        setSession(prev => prev && { ...prev, solutions: parts.solutions, solutions_status: parts.solutions_status });
+        await downloadAdvancedReport(session, s, (parts.solutions as unknown as Solutions | null) ?? null,
+          (parts.advice as unknown as Advice | null) ?? null, { urls: {}, blind });
       } else {
         await downloadMarkedCopy(session, s, { urls: {}, blind });
       }
@@ -401,7 +428,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     const done = isChecked(s) && !!s.ai_result;
     return [
       done && markedCopyPages(s).length > 0 && {
-        label: session?.report_level === "advanced" && (session.solutions || s.advice) ? "Download advanced report" : "Download checked copy",
+        label: session?.report_level === "advanced" ? "Download advanced report" : "Download checked copy",
         icon: Download, onSelect: () => void downloadChecked(s),
       },
       done && { label: graceOf(s) ? `Change grace marks (+${graceOf(s)})` : "Give grace marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
@@ -1161,8 +1188,15 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   async function downloadMarked() {
     setDownloadBusy(true);
     try {
-      if (session.report_level === "advanced" && (sessionSolutions || sheetAdvice)) {
-        await downloadAdvancedReport(session, sheet, sessionSolutions, sheetAdvice, { urls, blind });
+      if (session.report_level === "advanced") {   // never the simple copy for an advanced check (see downloadChecked)
+        let t: string | number | undefined;
+        const parts = await freshAdvancedParts(session.id, sheet.id, {
+          onWait: () => { t = toast.loading("AI is still analysing the answers — about a minute…"); },
+        });
+        if (t !== undefined) toast.dismiss(t);
+        onChange({ advice: parts.advice, advice_status: parts.advice_status });
+        await downloadAdvancedReport(session, sheet, (parts.solutions as unknown as Solutions | null) ?? null,
+          (parts.advice as unknown as Advice | null) ?? null, { urls, blind });
       } else {
         await downloadMarkedCopy(session, sheet, { urls, blind });
       }
@@ -1232,8 +1266,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   const grace = graceOf(sheet);
   const maxMarks = (session.rubric ? countedTotal(session.rubric) : null) ?? (Number(sheet.max_marks ?? r?.max_marks ?? 0) || null);
   const pct = percentOf(sheet, maxMarks);
-  const sessionSolutions = (session.solutions as Solutions | null) ?? null;
-  const sheetAdvice = (sheet.advice as Advice | null) ?? null;
+  const sessionSolutions = (session.solutions as unknown as Solutions | null) ?? null;
+  const sheetAdvice = (sheet.advice as unknown as Advice | null) ?? null;
 
   // Keyboard: Esc closes the page viewer, then the copy; ← / → turn pages in the viewer.
   useEffect(() => {
@@ -1430,6 +1464,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
               )}
               {sheetAdvice && <AdviceSummary advice={sheetAdvice} />}
               <div className="ck-panel overflow-hidden rounded-2xl">
+                {r.reliability && <div className="border-b border-gray-100 px-3 py-2.5 sm:px-6"><CopyReliabilitySummary r={r.reliability} /></div>}
                 <AiQuestionList questions={r.graded_questions || []} />
               </div>
               {(sessionSolutions || sheetAdvice) && (
@@ -1438,7 +1473,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
               {markedCopyPages(sheet).length > 0 && (
                 <button onClick={downloadMarked} disabled={downloadBusy}
                   className={`ck-btn ck-btn-secondary min-h-[48px] w-full rounded-2xl text-sm ${downloadBusy ? "cursor-progress" : ""}`}>
-                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : session.report_level === "advanced" && (sessionSolutions || sheetAdvice) ? "Download advanced report" : "Download checked copy"}
+                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : session.report_level === "advanced" ? "Download advanced report" : "Download checked copy"}
                 </button>
               )}
             </>

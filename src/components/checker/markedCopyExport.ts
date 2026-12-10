@@ -88,10 +88,10 @@ function inkGridOf(img: HTMLImageElement, cell: number): InkGrid {
 }
 
 /** A teacher's tick / half tick / cross, drawn as pen strokes in a box of height h. */
-function drawTick(ctx: CanvasRenderingContext2D, tick: Tick, x: number, y: number, h: number, s: number) {
+function drawTick(ctx: CanvasRenderingContext2D, tick: Tick, x: number, y: number, h: number, s: number, width = 5) {
   if (tick === "none") return;
   ctx.save();
-  ctx.strokeStyle = RED; ctx.lineWidth = 5 * s; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.strokeStyle = RED; ctx.lineWidth = width * s; ctx.lineCap = "round"; ctx.lineJoin = "round";
   ctx.beginPath();
   if (tick === "zero") {
     const m = h * 0.22, w = h * 0.62;
@@ -198,10 +198,17 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
 
   for (const p of layout.placed) {
     const c = p.chip;
+    if (p.stroke) {
+      // the big tick / cross across the answer, see-through like real red ink
+      ctx.save();
+      ctx.globalAlpha = 0.85;
+      drawTick(ctx, p.tick, p.stroke.x, p.stroke.y, p.stroke.h, s, 7);
+      ctx.restore();
+    }
     if (c.ink > 0.02) whiteBacking(ctx, c, s);
-    drawTick(ctx, p.tick, c.x, c.y + 6 * s, c.h - 12 * s, s);
+    if (!p.stroke) drawTick(ctx, p.tick, c.x, c.y + 6 * s, c.h - 12 * s, s);
     ctx.font = fonts.marks; ctx.fillStyle = RED;
-    const tx = c.x + tickW + 16 * s;
+    const tx = c.x + (p.stroke ? 18 * s : tickW + 16 * s);
     const [marks, ...rest] = p.text.split(" ");
     ctx.fillText(marks, tx, c.y + 6 * s);
     // circle the marks, like a teacher does; the note marker (①) sits just outside the circle
