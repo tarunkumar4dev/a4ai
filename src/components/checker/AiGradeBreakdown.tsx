@@ -327,8 +327,36 @@ export function PointList({ points }: { points: PointGrade[] }) {
 export interface SolutionLeaf { solution: string; marks: number }
 export interface Solutions { by_leaf: Record<string, SolutionLeaf>; language?: string; missing?: string[] }
 
-export interface AdviceLeaf { fixes: string[]; encouragement: string }
-export interface Advice { by_leaf: Record<string, AdviceLeaf>; strengths: string[]; focus: string[] }
+export type ErrorType = "conceptual" | "calculation" | "incomplete" | "keyword_missing" | "presentation"
+  | "misread_question" | "not_attempted" | "none" | "other";
+export type StepStatus = "correct" | "partial" | "missing" | "wrong";
+export interface AdviceStep { step: string; status: StepStatus; note: string }
+/** v2 fields (concept, error_type, steps) are absent on advice made before the intelligent-grader layer. */
+export interface AdviceLeaf { fixes: string[]; encouragement: string; concept?: string; error_type?: ErrorType | ""; steps?: AdviceStep[] }
+export interface ConceptMastery { concept: string; got: number; max: number; pct: number; level: "strong" | "developing" | "weak"; questions: string[] }
+export interface Advice {
+  by_leaf: Record<string, AdviceLeaf>; strengths: string[]; focus: string[];
+  version?: number;
+  study_plan?: { task: string; why: string }[];
+  teacher_note?: string;
+  /** computed by the backend from the saved marks (not the LLM) */
+  error_profile?: Partial<Record<ErrorType, { count: number; marks_lost: number }>>;
+  concept_mastery?: ConceptMastery[];
+  marks_lost?: number;
+  recoverable_marks?: number;
+}
+
+export const ERROR_LABEL: Record<ErrorType, string> = {
+  conceptual: "Concept not clear", calculation: "Calculation slip", incomplete: "Incomplete answer",
+  keyword_missing: "Key term missing", presentation: "Presentation / units", misread_question: "Misread question",
+  not_attempted: "Not attempted", none: "Full marks", other: "Other",
+};
+export const STEP_LABEL: Record<StepStatus, string> = { correct: "Correct", partial: "Partly", missing: "Missing", wrong: "Wrong" };
+const STEP_CLS: Record<StepStatus, string> = {
+  correct: "text-emerald-600 dark:text-emerald-400", partial: "text-amber-600 dark:text-amber-400",
+  missing: "text-gray-500 dark:text-gray-400", wrong: "text-red-600 dark:text-red-400",
+};
+const STEP_ICON: Record<StepStatus, string> = { correct: "✓", partial: "◐", missing: "○", wrong: "✗" };
 
 export function QuestionAdvice({ qNo, subIds, solutions, advice }: {
   qNo: string; subIds?: string[];
@@ -337,10 +365,37 @@ export function QuestionAdvice({ qNo, subIds, solutions, advice }: {
   const leaves = subIds?.length ? subIds : [qNo];
   const hasSol = solutions && leaves.some(k => solutions.by_leaf[k]?.solution);
   const hasAdv = advice && leaves.some(k => (advice.by_leaf[k]?.fixes?.length || advice.by_leaf[k]?.encouragement));
-  if (!hasSol && !hasAdv) return null;
+  const analysed = advice ? leaves.filter(k => advice.by_leaf[k]?.steps?.length || (advice.by_leaf[k]?.error_type && advice.by_leaf[k]?.error_type !== "none")) : [];
+  if (!hasSol && !hasAdv && !analysed.length) return null;
 
   return (
     <div className="mt-3 space-y-2 sm:ml-10">
+      {analysed.map(k => {
+        const a = advice!.by_leaf[k];
+        const et = a.error_type && a.error_type !== "none" ? a.error_type : null;
+        return (
+          <div key={`an-${k}`} className="rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-gray-500">Step-wise analysis{subIds?.length ? ` · ${k}` : ""}</span>
+              {et && <span className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-300">{ERROR_LABEL[et] || et}</span>}
+              {a.concept && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">{a.concept}</span>}
+            </div>
+            {!!a.steps?.length && (
+              <ol className="mt-1.5 space-y-1">
+                {a.steps.map((s, i) => (
+                  <li key={i} className="flex items-start gap-2 text-xs leading-5">
+                    <span className={`w-3 shrink-0 text-center font-bold ${STEP_CLS[s.status]}`} aria-label={STEP_LABEL[s.status]}>{STEP_ICON[s.status]}</span>
+                    <span className="min-w-0 text-gray-800 dark:text-gray-200">
+                      <span className="font-medium">{s.step}</span>
+                      {s.note && <span className="text-gray-500 dark:text-gray-400"> — {s.note}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        );
+      })}
       {hasSol && leaves.map(k => {
         const sol = solutions!.by_leaf[k];
         if (!sol?.solution) return null;
@@ -384,9 +439,49 @@ export function QuestionAdvice({ qNo, subIds, solutions, advice }: {
 }
 
 export function AdviceSummary({ advice }: { advice: Advice }) {
-  if (!advice.strengths?.length && !advice.focus?.length) return null;
+  const profile = Object.entries(advice.error_profile || {}).filter(([, v]) => v && v.marks_lost > 0) as [ErrorType, { count: number; marks_lost: number }][];
+  const mastery = advice.concept_mastery || [];
+  const plan = advice.study_plan || [];
+  if (!advice.strengths?.length && !advice.focus?.length && !profile.length && !mastery.length && !plan.length) return null;
+  const LEVEL_CLS = { strong: "bg-emerald-500", developing: "bg-amber-500", weak: "bg-red-500" } as const;
   return (
     <div className="space-y-3">
+      {(profile.length > 0 || (advice.recoverable_marks ?? 0) > 0) && (
+        <div className="rounded-2xl border border-gray-200 dark:border-gray-800 px-4 py-3.5">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500">Where marks were lost</p>
+          {(advice.recoverable_marks ?? 0) > 0 && (
+            <p className="mt-1 text-[13px] text-gray-800 dark:text-gray-200">
+              <span className="font-bold text-emerald-700 dark:text-emerald-400">{advice.recoverable_marks} marks</span> were lost to careless errors (slips, missing terms, incomplete steps) — the easiest to win back.
+            </p>
+          )}
+          <ul className="mt-1.5 space-y-1">
+            {profile.map(([k, v]) => (
+              <li key={k} className="flex items-center justify-between gap-3 text-[13px] text-gray-800 dark:text-gray-200">
+                <span>{ERROR_LABEL[k] || k} <span className="text-gray-500">· {v.count} {v.count === 1 ? "answer" : "answers"}</span></span>
+                <span className="font-semibold text-red-600 dark:text-red-400">−{v.marks_lost}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {mastery.length > 0 && (
+        <div className="rounded-2xl border border-gray-200 dark:border-gray-800 px-4 py-3.5">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500">Concept mastery</p>
+          <ul className="mt-2 space-y-2">
+            {mastery.map(m => (
+              <li key={m.concept} className="text-[13px]">
+                <div className="flex items-center justify-between gap-3 text-gray-800 dark:text-gray-200">
+                  <span className="min-w-0 truncate">{m.concept} <span className="text-xs text-gray-500">({m.questions.map(q => `Q${q}`).join(", ")})</span></span>
+                  <span className="shrink-0 font-semibold">{m.got}/{m.max}</span>
+                </div>
+                <div className="mt-1 h-1.5 rounded-full bg-gray-100 dark:bg-gray-800">
+                  <div className={`h-1.5 rounded-full ${LEVEL_CLS[m.level]}`} style={{ width: `${Math.max(4, m.pct)}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {advice.strengths.length > 0 && (
         <div className="rounded-2xl border border-emerald-100 dark:border-emerald-900/40 bg-emerald-50/50 dark:bg-emerald-950/20 px-4 py-3.5">
           <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
@@ -414,6 +509,23 @@ export function AdviceSummary({ advice }: { advice: Advice }) {
             ))}
           </ul>
         </div>
+      )}
+      {plan.length > 0 && (
+        <div className="rounded-2xl border border-indigo-100 dark:border-indigo-900/40 bg-indigo-50/50 dark:bg-indigo-950/20 px-4 py-3.5">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-400">
+            <BookOpen size={12} className="shrink-0" aria-hidden="true" /> Study plan for next week
+          </p>
+          <ol className="mt-1.5 list-decimal space-y-1 pl-5">
+            {plan.map((p, i) => (
+              <li key={i} className="text-[13px] leading-5 text-gray-800 dark:text-gray-200">
+                {p.task}{p.why && <span className="text-gray-500 dark:text-gray-400"> — {p.why}</span>}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {advice.teacher_note && (
+        <p className="px-1 text-xs italic leading-5 text-gray-500 dark:text-gray-400">Teacher's view: {advice.teacher_note}</p>
       )}
     </div>
   );

@@ -2,18 +2,35 @@ import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/markedCopy2Page.json";
 import type { GradedQuestion } from "../AiGradeBreakdown";
 import {
-  type LayoutFonts, type Measure, layoutMargin, questionComment, reviewFlags, subpartLine, summaryRows, wrapText,
+  type InkGrid, type LayoutFonts, type Measure, type Rect, answerRegions, chipText, findSpot, inkGridFromLuma, inkIn, inkRowRuns, answerInkExtent,
+  layoutOnPage, questionComment, reviewFlags, subpartLine, summaryRows, tickOf, wrapText,
 } from "../markedCopyLayout";
 
 // 10 px per character: deterministic stand-in for canvas measureText
 const measure: Measure = t => t.length * 10;
 const FONTS: LayoutFonts = { marks: "m", sub: "s", comment: "c", marksH: 40, subH: 24, commentH: 28 };
+const W = 1240;
 const H = fixture.page_height;
+const CELL = 10;
 const qs = fixture.graded_questions as unknown as GradedQuestion[];
 const onPage = (i: number) => qs.filter(q => q.page_index === i).map(q => ({ ...q, prefY: ((q.y_start ?? 500) / 1000) * H }));
-const OPTS = { width: 310, top: 16, bottom: H - 40, gap: 12, fonts: FONTS, measure };
 
-describe("red-pen layout on a 2-page fixture copy", () => {
+/** A page grid: blank, with ink wherever `inked(x, y)` (page px) is true. */
+function grid(inked: (x: number, y: number) => boolean = () => false): InkGrid {
+  const cols = Math.ceil(W / CELL), rows = Math.ceil(H / CELL);
+  const ink = new Uint8Array(cols * rows);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) ink[r * cols + c] = inked(c * CELL, r * CELL) ? 1 : 0;
+  return { cols, rows, cell: CELL, ink };
+}
+const OPTS = {
+  pageW: W, pageH: H, top: 6, bottom: H - 6, pad: 18, blockWidth: 400, fonts: FONTS, measure,
+  chipSize: (t: string) => ({ w: measure(t, "m") + 70, h: 50 }),
+};
+const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const boxes = (placed: ReturnType<typeof layoutOnPage>["placed"]) =>
+  placed.flatMap(p => (p.block ? [p.chip, p.block] : [p.chip]));
+
+describe("text helpers", () => {
   it("wraps without dropping a single word", () => {
     const text = questionComment(qs[2])!;
     const lines = wrapText(text, 310, measure, "c");
@@ -26,59 +43,148 @@ describe("red-pen layout on a 2-page fixture copy", () => {
     expect(wrapText("abcdefghij", 40, measure, "c")).toEqual(["abcd", "efgh", "ij"]);
   });
 
-  it("page 2: crowded Q8/Q9/Q10 get markers, full comments go to the notes; nothing truncated", () => {
-    const { placed, notes } = layoutMargin(onPage(1), OPTS);
-    // every question has its marks in the margin
-    expect(placed.map(p => p.q_no)).toEqual(["8", "9", "10", "11", "12"]);
-    // Q8 starts at 210 px, Q9 at 281 px: Q8's 5-line comment can't fit before Q9 → marker + note
-    const q8 = placed.find(p => p.q_no === "8")!;
-    expect(q8.marks).toBe("Q8 2/4 ①");
-    expect(q8.comment).toEqual([]);
-    expect(notes.map(n => [n.marker, n.q_no])).toEqual([["①", "8"], ["②", "9"]]);
-    expect(notes[0].text).toBe(questionComment(qs[2]));
-    expect(notes[1].text).toBe(questionComment(qs[3]));
-    expect(notes.every(n => !n.text.includes("…"))).toBe(true);
-    // Q10 has room below it (Q11 starts far lower): its comment — the teacher's note, not the AI feedback — is
-    // written in full next to the answer
-    const q10 = placed.find(p => p.q_no === "10")!;
-    expect(q10.marks).toBe("Q10 1/3");
-    expect(q10.comment.join(" ")).toBe(questionComment(qs[4]));
-    expect(q10.comment.join(" ")).toMatch(/^Given 1 mark/);
+  it("sub-part marks: (i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6", () => {
+    expect(subpartLine(qs[5])).toBe("(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6");
   });
 
-  it("blocks never overlap each other and stay inside the margin's height", () => {
-    const { placed } = layoutMargin(onPage(1), OPTS);
-    for (let i = 1; i < placed.length; i++) expect(placed[i].y).toBeGreaterThanOrEqual(placed[i - 1].y + placed[i - 1].height);
-    for (const p of placed) expect(p.y + p.height).toBeLessThanOrEqual(OPTS.bottom);
+  it("chip text and tick like a teacher writes them", () => {
+    expect(qs.map(chipText)).toEqual(["2/2", "1/3", "2/4", "3/5", "1/3", "3.5/6", "N.A."]);
+    expect(qs.map(tickOf)).toEqual(["full", "partial", "partial", "partial", "partial", "partial", "none"]);
+  });
+});
+
+describe("ink map", () => {
+  it("a grey phone photo: only real writing is ink, not the paper tone or faint ruled lines", () => {
+    const cols = 10, rows = 10;
+    const luma = new Array(cols * rows).fill(185);      // grey paper
+    for (let c = 0; c < cols; c++) luma[3 * cols + c] = 165;   // faint ruled line
+    luma[55] = 60; luma[56] = 70;                         // pen
+    const g = inkGridFromLuma(luma, cols, rows, 1);
+    expect(Array.from(g.ink).reduce((a, b) => a + b, 0)).toBe(2);
+    expect(g.ink[55]).toBe(1);
   });
 
-  it("a comment with room next to its answer is written there, wrapped to the margin", () => {
-    const { placed, notes } = layoutMargin(onPage(0), OPTS);
+  it("outside the page counts as ink", () => {
+    expect(inkIn(grid(), { x: W - 50, y: 0, w: 100, h: 20 })).toBeGreaterThan(0.4);
+    expect(inkIn(grid(), { x: 100, y: 100, w: 100, h: 20 })).toBe(0);
+  });
+
+  it("findSpot keeps off the writing and near the anchor", () => {
+    const g = grid((x) => x < 900);                       // student wrote across the left 3/4
+    const s = findSpot(g, 200, 50, { anchorY: 500, minY: 400, maxY: 650, minX: 300, pageW: W, pad: 18, taken: [] })!;
+    expect(s.ink).toBe(0);
+    expect(s.x).toBeGreaterThanOrEqual(900);
+    expect(Math.abs(s.y - 500)).toBeLessThanOrEqual(60);
+  });
+
+  it("findSpot returns null when the box can't fit", () => {
+    expect(findSpot(grid(), 2000, 50, { anchorY: 0, minY: 0, maxY: 100, minX: 0, pageW: W, pad: 18, taken: [] })).toBeNull();
+  });
+});
+
+describe("marks on the page (2-page fixture copy)", () => {
+  it("blank paper: every answer's marks sit next to where it starts, comments written beside them", () => {
+    const { placed, notes } = layoutOnPage(onPage(0), { ...OPTS, grid: grid() });
+    expect(placed.map(p => p.q_no)).toEqual(["1", "2"]);
+    for (const p of placed) {
+      const q = onPage(0).find(x => x.q_no === p.q_no)!;
+      expect(Math.abs(p.chip.y - q.prefY)).toBeLessThanOrEqual(H * 0.06 + 50);
+    }
     const q2 = placed.find(p => p.q_no === "2")!;
-    expect(q2.comment.join(" ")).toBe("Wrote the formula for kinetic energy instead of potential energy.");
-    expect(q2.comment.length).toBeGreaterThan(1);
+    expect(q2.text).toBe("1/3");
+    expect(q2.block!.lines.join(" ")).toBe("Wrote the formula for kinetic energy instead of potential energy.");
     expect(notes).toHaveLength(0);
   });
 
-  it("sub-part marks: (i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6", () => {
-    expect(subpartLine(qs[5])).toBe("(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6");
-    const q11 = layoutMargin(onPage(1), OPTS).placed.find(p => p.q_no === "11")!;
-    expect(q11.sub.join(" ")).toBe("(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6");
-    expect(q11.comment.join(" ")).toBe("Missing the final numerical answer with units.");
+  it("the red pen avoids the student's writing", () => {
+    const g = grid((x) => x < 800);
+    const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: g });
+    for (const p of placed) expect(p.chip.ink).toBe(0);
+    for (const p of placed) if (p.block) expect(p.block.ink).toBeLessThanOrEqual(0.03);
   });
 
-  it("a margin with no room left sends the whole block to the notes", () => {
-    const { placed, notes } = layoutMargin(onPage(1), { ...OPTS, bottom: 400 });
-    expect(placed.map(p => p.q_no)).not.toContain("12");
-    expect(notes.find(n => n.q_no === "12")?.text).toBe("Q12 —");
+  it("nothing overlaps, even with Q8/Q9/Q10 crowded together", () => {
+    const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x < 800) });
+    expect(placed.map(p => p.q_no)).toEqual(["8", "9", "10", "11", "12"]);
+    const b = boxes(placed);
+    for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) expect(overlap(b[i], b[j])).toBe(false);
+    for (const r of b) { expect(r.x).toBeGreaterThanOrEqual(0); expect(r.x + r.w).toBeLessThanOrEqual(W); }
   });
 
-  it("markers continue across pages", () => {
-    const { notes } = layoutMargin(onPage(1), { ...OPTS, firstMarker: 3 });
-    expect(notes[0].marker).toBe("③");
+  it("a page full of writing: marks still on the page, every comment in full in the notes with markers", () => {
+    const { placed, notes } = layoutOnPage(onPage(1), { ...OPTS, grid: grid(() => true), firstMarker: 3 });
+    expect(placed).toHaveLength(5);
+    expect(placed.every(p => p.block === null)).toBe(true);
+    expect(notes.map(n => n.marker)).toEqual(["③", "④", "⑤", "⑥"]);
+    expect(notes.map(n => n.q_no)).toEqual(["8", "9", "10", "11"]);
+    expect(notes[0].text).toBe(questionComment(qs[2]));
+    expect(notes[3].text).toBe(`${subpartLine(qs[5])} — Missing the final numerical answer with units.`);
+    expect(placed.find(p => p.q_no === "8")!.text).toBe("2/4 ③");
+    expect(placed.find(p => p.q_no === "12")!.text).toBe("N.A.");   // nothing to say: no marker
   });
 
-  it("summary: one row per question with marks, max, full comment and review flags", () => {
+  it("taken boxes (the total on page 1) are never written over", () => {
+    const total = { x: W - 400, y: 0, w: 380, h: 200 };
+    const { placed } = layoutOnPage(onPage(0), { ...OPTS, grid: grid(), taken: [total] });
+    for (const r of boxes(placed)) expect(overlap(r, total)).toBe(false);
+  });
+});
+
+describe("answer regions (advanced report crops)", () => {
+  it("each answer runs to where the next one starts, across pages", () => {
+    const r = answerRegions(qs, 2);
+    const near = (got: { page: number; top: number; bottom: number }[], want: [number, number, number][]) => {
+      expect(got).toHaveLength(want.length);
+      want.forEach(([p, t, b], i) => {
+        expect(got[i].page).toBe(p);
+        expect(got[i].top).toBeCloseTo(t, 6);
+        expect(got[i].bottom).toBeCloseTo(b, 6);
+      });
+    };
+    near(r[0], [[0, 0.065, 0.295]]);                        // Q1: 80 → stops just above Q2 at 300
+    near(r[1], [[0, 0.285, 1], [1, 0, 0.115]]);             // Q2 → stops just above Q8 on p.2
+    near(r[6], [[1, 0.915, 1]]);                            // last answer: to the page end
+  });
+
+  it("inkRowRuns groups written rows; stray dots don't count", () => {
+    const g: InkGrid = { cols: 4, rows: 6, cell: 1, ink: new Uint8Array(24) };
+    expect(inkRowRuns(g)).toEqual([]);
+    g.ink.set([1, 1, 0, 0], 4);                             // row 1: two cells
+    g.ink.set([0, 1, 0, 0], 12);                            // row 3: one stray dot → ignored
+    g.ink.set([1, 1, 1, 0], 16);                            // row 4
+    g.ink.set([1, 1, 0, 0], 20);                            // row 5
+    expect(inkRowRuns(g)).toEqual([{ first: 1, last: 1 }, { first: 4, last: 5 }]);
+    expect(inkRowRuns(g, 1)).toEqual([{ first: 1, last: 1 }, { first: 3, last: 5 }]);
+    expect(inkRowRuns(g, 3)).toEqual([{ first: 4, last: 4 }]);
+  });
+
+  it("answerInkExtent drops the next answer's cut-off label at the bottom edge, keeps the answer", () => {
+    const rows = 20, cols = 4;
+    const g: InkGrid = { cols, rows, cell: 1, ink: new Uint8Array(rows * cols) };
+    const line = (r: number) => g.ink.set([1, 1, 1, 1], r * cols);
+    expect(answerInkExtent(g, 2)).toBeNull();
+    [1, 2, 5, 6, 7, 10, 11, 12].forEach(line);              // this answer, its own label at the top
+    line(18); line(19);                                     // next "Ans 5)" label, cut by the bottom edge
+    expect(answerInkExtent(g, 2)).toEqual({ first: 1, last: 12, end: 18 });
+    // the same band without the neighbour: padding may run to the band end
+    g.ink.fill(0, 18 * cols);
+    expect(answerInkExtent(g, 2)).toEqual({ first: 1, last: 12, end: 20 });
+    // a single tall run touching the edge is writing that continues, not a neighbour
+    const h: InkGrid = { cols, rows: 6, cell: 1, ink: new Uint8Array(24).fill(1) };
+    expect(answerInkExtent(h, 2)).toEqual({ first: 0, last: 5, end: 6 });
+  });
+
+  it("unplaced or off-the-copy answers get no region; no y_start → whole page", () => {
+    const q = (o: Partial<GradedQuestion>) => ({ ...qs[0], ...o }) as GradedQuestion;
+    const r = answerRegions([q({ page_index: null as unknown as number }), q({ page_index: 5 }), q({ page_index: 0, y_start: null as unknown as number })], 2);
+    expect(r[0]).toEqual([]);
+    expect(r[1]).toEqual([]);
+    expect(r[2]).toEqual([{ page: 0, top: 0, bottom: 1 }]);
+  });
+});
+
+describe("summary page", () => {
+  it("one row per question with marks, max, full comment and review flags", () => {
     const rows = summaryRows(qs);
     expect(rows.map(r => [r.q_no, r.marks, r.max])).toEqual([
       ["1", "2", "2"], ["2", "1", "3"], ["8", "2", "4"], ["9", "3", "5"], ["10", "1", "3"], ["11", "3.5", "6"], ["12", "—", "2"],

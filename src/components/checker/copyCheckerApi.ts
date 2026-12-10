@@ -89,8 +89,10 @@ export const STRICTNESS_LABEL: Record<Strictness, string> = {
   easy: "Lenient", medium: "Standard", hard: "Strict", extreme: "Very strict",
 };
 export const REPORT_LEVEL_LABEL: Record<ReportLevel, string> = {
-  simple: "Simple", advanced: "Advanced",
+  advanced: "Advanced", simple: "Simple",       // Advanced first: it is the default for a new check
 };
+/** Level a new check starts at. Advanced = same marks + model answers + per-student fixes. */
+export const DEFAULT_REPORT_LEVEL: ReportLevel = "advanced";
 
 export const MAX_PAGES = 30;   // backend hard cap; very large photos may still be refused by size (it says how many fit)
 export const BUCKET = "answer-sheets";

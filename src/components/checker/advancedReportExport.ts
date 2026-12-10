@@ -1,51 +1,69 @@
 // src/components/checker/advancedReportExport.ts
-// Advanced report PDF: summary page, question breakdown, coaching, and per-question detail pages
-// with the student's answer image alongside step-by-step analysis, correct solution, and personal advice.
-// Requires solutions (session) + advice (sheet) from the advanced checking pipeline (migration 48).
+// Advanced report PDF (the "intelligent grader" report a teacher hands to a student / parent):
+//   1. Overview — score, correct/partial/wrong counts, where the marks were lost (error profile, marks that were
+//      easy to recover), concept mastery, strengths, focus areas, a study plan for next week.
+//   2. Question summary table (paginates — never "continued" and cut).
+//   3. One section per question, in paper order (not-attempted ones too, with their model answer): the student's
+//      own answer cropped from the copy and shown large (full page width — answerRegions() finds where each answer
+//      starts and ends), the marking points with what was expected / what the student wrote / why marks were lost,
+//      step-wise analysis, the model answer and how to improve.
+// Nothing is ever dropped for lack of room: text flows onto new pages. Plain Canvas (A4 at 150 dpi) + jsPDF.
+// Requires solutions (session) + advice (sheet) from the advanced pipeline (migration 48); without them the
+// report still has the marks, the crops and the marking points.
 
 import { supabase } from "@/lib/supabaseClient";
 import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
-import type { CheckSession, CheckSheet } from "./copyCheckerApi";
-import type { GradedQuestion, Advice, Solutions } from "./AiGradeBreakdown";
-import { effectiveMarks } from "./AiGradeBreakdown";
+import type { CheckSession, CheckSheet, RubricQuestion } from "./copyCheckerApi";
+import type { Advice, AdviceLeaf, GradedQuestion, PointGrade, Solutions, StepStatus } from "./AiGradeBreakdown";
+import { ERROR_LABEL, STEP_LABEL, effectiveMarks } from "./AiGradeBreakdown";
 import { marksText, sheetTotal } from "./checkerExport";
 import { markedCopyPages } from "./markedCopyExport";
+import { type Measure, type Slice, answerInkExtent, answerRegions, inkGridFromLuma, wrapText } from "./markedCopyLayout";
 
 const W = 1240, H = 1754;             // A4 at 150 dpi
-const P = 60;                          // page padding
+const P = 60;                          // side padding
+const TOP = 64;                        // first line of every page
+const BOTTOM = H - 84;                 // footer below this
+const BODY_H = BOTTOM - TOP;
 const CONTENT_W = W - 2 * P;
 
 const SANS = "Inter, 'Segoe UI', Arial, sans-serif";
-const COL = {
-  bg: "#FFFFFF", fg: "#111827", muted: "#6B7280", border: "#E5E7EB",
-  green: "#059669", greenBg: "#ECFDF5", greenBorder: "#A7F3D0",
-  amber: "#D97706", amberBg: "#FFFBEB", amberBorder: "#FDE68A",
-  red: "#DC2626", redBg: "#FEF2F2", redBorder: "#FECACA",
-  blue: "#2563EB", blueBg: "#EFF6FF", blueBorder: "#BFDBFE",
-  accent: "#7C3AED",
+const F = {
+  body: `25px ${SANS}`, bodyB: `600 25px ${SANS}`, small: `22px ${SANS}`, smallB: `600 22px ${SANS}`,
+  label: `bold 21px ${SANS}`, h2: `bold 34px ${SANS}`, h1: `bold 40px ${SANS}`,
 };
+const LH = { body: 36, small: 31 };
+const COL = {
+  bg: "#FFFFFF", fg: "#111827", muted: "#4B5563", faint: "#9CA3AF", border: "#E5E7EB", panel: "#F3F4F6",
+  green: "#047857", greenBg: "#ECFDF5", greenBorder: "#A7F3D0",
+  amber: "#B45309", amberBg: "#FFFBEB", amberBorder: "#FDE68A",
+  red: "#DC2626", redBg: "#FEF2F2", redBorder: "#FECACA",
+  blue: "#1D4ED8", blueBg: "#EFF6FF", blueBorder: "#BFDBFE",
+  violet: "#6D28D9", violetBg: "#F5F3FF", violetBorder: "#DDD6FE",
+};
+const STEP_COL: Record<StepStatus, string> = { correct: COL.green, partial: COL.amber, missing: COL.faint, wrong: COL.red };
+const STEP_ICON: Record<StepStatus, string> = { correct: "✓", partial: "◐", missing: "○", wrong: "✗" };
+const VERDICT_ICON = { full: "✓", mostly: "◐", partial: "◐", none: "✗" } as const;
 
 type Ctx = CanvasRenderingContext2D;
+type Status = "correct" | "partial" | "wrong" | "skipped";
 
-function wrapLines(ctx: Ctx, text: string, maxW: number, font: string): string[] {
-  ctx.font = font;
-  const words = text.split(/\s+/);
-  const lines: string[] = [];
-  let cur = "";
-  for (const w of words) {
-    const test = cur ? `${cur} ${w}` : w;
-    if (ctx.measureText(test).width > maxW && cur) {
-      lines.push(cur);
-      cur = w;
-    } else {
-      cur = test;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines.length ? lines : [""];
+const fmt = (n: number) => String(Math.round(n * 100) / 100);
+
+function classify(gq: GradedQuestion): Status {
+  if (gq.counted === false || gq.not_attempted) return "skipped";
+  const got = effectiveMarks(gq);
+  if (got >= gq.max_marks * 0.95) return "correct";
+  return got > 0 ? "partial" : "wrong";
 }
+const STATUS: Record<Status, { label: string; fg: string; bg: string }> = {
+  correct: { label: "Correct", fg: COL.green, bg: COL.greenBg },
+  partial: { label: "Partly correct", fg: COL.amber, bg: COL.amberBg },
+  wrong: { label: "Needs work", fg: COL.red, bg: COL.redBg },
+  skipped: { label: "Not attempted", fg: COL.muted, bg: COL.panel },
+};
 
-function drawRoundedRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number, fill: string, stroke?: string) {
+function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number, fill: string, stroke?: string) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
@@ -55,321 +73,435 @@ function drawRoundedRect(ctx: Ctx, x: number, y: number, w: number, h: number, r
   ctx.closePath();
   ctx.fillStyle = fill;
   ctx.fill();
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
 }
 
-function classify(gq: GradedQuestion): "correct" | "partial" | "wrong" | "skipped" {
-  if (gq.counted === false) return "skipped";
-  if (gq.not_attempted) return "skipped";
-  const got = effectiveMarks(gq);
-  if (got >= gq.max_marks * 0.95) return "correct";
-  if (got > 0) return "partial";
-  return "wrong";
-}
+// ── Flow: writes top to bottom and opens a new page whenever the next thing doesn't fit ──
 
-function newPage(): { canvas: HTMLCanvasElement; ctx: Ctx } {
-  const canvas = document.createElement("canvas");
-  canvas.width = W; canvas.height = H;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = COL.bg; ctx.fillRect(0, 0, W, H);
-  ctx.textBaseline = "top"; ctx.textAlign = "left";
-  return { canvas, ctx };
-}
+class Flow {
+  pages: HTMLCanvasElement[] = [];
+  ctx!: Ctx;
+  y = TOP;
+  readonly measure: Measure = (t, f) => { this.ctx.font = f; return this.ctx.measureText(t).width; };
 
-// ── Summary page ──────────────────────────────────────────────────
+  constructor() { this.page(); }
 
-function renderSummaryPage(
-  session: CheckSession, sheet: CheckSheet,
-  questions: GradedQuestion[], paperMax: number, blind: boolean,
-): HTMLCanvasElement {
-  const { canvas, ctx } = newPage();
-  let y = P;
+  page() {
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    this.ctx = c.getContext("2d")!;
+    this.ctx.fillStyle = COL.bg; this.ctx.fillRect(0, 0, W, H);
+    this.ctx.textBaseline = "top"; this.ctx.textAlign = "left";
+    this.pages.push(c);
+    this.y = TOP;
+  }
+  get room() { return BOTTOM - this.y; }
+  get atTop() { return this.y <= TOP + 1; }
+  ensure(h: number) { if (h > this.room && !this.atTop) this.page(); }
+  gap(h: number) { if (!this.atTop) this.y += h; }
 
-  // Header band
-  drawRoundedRect(ctx, P, y, CONTENT_W, 100, 12, "#F3F4F6");
-  ctx.fillStyle = COL.muted; ctx.font = `600 16px ${SANS}`;
-  ctx.fillText("ADVANCED REPORT", P + 20, y + 16);
-  ctx.fillStyle = COL.fg; ctx.font = `bold 26px ${SANS}`;
-  const title = session.title.length > 50 ? session.title.slice(0, 50) + "..." : session.title;
-  ctx.fillText(title, P + 20, y + 46, CONTENT_W - 40);
-  ctx.fillStyle = COL.muted; ctx.font = `15px ${SANS}`;
-  const meta = [session.class_grade && `Class ${session.class_grade}`, session.subject].filter(Boolean).join(" · ");
-  ctx.fillText(meta, P + 20, y + 78, CONTENT_W - 40);
-  y += 120;
-
-  // Student name + score
-  if (!blind) {
-    ctx.fillStyle = COL.fg; ctx.font = `600 22px ${SANS}`;
-    ctx.fillText(sheet.student_name, P, y);
-    if (sheet.roll_no) {
-      ctx.fillStyle = COL.muted; ctx.font = `16px ${SANS}`;
-      ctx.fillText(`Roll No. ${sheet.roll_no}`, P + ctx.measureText(sheet.student_name).width + 16, y + 4);
-    }
-    y += 36;
+  /** Wrapped text, page breaks between lines — nothing is ever cut. */
+  text(text: string, o: { font?: string; color?: string; x?: number; w?: number; lh?: number; prefix?: { text: string; color: string; font?: string } } = {}) {
+    const font = o.font ?? F.body, lh = o.lh ?? LH.body, x = o.x ?? P;
+    const indent = o.prefix ? 36 : 0;
+    const lines = wrapText(text, (o.w ?? CONTENT_W - (x - P)) - indent, this.measure, font);
+    lines.forEach((line, i) => {
+      this.ensure(lh);
+      if (i === 0 && o.prefix) {
+        this.ctx.font = o.prefix.font ?? F.bodyB;
+        this.ctx.fillStyle = o.prefix.color;
+        this.ctx.fillText(o.prefix.text, x, this.y);
+      }
+      this.ctx.font = font; this.ctx.fillStyle = o.color ?? COL.fg;
+      this.ctx.fillText(line, x + indent, this.y);
+      this.y += lh;
+    });
   }
 
-  // Big score
-  const totalStr = marksText(sheet) ?? String(sheetTotal(sheet) ?? 0);
-  ctx.fillStyle = COL.accent; ctx.font = `bold 72px ${SANS}`;
-  ctx.fillText(totalStr, P, y);
-  const totalW = ctx.measureText(totalStr).width;
-  ctx.fillStyle = COL.muted; ctx.font = `bold 36px ${SANS}`;
-  ctx.fillText(` / ${paperMax}`, P + totalW, y + 28);
-  y += 100;
+  /** Coloured section label; keeps at least `keep` px of what follows on the same page. */
+  label(text: string, fg: string, bg: string, border: string, keep = 2 * LH.body) {
+    this.ensure(48 + keep);
+    roundRect(this.ctx, P, this.y, CONTENT_W, 40, 8, bg, border);
+    this.ctx.font = F.label; this.ctx.fillStyle = fg;
+    this.ctx.fillText(text.toUpperCase(), P + 16, this.y + 10);
+    this.y += 54;
+  }
 
-  // Score bar
-  const pct = paperMax > 0 ? (sheetTotal(sheet) ?? 0) / paperMax : 0;
-  drawRoundedRect(ctx, P, y, CONTENT_W, 20, 10, "#E5E7EB");
-  const barCol = pct >= 0.75 ? COL.green : pct >= 0.5 ? COL.amber : COL.red;
-  if (pct > 0) drawRoundedRect(ctx, P, y, Math.max(20, CONTENT_W * Math.min(1, pct)), 20, 10, barCol);
-  y += 44;
+  /** Rounded chip at (x, y); returns its width. */
+  chip(x: number, y: number, text: string, fg: string, bg: string, font = F.smallB) {
+    this.ctx.font = font;
+    const w = this.ctx.measureText(text).width + 28;
+    roundRect(this.ctx, x, y, w, 40, 20, bg);
+    this.ctx.fillStyle = fg;
+    this.ctx.fillText(text, x + 14, y + 8);
+    return w;
+  }
 
-  // Counts: correct / partial / wrong
-  const counted = questions.filter(q => q.counted !== false);
-  const correct = counted.filter(q => classify(q) === "correct").length;
-  const partial = counted.filter(q => classify(q) === "partial").length;
-  const wrong = counted.filter(q => classify(q) === "wrong").length;
-  const skipped = counted.filter(q => classify(q) === "skipped").length;
+  /** Horizontal bar: label left, bar in the middle, value right. */
+  bar(label: string, frac: number, value: string, color: string) {
+    this.ensure(48);
+    const labelW = 430, valueW = 190, barX = P + labelW + 16, barW = CONTENT_W - labelW - valueW - 32;
+    this.ctx.font = F.body; this.ctx.fillStyle = COL.fg;
+    const shown = wrapText(label, labelW, this.measure, F.body)[0] ?? "";
+    this.ctx.fillText(shown === label ? shown : `${shown.replace(/\s*\S*$/, "")}…`, P, this.y + 4, labelW);
+    roundRect(this.ctx, barX, this.y + 10, barW, 20, 10, "#E5E7EB");
+    if (frac > 0) roundRect(this.ctx, barX, this.y + 10, Math.max(20, barW * Math.min(1, frac)), 20, 10, color);
+    this.ctx.font = F.smallB; this.ctx.fillStyle = color; this.ctx.textAlign = "right";
+    this.ctx.fillText(value, P + CONTENT_W, this.y + 6);
+    this.ctx.textAlign = "left";
+    this.y += 48;
+  }
 
-  const badges: [string, number, string, string][] = [
-    ["Correct", correct, COL.greenBg, COL.green],
-    ["Partial", partial, COL.amberBg, COL.amber],
-    ["Needs Work", wrong, COL.redBg, COL.red],
-  ];
-  if (skipped > 0) badges.push(["Skipped", skipped, "#F3F4F6", COL.muted]);
+  /** A band of a page image at full content width; shrinks only to fit a page. */
+  crop(img: HTMLImageElement, s: Slice, badge: string | null, badgeCol: string) {
+    const sy = Math.round(s.top * img.naturalHeight);
+    const sh = Math.max(1, Math.round((s.bottom - s.top) * img.naturalHeight));
+    let scale = CONTENT_W / img.naturalWidth;
+    if (sh * scale > BODY_H) scale = BODY_H / sh;                  // taller than a page: fit the page
+    let h = Math.round(sh * scale);
+    if (h > this.room) {
+      if (this.room >= h * 0.8) { scale *= this.room / h; h = Math.floor(this.room); }  // a little smaller beats a new page
+      else this.page();
+    }
+    const w = Math.round(img.naturalWidth * scale);
+    const x = P + Math.round((CONTENT_W - w) / 2);
+    this.ctx.drawImage(img, 0, sy, img.naturalWidth, sh, x, this.y, w, h);
+    this.ctx.strokeStyle = "#D1D5DB"; this.ctx.lineWidth = 2;
+    this.ctx.strokeRect(x, this.y, w, h);
+    if (badge) {
+      this.ctx.font = `bold 34px ${SANS}`;
+      const bw = this.ctx.measureText(badge).width + 40;
+      roundRect(this.ctx, x + w - bw - 14, this.y + 14, bw, 56, 28, "rgba(255,255,255,0.92)", badgeCol);
+      this.ctx.fillStyle = badgeCol;
+      this.ctx.fillText(badge, x + w - bw + 6, this.y + 25);
+    }
+    this.y += h + 14;
+  }
+}
 
-  const bw = Math.floor((CONTENT_W - (badges.length - 1) * 16) / badges.length);
-  badges.forEach(([label, count, bg, fg], i) => {
-    const bx = P + i * (bw + 16);
-    drawRoundedRect(ctx, bx, y, bw, 70, 10, bg);
-    ctx.fillStyle = fg; ctx.font = `bold 32px ${SANS}`;
-    ctx.textAlign = "center";
-    ctx.fillText(String(count), bx + bw / 2, y + 10);
-    ctx.font = `600 14px ${SANS}`;
-    ctx.fillText(label, bx + bw / 2, y + 48);
+/** The band cut down to where the student actually wrote (blank paper above / below dropped); null when the band
+ * is blank. If the pixels can't be read, the band is kept as it is. */
+function trimToInk(img: HTMLImageElement, s: Slice): Slice | null {
+  try {
+    const cols = 124;
+    const k = cols / img.naturalWidth;
+    const sy = s.top * img.naturalHeight, sh = (s.bottom - s.top) * img.naturalHeight;
+    const rows = Math.max(1, Math.round(sh * k));
+    const c = document.createElement("canvas");
+    c.width = cols; c.height = rows;
+    const ctx = c.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(img, 0, sy, img.naturalWidth, sh, 0, 0, cols, rows);
+    const px = ctx.getImageData(0, 0, cols, rows).data;
+    const luma = new Uint8ClampedArray(cols * rows);
+    for (let i = 0; i < luma.length; i++) luma[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+    const f = (s.bottom - s.top) / rows;                 // page fraction per grid row
+    // a cut-off run up to ~1.2% of the page tall at the bottom edge is the next answer's label;
+    // 3 cells per row: a ruled margin line alone isn't writing
+    const ext = answerInkExtent(inkGridFromLuma(luma, cols, rows, 1), Math.max(1, Math.round(0.012 / f)), 3);
+    if (!ext) return null;
+    // less than one written line (~1.5% of the page) is the edge of a neighbouring answer, not this one
+    if ((ext.last - ext.first + 1) * f < 0.015) return null;
+    const top = s.top + Math.max(0, ext.first - 3) * f;
+    // never back into the next answer's label (one row more: its faint top edge may not have counted as ink)
+    const endRow = ext.end < rows ? ext.end - 1 : rows;
+    const bottom = s.top + Math.min(endRow, ext.last + 4) * f;
+    const limit = s.top + endRow * f;
+    return { page: s.page, top, bottom: Math.max(bottom, Math.min(limit, top + 0.05)) };
+  } catch {
+    return s;
+  }
+}
+
+// ── Overview ──────────────────────────────────────────────────────
+
+function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: GradedQuestion[], paperMax: number,
+  advice: Advice | null, blind: boolean) {
+  const { ctx } = f;
+  roundRect(ctx, P, f.y, CONTENT_W, 150, 16, COL.violetBg, COL.violetBorder);
+  ctx.fillStyle = COL.violet; ctx.font = F.label;
+  ctx.fillText("ADVANCED REPORT · STEP-WISE CHECKING", P + 28, f.y + 22);
+  ctx.fillStyle = COL.fg; ctx.font = F.h1;
+  ctx.fillText(session.title, P + 28, f.y + 56, CONTENT_W - 56);
+  ctx.fillStyle = COL.muted; ctx.font = F.body;
+  ctx.fillText([session.class_grade && `Class ${session.class_grade}`, session.subject].filter(Boolean).join(" · "),
+    P + 28, f.y + 106, CONTENT_W - 56);
+  f.y += 178;
+
+  if (!blind) {
+    ctx.fillStyle = COL.fg; ctx.font = `600 32px ${SANS}`;
+    ctx.fillText(sheet.student_name, P, f.y, CONTENT_W);
+    if (sheet.roll_no) {
+      const nw = ctx.measureText(sheet.student_name).width;
+      ctx.fillStyle = COL.muted; ctx.font = F.body;
+      ctx.fillText(`Roll No. ${sheet.roll_no}`, P + nw + 24, f.y + 6);
+    }
+    f.y += 52;
+  }
+
+  const total = sheetTotal(sheet) ?? 0;
+  const totalStr = marksText(sheet) ?? fmt(total);
+  const pct = paperMax > 0 ? total / paperMax : 0;
+  const scoreCol = pct >= 0.75 ? COL.green : pct >= 0.5 ? COL.amber : COL.red;
+  ctx.fillStyle = scoreCol; ctx.font = `bold 96px ${SANS}`;
+  ctx.fillText(totalStr, P, f.y);
+  const tw = ctx.measureText(totalStr).width;
+  ctx.fillStyle = COL.muted; ctx.font = `bold 46px ${SANS}`;
+  ctx.fillText(` / ${fmt(paperMax)}`, P + tw, f.y + 40);
+  ctx.textAlign = "right"; ctx.font = `bold 46px ${SANS}`; ctx.fillStyle = scoreCol;
+  ctx.fillText(`${Math.round(pct * 100)}%`, P + CONTENT_W, f.y + 40);
+  ctx.textAlign = "left";
+  f.y += 120;
+  roundRect(ctx, P, f.y, CONTENT_W, 24, 12, "#E5E7EB");
+  if (pct > 0) roundRect(ctx, P, f.y, Math.max(24, CONTENT_W * Math.min(1, pct)), 24, 12, scoreCol);
+  f.y += 52;
+
+  const count = (s: Status) => counted.filter(q => classify(q) === s).length;
+  const tiles = (["correct", "partial", "wrong", "skipped"] as Status[]).filter(s => s !== "skipped" || count(s) > 0);
+  const tw2 = Math.floor((CONTENT_W - (tiles.length - 1) * 18) / tiles.length);
+  tiles.forEach((s, i) => {
+    const x = P + i * (tw2 + 18);
+    roundRect(ctx, x, f.y, tw2, 110, 14, STATUS[s].bg);
+    ctx.fillStyle = STATUS[s].fg; ctx.textAlign = "center";
+    ctx.font = `bold 48px ${SANS}`; ctx.fillText(String(count(s)), x + tw2 / 2, f.y + 14);
+    ctx.font = F.smallB; ctx.fillText(STATUS[s].label, x + tw2 / 2, f.y + 72);
     ctx.textAlign = "left";
   });
-  y += 100;
+  f.y += 140;
 
-  // Question breakdown table
-  ctx.fillStyle = COL.fg; ctx.font = `bold 22px ${SANS}`;
-  ctx.fillText("Question Breakdown", P, y); y += 36;
+  if (!advice) return;
 
-  // Table header
-  const cols = [P, P + 100, P + 220, P + 400, P + CONTENT_W];
-  ctx.fillStyle = "#F9FAFB";
-  ctx.fillRect(P, y, CONTENT_W, 30);
-  ctx.fillStyle = COL.muted; ctx.font = `bold 13px ${SANS}`;
-  ctx.fillText("Q. No", cols[0] + 8, y + 8);
-  ctx.fillText("Marks", cols[1] + 8, y + 8);
-  ctx.fillText("Status", cols[2] + 8, y + 8);
-  ctx.fillText("Comment", cols[3] + 8, y + 8);
-  y += 32;
-
-  for (const gq of counted) {
-    const status = classify(gq);
-    const got = effectiveMarks(gq);
-    const commentLines = wrapLines(ctx, gq.feedback || "", cols[4] - cols[3] - 16, `13px ${SANS}`);
-    const rowH = Math.max(28, commentLines.length * 18 + 8);
-
-    if (y + rowH > H - P - 30) {
-      // footer
-      ctx.fillStyle = COL.muted; ctx.font = `12px ${SANS}`;
-      ctx.textAlign = "center";
-      ctx.fillText("continued on next page", W / 2, H - P);
-      ctx.textAlign = "left";
-      break;
+  // where the marks were lost
+  const profile = Object.entries(advice.error_profile || {})
+    .filter(([t, v]) => t !== "none" && v && v.marks_lost > 0) as [keyof typeof ERROR_LABEL, { count: number; marks_lost: number }][];
+  if (profile.length) {
+    f.label("Where the marks were lost", COL.red, COL.redBg, COL.redBorder, 3 * 48);
+    const lost = advice.marks_lost ?? profile.reduce((a, [, v]) => a + v.marks_lost, 0);
+    if ((advice.recoverable_marks ?? 0) > 0) {
+      f.text(`${fmt(advice.recoverable_marks!)} of the ${fmt(lost)} marks lost were easy to recover — slips, missing steps, key terms or units, not gaps in understanding.`,
+        { font: F.bodyB, color: COL.fg });
+      f.y += 10;
     }
-
-    // row bg
-    ctx.strokeStyle = COL.border; ctx.lineWidth = 0.5;
-    ctx.beginPath(); ctx.moveTo(P, y + rowH); ctx.lineTo(P + CONTENT_W, y + rowH); ctx.stroke();
-
-    ctx.fillStyle = COL.fg; ctx.font = `bold 14px ${SANS}`;
-    ctx.fillText(`Q${gq.q_no}`, cols[0] + 8, y + 6);
-
-    ctx.font = `14px ${SANS}`;
-    ctx.fillText(`${got}/${gq.max_marks}`, cols[1] + 8, y + 6);
-
-    const statusCol = status === "correct" ? COL.green : status === "partial" ? COL.amber : status === "skipped" ? COL.muted : COL.red;
-    const statusLabel = status === "correct" ? "Correct" : status === "partial" ? "Partial" : status === "skipped" ? "Skipped" : "Needs Work";
-    drawRoundedRect(ctx, cols[2] + 8, y + 3, ctx.measureText(statusLabel).width + 16, 22, 4,
-      status === "correct" ? COL.greenBg : status === "partial" ? COL.amberBg : status === "skipped" ? "#F3F4F6" : COL.redBg);
-    ctx.fillStyle = statusCol; ctx.font = `bold 12px ${SANS}`;
-    ctx.fillText(statusLabel, cols[2] + 16, y + 7);
-
-    ctx.fillStyle = COL.fg; ctx.font = `13px ${SANS}`;
-    commentLines.forEach((line, i) => ctx.fillText(line, cols[3] + 8, y + 6 + i * 18, cols[4] - cols[3] - 16));
-
-    y += rowH;
+    const most = Math.max(...profile.map(([, v]) => v.marks_lost));
+    for (const [t, v] of profile.sort((a, b) => b[1].marks_lost - a[1].marks_lost)) {
+      f.bar(ERROR_LABEL[t] ?? t, most ? v.marks_lost / most : 0,
+        `−${fmt(v.marks_lost)} (${v.count} Q)`, t === "conceptual" ? COL.red : t === "not_attempted" ? COL.muted : COL.amber);
+    }
+    f.y += 16;
   }
 
-  return canvas;
+  if (advice.concept_mastery?.length) {
+    f.label("Concept mastery", COL.blue, COL.blueBg, COL.blueBorder, 3 * 48);
+    for (const c of advice.concept_mastery) {
+      const col = c.level === "strong" ? COL.green : c.level === "developing" ? COL.amber : COL.red;
+      f.bar(c.concept, c.pct / 100, `${fmt(c.got)}/${fmt(c.max)} · ${Math.round(c.pct)}%`, col);
+    }
+    f.y += 16;
+  }
+
+  if (advice.strengths?.length) {
+    f.label("Strengths", COL.green, COL.greenBg, COL.greenBorder);
+    for (const s of advice.strengths) f.text(s, { prefix: { text: "✓", color: COL.green } });
+    f.y += 16;
+  }
+  if (advice.focus?.length) {
+    f.label("Focus areas", COL.amber, COL.amberBg, COL.amberBorder);
+    for (const s of advice.focus) f.text(s, { prefix: { text: "→", color: COL.amber } });
+    f.y += 16;
+  }
+  if (advice.study_plan?.length) {
+    f.label("Study plan for next week", COL.violet, COL.violetBg, COL.violetBorder, 3 * LH.body);
+    advice.study_plan.forEach((p, i) => {
+      f.text(p.task, { font: F.bodyB, prefix: { text: `${i + 1}.`, color: COL.violet } });
+      if (p.why) f.text(p.why, { font: F.small, lh: LH.small, color: COL.muted, x: P + 36 });
+      f.y += 8;
+    });
+  }
 }
 
-// ── Focus / coaching page ─────────────────────────────────────────
+// ── Question summary table ───────────────────────────────────────
 
-function renderFocusPage(advice: Advice): HTMLCanvasElement | null {
-  if (!advice.strengths?.length && !advice.focus?.length) return null;
-  const { canvas, ctx } = newPage();
-  let y = P;
-
-  ctx.fillStyle = COL.fg; ctx.font = `bold 28px ${SANS}`;
-  ctx.fillText("What To Focus On", P, y); y += 50;
-
-  if (advice.strengths.length > 0) {
-    drawRoundedRect(ctx, P, y, CONTENT_W, 36, 8, COL.greenBg, COL.greenBorder);
-    ctx.fillStyle = COL.green; ctx.font = `bold 15px ${SANS}`;
-    ctx.fillText("STRENGTHS", P + 16, y + 10);
-    y += 50;
-
-    for (const s of advice.strengths) {
-      const lines = wrapLines(ctx, s, CONTENT_W - 40, `16px ${SANS}`);
-      ctx.fillStyle = COL.green; ctx.font = `bold 16px ${SANS}`;
-      ctx.fillText("✓", P + 8, y);
-      ctx.fillStyle = COL.fg; ctx.font = `16px ${SANS}`;
-      lines.forEach((line, i) => ctx.fillText(line, P + 32, y + i * 24));
-      y += lines.length * 24 + 12;
-    }
-    y += 20;
-  }
-
-  if (advice.focus.length > 0) {
-    drawRoundedRect(ctx, P, y, CONTENT_W, 36, 8, COL.amberBg, COL.amberBorder);
-    ctx.fillStyle = COL.amber; ctx.font = `bold 15px ${SANS}`;
-    ctx.fillText("FOCUS AREAS", P + 16, y + 10);
-    y += 50;
-
-    for (const f of advice.focus) {
-      const lines = wrapLines(ctx, f, CONTENT_W - 40, `16px ${SANS}`);
-      ctx.fillStyle = COL.amber; ctx.font = `bold 16px ${SANS}`;
-      ctx.fillText("→", P + 8, y);
-      ctx.fillStyle = COL.fg; ctx.font = `16px ${SANS}`;
-      lines.forEach((line, i) => ctx.fillText(line, P + 32, y + i * 24));
-      y += lines.length * 24 + 12;
-    }
-  }
-
-  return canvas;
-}
-
-// ── Per-question detail pages ─────────────────────────────────────
-
-function renderQuestionPage(
-  gq: GradedQuestion,
-  solutions: Solutions | null,
-  advice: Advice | null,
-  pageImages: Map<number, HTMLImageElement>,
-): HTMLCanvasElement[] {
-  const pages: HTMLCanvasElement[] = [];
-  const status = classify(gq);
-  const got = effectiveMarks(gq);
-
-  const { canvas, ctx } = newPage();
-  pages.push(canvas);
-  let y = P;
-
-  // Question header
-  const statusCol = status === "correct" ? COL.green : status === "partial" ? COL.amber : COL.red;
-  const headerBg = status === "correct" ? COL.greenBg : status === "partial" ? COL.amberBg : COL.redBg;
-  drawRoundedRect(ctx, P, y, CONTENT_W, 56, 10, headerBg);
-  ctx.fillStyle = COL.fg; ctx.font = `bold 24px ${SANS}`;
-  ctx.fillText(`Question ${gq.q_no}`, P + 16, y + 16);
-  ctx.fillStyle = statusCol; ctx.font = `bold 20px ${SANS}`;
-  ctx.textAlign = "right";
-  ctx.fillText(`${got} / ${gq.max_marks}`, P + CONTENT_W - 16, y + 18);
-  ctx.textAlign = "left";
-  y += 72;
-
-  // Student's work image (if available)
-  const img = gq.page_index != null ? pageImages.get(gq.page_index) : null;
-  if (img) {
-    const imgMaxH = 400;
-    const imgMaxW = CONTENT_W;
-    const scale = Math.min(imgMaxW / img.naturalWidth, imgMaxH / img.naturalHeight, 1);
-    const imgW = Math.round(img.naturalWidth * scale);
-    const imgH = Math.round(img.naturalHeight * scale);
-
-    drawRoundedRect(ctx, P, y, CONTENT_W, 32, 8, "#F3F4F6");
-    ctx.fillStyle = COL.muted; ctx.font = `bold 13px ${SANS}`;
-    ctx.fillText("STUDENT'S WORK", P + 12, y + 9);
-    y += 40;
-
-    ctx.save();
-    ctx.beginPath();
-    drawRoundedRect(ctx, P, y, imgW, imgH, 6, "#FFF");
-    ctx.clip();
-    ctx.drawImage(img, P, y, imgW, imgH);
-    ctx.restore();
-    ctx.strokeStyle = COL.border; ctx.lineWidth = 1;
-    ctx.strokeRect(P, y, imgW, imgH);
-    y += imgH + 20;
-  }
-
-  // Step-by-step analysis (sub-parts or main feedback)
-  const analysisSection = (label: string, text: string, bgCol: string, borderCol: string, textCol: string) => {
-    if (!text) return;
-    if (y > H - 160) return; // skip if no room
-    drawRoundedRect(ctx, P, y, CONTENT_W, 28, 6, bgCol, borderCol);
-    ctx.fillStyle = textCol; ctx.font = `bold 12px ${SANS}`;
-    ctx.fillText(label, P + 10, y + 8);
-    y += 36;
-
-    const lines = wrapLines(ctx, text, CONTENT_W - 20, `15px ${SANS}`);
-    ctx.fillStyle = COL.fg; ctx.font = `15px ${SANS}`;
-    for (const line of lines) {
-      if (y > H - P - 20) break;
-      ctx.fillText(line, P + 10, y);
-      y += 22;
-    }
-    y += 12;
+function summaryTable(f: Flow, counted: GradedQuestion[], advice: Advice | null) {
+  const cols = { q: P, marks: P + 110, status: P + 260, note: P + 500 };
+  const noteW = P + CONTENT_W - cols.note;
+  const header = () => {
+    f.ctx.fillStyle = COL.panel; f.ctx.fillRect(P, f.y, CONTENT_W, 44);
+    f.ctx.fillStyle = COL.muted; f.ctx.font = F.label;
+    f.ctx.fillText("Q", cols.q + 12, f.y + 11); f.ctx.fillText("MARKS", cols.marks, f.y + 11);
+    f.ctx.fillText("RESULT", cols.status, f.y + 11); f.ctx.fillText("CONCEPT · WHAT WENT WRONG", cols.note, f.y + 11);
+    f.y += 54;
   };
-
-  // Feedback
-  if (gq.feedback && gq.feedback !== "See sub-part feedback") {
-    analysisSection("ANALYSIS", gq.feedback, "#F3F4F6", COL.border, COL.muted);
+  f.page();
+  f.ctx.fillStyle = COL.fg; f.ctx.font = F.h2; f.ctx.fillText("Question-wise summary", P, f.y); f.y += 60;
+  header();
+  for (const q of counted) {
+    const st = classify(q);
+    const leaves = leafKeys(q).map(k => advice?.by_leaf[k]).filter((a): a is AdviceLeaf => !!a);
+    const concept = leaves.map(a => a.concept).filter(Boolean)[0];
+    const errs = [...new Set(leaves.map(a => a.error_type).filter(t => t && t !== "none" && t !== "not_attempted"))]
+      .map(t => ERROR_LABEL[t as keyof typeof ERROR_LABEL]);
+    const note = [concept, errs.join(", ") || (st === "correct" ? "" : null), st !== "correct" && !errs.length ? shortFeedback(q) : null]
+      .filter(Boolean).join(" · ");
+    const lines = note ? wrapText(note, noteW, f.measure, F.small) : [];
+    const rowH = Math.max(48, lines.length * LH.small + 14);
+    if (rowH > f.room) { f.page(); header(); }
+    f.ctx.fillStyle = COL.fg; f.ctx.font = F.bodyB; f.ctx.fillText(`Q${q.q_no}`, cols.q + 12, f.y + 6);
+    f.ctx.font = F.body; f.ctx.fillText(q.not_attempted ? `— / ${fmt(q.max_marks)}` : `${fmt(effectiveMarks(q))} / ${fmt(q.max_marks)}`, cols.marks, f.y + 6);
+    f.ctx.font = F.smallB; f.ctx.fillStyle = STATUS[st].fg; f.ctx.fillText(STATUS[st].label, cols.status, f.y + 8);
+    f.ctx.font = F.small; f.ctx.fillStyle = COL.muted;
+    lines.forEach((l, i) => f.ctx.fillText(l, cols.note, f.y + 8 + i * LH.small));
+    f.y += rowH;
+    f.ctx.strokeStyle = COL.border; f.ctx.lineWidth = 1.5;
+    f.ctx.beginPath(); f.ctx.moveTo(P, f.y - 4); f.ctx.lineTo(P + CONTENT_W, f.y - 4); f.ctx.stroke();
   }
-  if (gq.has_subparts) {
-    for (const sp of gq.subpart_grades || []) {
-      if (sp.counted === false) continue;
-      if (y > H - 120) break;
-      ctx.fillStyle = COL.fg; ctx.font = `bold 14px ${SANS}`;
-      ctx.fillText(`Part ${sp.sub_id}: ${sp.marks_awarded}/${sp.max_marks}`, P + 10, y);
-      y += 22;
-      if (sp.feedback) {
-        const lines = wrapLines(ctx, sp.feedback, CONTENT_W - 30, `14px ${SANS}`);
-        ctx.fillStyle = COL.muted; ctx.font = `14px ${SANS}`;
-        for (const line of lines) {
-          if (y > H - P - 20) break;
-          ctx.fillText(line, P + 20, y);
-          y += 20;
-        }
-        y += 8;
+}
+
+function shortFeedback(q: GradedQuestion): string {
+  const t = (q.feedback || "").trim();
+  if (!t || t === "See sub-part feedback") return "";
+  return t.length > 140 ? `${t.slice(0, 137).replace(/\s+\S*$/, "")}…` : t;
+}
+
+/** Advice / solution keys of a question: its counted sub-parts, else the question itself. */
+function leafKeys(q: GradedQuestion): string[] {
+  const subs = q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false) : [];
+  return subs.length ? subs.map(s => s.sub_id) : [q.q_no];
+}
+
+// ── Per-question sections ────────────────────────────────────────
+
+function points(f: Flow, pts: PointGrade[]) {
+  for (const p of pts) {
+    const lost = p.marks_awarded < p.max_marks;
+    const col = p.marks_awarded >= p.max_marks ? COL.green : p.marks_awarded > 0 ? COL.amber : COL.red;
+    const icon = p.marks_awarded >= p.max_marks ? "✓" : VERDICT_ICON[p.verdict] ?? (p.marks_awarded > 0 ? "◐" : "✗");
+    f.ensure(LH.body * 2);
+    f.ctx.font = F.smallB; f.ctx.fillStyle = col; f.ctx.textAlign = "right";
+    f.ctx.fillText(`${fmt(p.marks_awarded)}/${fmt(p.max_marks)}`, P + CONTENT_W, f.y + 3);
+    f.ctx.textAlign = "left";
+    f.text(p.text || p.expected || "Marking point", { font: F.bodyB, w: CONTENT_W - 110, prefix: { text: icon, color: col } });
+    const sub = { font: F.small, lh: LH.small, x: P + 36 };
+    if (p.expected && p.expected !== p.text) f.text(`Expected: ${p.expected}`, { ...sub, color: COL.muted });
+    if (p.evidence) f.text(`Student wrote: ${p.evidence}`, { ...sub, color: COL.fg });
+    if (lost && p.reason) f.text(`Why marks were cut: ${p.reason}`, { ...sub, color: COL.red });
+    f.y += 10;
+  }
+}
+
+function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefined, regions: Slice[],
+  images: Map<number, HTMLImageElement>, solutions: Solutions | null, advice: Advice | null) {
+  // start on a fresh page unless most of this one is still free
+  // (a not-attempted question is only a header + model answer, so it just needs room for that)
+  if (f.room < (q.not_attempted ? 460 : BODY_H * 0.55)) f.page(); else f.gap(24);
+  const st = classify(q);
+  const got = effectiveMarks(q);
+  const keys = leafKeys(q);
+  const leaves = keys.map(k => advice?.by_leaf[k]);
+
+  // header
+  roundRect(f.ctx, P, f.y, CONTENT_W, 76, 14, STATUS[st].bg);
+  f.ctx.fillStyle = COL.fg; f.ctx.font = F.h2; f.ctx.fillText(`Question ${q.q_no}`, P + 24, f.y + 20);
+  f.ctx.textAlign = "right"; f.ctx.fillStyle = STATUS[st].fg;
+  f.ctx.fillText(q.not_attempted ? `— / ${fmt(q.max_marks)}` : `${fmt(got)} / ${fmt(q.max_marks)}`, P + CONTENT_W - 24, f.y + 20);
+  f.ctx.textAlign = "left";
+  f.y += 90;
+  let cx = P;
+  cx += f.chip(cx, f.y, STATUS[st].label, STATUS[st].fg, STATUS[st].bg) + 10;
+  const concept = leaves.map(a => a?.concept).find(Boolean);
+  if (concept) cx += f.chip(cx, f.y, concept, COL.blue, COL.blueBg) + 10;
+  const errs = [...new Set(leaves.map(a => a?.error_type).filter(t => t && t !== "none" && t !== "not_attempted"))];
+  for (const e of errs) if (cx < P + CONTENT_W - 260) cx += f.chip(cx, f.y, ERROR_LABEL[e as keyof typeof ERROR_LABEL], COL.red, COL.redBg) + 10;
+  f.y += 56;
+
+  if (rq?.question_text?.trim()) {
+    f.text(rq.question_text.trim(), { font: F.body, color: COL.muted });
+    f.y += 12;
+  }
+
+  // the student's answer, large
+  if (!q.not_attempted) {
+    const onCopy = regions.filter(s => images.has(s.page));
+    const trimmed = onCopy.map(s => trimToInk(images.get(s.page)!, s)).filter((s): s is Slice => !!s);
+    const shown = trimmed.length ? trimmed : onCopy;          // all blank: still show where the answer should be
+    f.label("Student's answer", COL.muted, COL.panel, COL.border, 400);
+    if (shown.length) {
+      shown.forEach((s, i) => f.crop(images.get(s.page)!, s, i === 0 ? `${fmt(got)}/${fmt(q.max_marks)}` : null, STATUS[st].fg));
+      if (shown.length > 1) f.text(`Answer continues across ${shown.length} pages of the copy.`, { font: F.small, lh: LH.small, color: COL.faint });
+    } else {
+      f.text("The checker could not locate this answer on the copy's pages.", { font: F.small, lh: LH.small, color: COL.faint });
+    }
+    f.y += 14;
+  }
+
+  // marking
+  const subs = q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false) : [];
+  const anyPoints = subs.length ? subs.some(s => s.points?.length) : !!q.points?.length;
+  if (!q.not_attempted && (anyPoints || q.feedback || subs.length)) {
+    f.label("How it was marked", COL.fg, COL.panel, COL.border);
+    if (subs.length) {
+      for (const s of subs) {
+        const rs = rq?.subparts?.find(x => x.sub_id === s.sub_id);
+        f.ensure(LH.body * 3);
+        f.text(`Part ${s.sub_id} — ${fmt(s.marks_awarded)}/${fmt(s.max_marks)}`, { font: `bold 27px ${SANS}`, color: COL.fg });
+        if (rs?.text?.trim()) f.text(rs.text.trim(), { font: F.small, lh: LH.small, color: COL.muted });
+        if (s.points?.length) points(f, s.points);
+        else if (s.feedback) f.text(s.feedback, { color: COL.fg });
+        f.y += 10;
+      }
+    } else if (q.points?.length) {
+      points(f, q.points);
+    }
+    if (q.feedback && q.feedback !== "See sub-part feedback") f.text(q.feedback, { color: COL.muted, font: F.small, lh: LH.small });
+    if (q.teacher_note?.trim()) f.text(`Teacher: ${q.teacher_note.trim()}`, { font: F.bodyB, color: COL.red });
+    f.y += 12;
+  }
+
+  // step-wise analysis
+  const withSteps = keys.map((k, i) => ({ k, a: leaves[i] })).filter(x => x.a?.steps?.length);
+  if (withSteps.length) {
+    f.label("Step-wise analysis", COL.violet, COL.violetBg, COL.violetBorder);
+    for (const { k, a } of withSteps) {
+      if (withSteps.length > 1 || keys.length > 1) f.text(`Part ${k}`, { font: F.bodyB });
+      for (const s of a!.steps!) {
+        f.text(`${s.step} — ${STEP_LABEL[s.status]}`, { font: F.bodyB, color: COL.fg, prefix: { text: STEP_ICON[s.status], color: STEP_COL[s.status] } });
+        if (s.note) f.text(s.note, { font: F.small, lh: LH.small, color: COL.muted, x: P + 36 });
+        f.y += 6;
       }
     }
+    f.y += 12;
   }
 
-  // Solution (from solutions data)
-  const leaves = gq.has_subparts
-    ? (gq.subpart_grades || []).filter(s => s.counted !== false).map(s => s.sub_id)
-    : [gq.q_no];
-  const solTexts = leaves
-    .map(k => solutions?.by_leaf[k]?.solution)
-    .filter((s): s is string => !!s);
-  if (solTexts.length > 0) {
-    const sol = solTexts.join("\n\n");
-    analysisSection("CORRECT SOLUTION", sol, COL.blueBg, COL.blueBorder, COL.blue);
+  // model answer
+  const sols = keys.map(k => ({ k, s: solutions?.by_leaf[k]?.solution?.trim() })).filter(x => x.s);
+  if (sols.length) {
+    f.label("Model answer", COL.blue, COL.blueBg, COL.blueBorder);
+    for (const { k, s } of sols) {
+      if (sols.length > 1) f.text(`Part ${k}`, { font: F.bodyB, color: COL.blue });
+      f.text(s!, { color: COL.fg });
+      f.y += 10;
+    }
+    f.y += 8;
   }
 
-  // Advice (from advice data)
-  const advTexts = leaves.flatMap(k => advice?.by_leaf[k]?.fixes || []);
-  const encTexts = leaves.map(k => advice?.by_leaf[k]?.encouragement).filter((s): s is string => !!s);
-  if (advTexts.length > 0 || encTexts.length > 0) {
-    const advAll = [...advTexts, ...encTexts].join("\n");
-    analysisSection("WHAT TO IMPROVE", advAll, COL.amberBg, COL.amberBorder, COL.amber);
+  // how to improve
+  const fixes = leaves.flatMap(a => a?.fixes || []);
+  const enc = leaves.map(a => a?.encouragement).filter((s): s is string => !!s);
+  if (fixes.length || enc.length) {
+    f.label("How to improve", COL.amber, COL.amberBg, COL.amberBorder);
+    for (const x of fixes) f.text(x, { prefix: { text: "→", color: COL.amber } });
+    for (const e of enc) f.text(e, { color: COL.green, font: `italic 25px ${SANS}` });
   }
+}
 
-  return pages;
+function footers(pages: HTMLCanvasElement[], left: string) {
+  pages.forEach((c, i) => {
+    const ctx = c.getContext("2d")!;
+    ctx.strokeStyle = COL.border; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(P, H - 64); ctx.lineTo(W - P, H - 64); ctx.stroke();
+    ctx.font = `20px ${SANS}`; ctx.fillStyle = COL.faint; ctx.textBaseline = "top";
+    ctx.textAlign = "left"; ctx.fillText(left, P, H - 50, CONTENT_W - 200);
+    ctx.textAlign = "right"; ctx.fillText(`Page ${i + 1} of ${pages.length}`, W - P, H - 50);
+    ctx.textAlign = "left";
+  });
 }
 
 // ── Main builder ──────────────────────────────────────────────────
@@ -394,48 +526,34 @@ export async function buildAdvancedReportPdf(
   const { jsPDF } = await import("jspdf");
 
   const paperMax = session.rubric ? countedTotal(session.rubric) : (r.max_marks || 0);
-  const counted = (r.graded_questions || []).filter(q => q.counted !== false);
+  const all = r.graded_questions || [];
+  const counted = all.filter(q => q.counted !== false);
 
-  // Load page images
-  const all = markedCopyPages(sheet);
-  const missing = all.filter(p => !opts.urls[p]);
+  const pagePaths = markedCopyPages(sheet);
+  const missing = pagePaths.filter(p => !opts.urls[p]);
   const urls = missing.length ? { ...opts.urls, ...(await signedUrls(missing)) } : opts.urls;
-  const pageImages = new Map<number, HTMLImageElement>();
-  await Promise.all(all.map(async (p, i) => {
-    if (urls[p]) {
-      try { pageImages.set(i, await loadImage(urls[p])); } catch { /* skip */ }
-    }
+  const images = new Map<number, HTMLImageElement>();
+  await Promise.all(pagePaths.map(async (p, i) => {
+    if (urls[p]) { try { images.set(i, await loadImage(urls[p])); } catch { /* that page's crops are skipped */ } }
   }));
+  const regions = answerRegions(all, pagePaths.length);
+  const rubricQ = new Map((session.rubric?.questions || []).map(q => [q.q_no, q] as const));
 
-  // Build pages
-  const canvases: HTMLCanvasElement[] = [];
+  const f = new Flow();
+  overview(f, session, sheet, counted, paperMax, advice, opts.blind);
+  summaryTable(f, counted, advice);
+  all.forEach((q, i) => {
+    if (q.counted === false) return;
+    questionSection(f, q, rubricQ.get(q.q_no), regions[i], images, solutions, advice);
+  });
+  footers(f.pages, [session.title, opts.blind ? null : sheet.student_name].filter(Boolean).join(" · "));
 
-  // 1. Summary
-  canvases.push(renderSummaryPage(session, sheet, r.graded_questions || [], paperMax, opts.blind));
-
-  // 2. Focus / coaching
-  if (advice) {
-    const focus = renderFocusPage(advice);
-    if (focus) canvases.push(focus);
-  }
-
-  // 3. Per-question detail pages
-  for (const gq of counted) {
-    if (gq.not_attempted && classify(gq) === "skipped") continue;
-    const qPages = renderQuestionPage(gq, solutions, advice, pageImages);
-    canvases.push(...qPages);
-  }
-
-  // Assemble PDF
   let pdf: InstanceType<typeof jsPDF> | null = null;
-  for (const c of canvases) {
-    const pdfW = 210;
-    const pdfH = Math.round((c.height / c.width) * pdfW);
-    if (!pdf) pdf = new jsPDF({ orientation: "p", unit: "mm", format: [pdfW, pdfH] });
-    else pdf.addPage([pdfW, pdfH], "p");
-    pdf.addImage(c.toDataURL("image/jpeg", 0.9), "JPEG", 0, 0, pdfW, pdfH);
+  for (const c of f.pages) {
+    if (!pdf) pdf = new jsPDF({ orientation: "p", unit: "mm", format: "a4" });
+    else pdf.addPage("a4", "p");
+    pdf.addImage(c.toDataURL("image/jpeg", 0.88), "JPEG", 0, 0, 210, 297);
   }
-
   if (!pdf) throw new Error("No pages generated.");
   return pdf.output("blob");
 }
@@ -460,8 +578,9 @@ export async function downloadAdvancedReport(
   const store = supabase.storage.from(BUCKET);
   const { error } = await store.upload(path, blob, { contentType: "application/pdf", upsert: false });
   if (error) throw new Error(error.message);
+  // keep only the newest report of this sheet (the marked copy, marked_<ts>.pdf, is left alone)
   const { data: old } = await store.list(folder);
-  const stale = (old || []).map(f => `${folder}/${f.name}`).filter(p => p !== path && p.endsWith("_report.pdf"));
+  const stale = (old || []).map(f => `${folder}/${f.name}`).filter(p => p !== path && /\/report_\d+\.pdf$/.test(p));
   if (stale.length) await store.remove(stale);
   const { data: signed, error: signError } = await store.createSignedUrl(path, 600, {
     download: advancedReportFileName(session, sheet, opts.blind),

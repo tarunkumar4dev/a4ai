@@ -10,7 +10,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useMyScope } from "@/hooks/useMyScope";
 import { humanError } from "./checkerFetch";
 import {
-  compressedText, prepareUpload, requestRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, REPORT_LEVEL_LABEL,
+  compressedText, prepareUpload, requestRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, REPORT_LEVEL_LABEL, DEFAULT_REPORT_LEVEL,
   type PdfShrinkEvent, type PreparedUpload, type ReportLevel, type Strictness,
 } from "./copyCheckerApi";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
@@ -48,7 +48,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
   const [titleEdited, setTitleEdited] = useState(false);
   const [batchId, setBatchId] = useState("");
   const [strictness, setStrictness] = useState<Strictness>("medium");
-  const [reportLevel, setReportLevel] = useState<ReportLevel>("simple");
+  const [reportLevel, setReportLevel] = useState<ReportLevel>(DEFAULT_REPORT_LEVEL);
   const [busy, setBusy] = useState<string | null>(null);
   /** UI only: the test list folds to the chosen test (with "Change") so the next fields are in view. */
   const [pickingTest, setPickingTest] = useState(!initialTestId);
@@ -305,8 +305,8 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
             </div>
             <p className="mt-1.5 text-xs leading-5 text-gray-600">
               {reportLevel === "advanced"
-                ? "Includes model answers and personal fixes for each student."
-                : "Marks and feedback only."}
+                ? "Step-wise marking, model answer for every question, error analysis and a personal fix plan for each student."
+                : "Marks and short remarks only — no model answers or student analysis."}
             </p>
           </div>
         </section>
