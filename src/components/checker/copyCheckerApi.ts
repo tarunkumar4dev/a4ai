@@ -20,6 +20,8 @@ export interface RubricPoint { id: string; text: string; expected: string; marks
 export interface RubricQuestion {
   q_no: string; question_text: string; marks: number; answer_type?: string;
   scheme_source?: "key" | "estimated" | "adjusted"; or_group?: string | null;
+  /** mcq: the key's option letter ("b") */
+  correct_option?: string;
   points: RubricPoint[];
   subparts: { sub_id: string; text: string; marks: number; points: RubricPoint[] }[];
 }
@@ -30,6 +32,30 @@ export interface Rubric {
   marks_mismatch?: string;
   stated_max_marks?: number;
   document_type?: "test" | "assignment" | string;
+  /** the paper's total as the teacher typed it; the scheme is built to add up to it */
+  teacher_total?: number;
+}
+
+/** Saves the paper's real total on the scheme; a rebuild (requestRubric force) then makes the marks add up to it. */
+export async function setPaperTotal(sessionId: string, rubric: Rubric, total: number): Promise<void> {
+  const { error } = await supabase.from("check_sessions").update({ rubric: { ...rubric, teacher_total: total } }).eq("id", sessionId);
+  if (error) throw new Error(humanError(error));
+}
+
+/** Q16 (i)/(ii)/(iii)/(iv) wrongly stored as "OR" choices by older schemes (mirrors backend repair_roman_subparts):
+ *  all parts count. Returns the question's marks with that undone. */
+function questionMarks(q: RubricQuestion): number {
+  const subs = (q.subparts || []) as (RubricQuestion["subparts"][number] & { or_group?: string | null })[];
+  const roman = (g: string) => /^[ivx]+$/i.test(g.replace(q.q_no, "").replace(/^\d+/, "").replace(/[\s().[\]-]/g, ""));
+  if (!subs.some(s => s.or_group && roman(String(s.or_group)))) return q.marks;
+  const groups = new Map<string, number>();
+  let t = 0;
+  for (const s of subs) {
+    if (s.or_group && !roman(String(s.or_group))) groups.set(s.or_group, Math.max(groups.get(s.or_group) ?? 0, s.marks));
+    else t += s.marks;
+  }
+  for (const v of groups.values()) t += v;
+  return t;
 }
 
 /** Detect OR alternatives the AI didn't tag and assign or_group (mirrors backend _auto_or_groups). */
@@ -62,10 +88,11 @@ export function countedTotal(rubric: Rubric): number {
   let total = 0;
   const groups = new Map<string, number>();
   for (const q of rubric.questions) {
+    const m = questionMarks(q);
     if (q.or_group) {
-      groups.set(q.or_group, Math.max(groups.get(q.or_group) ?? 0, q.marks));
+      groups.set(q.or_group, Math.max(groups.get(q.or_group) ?? 0, m));
     } else {
-      total += q.marks;
+      total += m;
     }
   }
   for (const v of groups.values()) total += v;
@@ -282,4 +309,43 @@ export async function upgradeCheckSession(sessionId: string): Promise<{ status: 
   const { data, error } = await supabase.rpc("upgrade_check_session", { p_session_id: sessionId });
   if (error) throw new Error(humanError(error));
   return data as { status: string; advice_queued: number };
+}
+
+/** What the advanced report of one copy needs, read fresh from the server (the copy's row in memory may be from
+ *  before its advice / the session's model answers were ready). */
+export interface AdvancedParts {
+  solutions: Record<string, unknown> | null; solutions_status: SolutionsStatus;
+  advice: Record<string, unknown> | null; advice_status: AdviceStatus;
+}
+
+const ADVANCED_POLL_MS = 3_000;
+/** Advice usually lands 15–60 s after a copy is checked. */
+export const ADVANCED_WAIT_MS = 75_000;
+
+/** Reads the model answers + this copy's advice. While either is still being prepared ("building") it reads again
+ *  every few seconds, up to `waitMs`; `onWait` is called once when it starts waiting. Never throws for "not ready":
+ *  the caller builds the advanced report with whatever is there. */
+export async function freshAdvancedParts(sessionId: string, sheetId: string,
+  opts: { waitMs?: number; onWait?: () => void; sleep?: (ms: number) => Promise<void> } = {}): Promise<AdvancedParts> {
+  const waitMs = opts.waitMs ?? ADVANCED_WAIT_MS;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
+  const started = Date.now();
+  let waited = false;
+  for (;;) {
+    const [{ data: s, error: se }, { data: sh, error: she }] = await Promise.all([
+      supabase.from("check_sessions").select("solutions,solutions_status").eq("id", sessionId).maybeSingle(),
+      supabase.from("check_sheets").select("advice,advice_status").eq("id", sheetId).maybeSingle(),
+    ]);
+    if (se || she) throw new Error(humanError(se || she));
+    const parts: AdvancedParts = {
+      solutions: (s?.solutions as Record<string, unknown> | null) ?? null,
+      solutions_status: (s?.solutions_status as SolutionsStatus) ?? "none",
+      advice: (sh?.advice as Record<string, unknown> | null) ?? null,
+      advice_status: (sh?.advice_status as AdviceStatus) ?? "none",
+    };
+    const pending = parts.advice_status === "building" || parts.solutions_status === "building";
+    if (!pending || Date.now() - started >= waitMs) return parts;
+    if (!waited) { waited = true; opts.onWait?.(); }
+    await sleep(ADVANCED_POLL_MS);
+  }
 }

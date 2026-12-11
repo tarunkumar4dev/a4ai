@@ -1,10 +1,11 @@
 // src/components/checker/markedCopyLayout.ts
 // Where the red pen writes on a marked copy — pure functions (no canvas), so they can be tested with a fixture copy.
-// Rule (like a teacher checking in school): the marks of every answer are written ON the page, right next to
-// where that answer starts (page_index + y_start), in the emptiest spot near it — found with an ink map of the
-// page, so the red pen avoids the student's writing. The comment goes beside the marks only where the paper is
-// blank; otherwise the marks get a numbered marker (①, ②) and the comment is written in full under the page
-// ("Teacher's notes", a white band added below the image). Nothing is cut short.
+// Rule (like a teacher checking in school): the circled marks of every answer are written AT the question's number
+// (page_index + y_start; margin or just above the "Ans 3)" label, found with an ink map of the page so the red pen
+// avoids the student's words), with a big tick / cross across the answer itself. The remark is written ON the answer,
+// right under its last written line (never in a side column); where the answer runs straight into the next one, the
+// marks get a numbered marker (①, ②) and the remark is written in full under the page ("Teacher's notes", a white
+// band added below the image). Nothing is cut short.
 
 import { effectiveMarks } from "./AiGradeBreakdown";
 import type { GradedQuestion } from "./AiGradeBreakdown";
@@ -142,6 +143,108 @@ export function findSpot(g: InkGrid, w: number, h: number, o: {
   return best;
 }
 
+/** Leftmost ink x (page px) in the rows y0..y1 — where the answer's "Ans 3)" label starts — or null when blank. */
+export function inkLeftAt(g: InkGrid, y0: number, y1: number): number | null {
+  const r0 = Math.max(0, Math.floor(y0 / g.cell)), r1 = Math.min(g.rows, Math.ceil(y1 / g.cell));
+  let best = Infinity;
+  for (let r = r0; r < r1; r++) {
+    for (let c = 0; c < Math.min(g.cols, best); c++) {
+      if (g.ink[r * g.cols + c]) { best = c; break; }
+    }
+  }
+  return best === Infinity ? null : best * g.cell;
+}
+
+/** Lowest inked y (page px) in the rows y0..y1 — where the answer's writing ends — or null when blank. */
+export function inkBottomAt(g: InkGrid, y0: number, y1: number): number | null {
+  const r0 = Math.max(0, Math.floor(y0 / g.cell)), r1 = Math.min(g.rows, Math.ceil(y1 / g.cell));
+  for (let r = r1 - 1; r >= r0; r--) {
+    for (let c = 0; c < g.cols; c++) if (g.ink[r * g.cols + c]) return (r + 1) * g.cell;
+  }
+  return null;
+}
+
+/**
+ * Where a teacher writes the circled marks: AT the question — in the margin just left of the "Ans 3)" label when
+ * there is room, else just above / on the start line beside the label. Only when all of that is covered in writing
+ * does it move along the same line to blank paper (never far from the start of the answer). Never on a taken box.
+ */
+export function teacherSpot(g: InkGrid, w: number, h: number, o: {
+  startY: number; top: number; bottom: number; pageW: number; pad: number; taken: Rect[]; gap?: number;
+}): (Rect & { ink: number }) | null {
+  const gap = o.gap ?? 6;
+  const left = inkLeftAt(g, o.startY - h * 0.2, o.startY + h * 1.1);
+  const xMax = o.pageW - o.pad - w;
+  if (xMax < o.pad) return null;
+  const label = left ?? o.pad + w * 0.5;
+  const margin = label - o.pad >= w * 0.9;              // room for the marks left of the label
+  const anchorX = Math.min(xMax, Math.max(o.pad, margin ? label - w - 4 : label));
+  const anchorY = margin ? o.startY - h * 0.2 : o.startY - h * 0.95;
+  const yMin = Math.max(o.top, o.startY - h * 1.6), yMax = Math.min(o.bottom - h, o.startY + h * 0.9);
+  if (yMax < yMin - 1e-6) return null;
+  const xStep = Math.max(g.cell, w / 6), yStep = Math.max(g.cell, h / 4);
+  let best: (Rect & { ink: number }) | null = null, bestScore = Infinity;
+  for (let y = yMin; y <= yMax + 1e-6; y += yStep) {
+    for (let x = o.pad; x <= xMax + 1e-6; x += xStep) {
+      const r = { x, y, w, h };
+      if (o.taken.some(t => overlaps(r, t, gap))) continue;
+      const ink = inkIn(g, r);
+      // ink dominates — blank paper anywhere on the question's lines beats covering the student's writing (a
+      // teacher writes the marks at the end of the question line rather than over the answer); then staying on the
+      // question's line, then near the label
+      const score = ink * 40 + (Math.abs(y - anchorY) / h) * 0.5 + (Math.abs(x - anchorX) / o.pageW) * 4;
+      if (score < bestScore) { bestScore = score; best = { ...r, ink }; }
+    }
+  }
+  return best;
+}
+
+/**
+ * Where the teacher's remark goes: on blank paper right under the answer's last written line, starting at the
+ * answer's own left edge (and before the next answer starts) — the way a teacher writes a remark at the end of an
+ * answer. Tries the normal width, then the full width from the answer's edge (fewer, longer lines). null when the
+ * answer runs straight into the next one or to the page bottom: the remark then goes to the notes under the page.
+ */
+export function answerEndSpot(g: InkGrid, fit: (width: number) => { lines: string[]; subLines: number; h: number }, o: {
+  startY: number; endY: number; pageW: number; pad: number; taken: Rect[]; maxInk: number; blockWidth: number;
+}): (Rect & { ink: number; lines: string[]; subLines: number }) | null {
+  // no ink found (faint pencil the map missed): just under the answer's start line
+  const last = inkBottomAt(g, o.startY + 1, o.endY - 2) ?? o.startY + g.cell;
+  const left = Math.max(o.pad, inkLeftAt(g, o.startY, last) ?? o.pad);
+  // a remark under an answer reads best as one or two long lines; the narrow block only when that doesn't fit
+  const widths = [Math.min(o.pageW - o.pad - left, o.pageW * 0.75), o.blockWidth].filter((w, i, a) => w >= 160 && a.indexOf(w) === i);
+  for (const width of widths) {
+    const t = fit(width);
+    const y = last + Math.max(6, g.cell);
+    if (y + t.h > o.endY - 4) continue;
+    const step = Math.max(g.cell, width / 8);
+    for (let x = left; x + width <= o.pageW - o.pad + 1e-6; x += step) {
+      const r = { x, y, w: width, h: t.h };
+      if (o.taken.some(tk => overlaps(r, tk, 6))) continue;
+      const ink = inkIn(g, r);
+      if (ink <= o.maxInk) return { ...r, ink, lines: t.lines, subLines: t.subLines };
+      break;                                   // writing right under the answer: moving sideways would be "the side"
+    }
+  }
+  return null;
+}
+
+/** The big tick / cross a teacher draws across the answer itself (a see-through pen stroke, no backing). */
+function strokeSpot(g: InkGrid, startY: number, endY: number, chipH: number, pageW: number, taken: Rect[]): Rect | null {
+  const top = startY + chipH * 0.5;
+  // over the writing, not the blank paper after it: stop at the answer's last inked row
+  const last = inkBottomAt(g, top, endY);
+  const bottom = Math.min(endY - chipH * 0.15, last == null ? endY : last);   // the remark goes right below
+  const size = Math.min((bottom - top) * 0.85, pageW * 0.13);
+  if (size < chipH * 1.1) return null;                    // a one-line answer: the small tick by the marks is enough
+  const y = top + (bottom - top - size) / 2;
+  for (const f of [0.6, 0.45, 0.75, 0.3]) {
+    const r = { x: pageW * f - size / 2, y, w: size, h: size };
+    if (!taken.some(t => overlaps(r, t, 4))) return r;
+  }
+  return null;
+}
+
 // ── Marks on the page ───────────────────────────────────────────────
 
 export type Tick = "full" | "partial" | "zero" | "none";
@@ -162,9 +265,11 @@ export const chipText = (q: GradedQuestion, assignmentMode = false) => {
 
 export interface OnPage {
   q_no: string;
-  chip: Rect & { ink: number };           // circled marks (+ tick) — always on the page, next to the answer
+  chip: Rect & { ink: number };           // circled marks — always on the page, at the question's number
   text: string;                           // "3/4" (+ " ①" when the comment went to the notes)
   tick: Tick;
+  /** the big tick / cross across the answer; null → the small tick goes beside the marks instead */
+  stroke: Rect | null;
   /** sub-part marks (first `subLines` lines, small font) + comment, only on blank paper */
   block: (Rect & { ink: number; lines: string[]; subLines: number }) | null;
 }
@@ -172,10 +277,11 @@ export interface Note { marker: string; q_no: string; text: string }
 export interface PageMarks { placed: OnPage[]; notes: Note[] }
 
 /**
- * Marks for every answer on one page, in answer order. The chip goes in the emptiest spot within ~6% of the page
- * height around where the answer starts (falls back to the right edge when the page is full of writing — the
- * renderer then puts a white backing under it). The comment block is placed only on near-blank paper between this
- * answer and the next one; otherwise marker + note. `chipSize(text)` gives the chip's size for its text.
+ * Marks for every answer on one page, in answer order, the way a teacher marks a copy: the circled marks at the
+ * question's number (teacherSpot — margin / above the "Ans 3)" label; to the right on the same line only when that is
+ * all writing; the renderer puts a white backing under it if it must sit on ink), a big tick / cross across the
+ * answer itself, and the comment only on near-blank paper between this answer and the next — otherwise marker + note.
+ * `chipSize(text)` gives the chip's size for its text.
  */
 export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], o: {
   grid: InkGrid; pageW: number; pageH: number; top: number; bottom: number; pad: number;
@@ -199,28 +305,31 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
     const size = o.chipSize(`${text} ①`);           // room for a marker, whether or not it is needed
     const minY = Math.max(o.top, q.prefY - size.h * 0.6);
     const maxY = Math.min(o.bottom, Math.max(q.prefY + near + size.h, minY + size.h));
-    const chip = findSpot(o.grid, size.w, size.h, {
-      anchorY: q.prefY, minY, maxY, minX: o.pageW * 0.3, pageW: o.pageW, pad: o.pad, taken,
+    const chip = teacherSpot(o.grid, size.w, size.h, {
+      startY: q.prefY, top: o.top, bottom: o.bottom, pageW: o.pageW, pad: o.pad, taken,
     }) ?? findSpot(o.grid, size.w, size.h, {     // crowded: anywhere at that height, even over earlier marks' gap
       anchorY: q.prefY, minY: Math.max(0, minY - near), maxY: Math.min(o.pageH, maxY + near), minX: o.pad,
       pageW: o.pageW, pad: o.pad, taken, gap: 0,
     }) ?? { x: o.pageW - o.pad - size.w, y: Math.min(Math.max(o.top, q.prefY), o.bottom - size.h), w: size.w, h: size.h, ink: 1 };
     taken.push(chip);
+    const tick = tickOf(q);
+    const stroke = tick === "none" ? null : strokeSpot(o.grid, q.prefY, nextY, size.h, o.pageW, taken);
+    if (stroke) taken.push(stroke);
 
     let block: OnPage["block"] = null;
     const body = [sub, comment].filter(Boolean) as string[];
     if (body.length) {
-      const subL = sub ? wrapText(sub, o.blockWidth, o.measure, o.fonts.sub) : [];
-      const comL = comment ? wrapText(comment, o.blockWidth, o.measure, o.fonts.comment) : [];
-      const lines = [...subL, ...comL];
-      const subLines = subL.length;
-      const h = subLines * o.fonts.subH + comL.length * o.fonts.commentH;
-      const spot = findSpot(o.grid, o.blockWidth, h, {
-        anchorY: chip.y + chip.h, minY: chip.y, maxY: Math.min(o.bottom, Math.max(nextY, chip.y + chip.h) + near),
-        minX: o.pageW * 0.25, pageW: o.pageW, pad: o.pad, taken,
+      const fit = (width: number) => {
+        const subL = sub ? wrapText(sub, width, o.measure, o.fonts.sub) : [];
+        const comL = comment ? wrapText(comment, width, o.measure, o.fonts.comment) : [];
+        return { lines: [...subL, ...comL], subLines: subL.length, h: subL.length * o.fonts.subH + comL.length * o.fonts.commentH };
+      };
+      // on the answer, like a teacher: right under the last line the student wrote — never in a side column
+      const spot = answerEndSpot(o.grid, fit, {
+        startY: q.prefY, endY: Math.min(o.bottom, nextY), pageW: o.pageW, pad: o.pad, taken, maxInk, blockWidth: o.blockWidth,
       });
-      if (spot && spot.ink <= maxInk) {
-        block = { ...spot, lines, subLines };
+      if (spot) {
+        block = spot;
         taken.push(spot);
       } else {
         n += 1;
@@ -229,7 +338,7 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
         notes.push({ marker: m, q_no: q.q_no, text: body.join(" — ") });
       }
     }
-    placed.push({ q_no: q.q_no, chip, text, tick: tickOf(q), block });
+    placed.push({ q_no: q.q_no, chip, text, tick, stroke, block });
   });
   return { placed, notes };
 }
@@ -266,7 +375,9 @@ export function answerRegions(questions: GradedQuestion[], pageCount: number): S
     // a little air above (the question number); stop just before the next answer's number, so a one-line
     // answer doesn't drag in the next one; still at least about two ruled lines tall
     return out.map(s => {
-      const top = Math.max(0, s.top - 0.015);
+      // ~2 ruled lines of air above: the AI's y_start often lands a line or two low on a dense page, and the
+      // answer's own first line (with its number) must never be cut off the top
+      const top = Math.max(0, s.top - 0.035);
       const bottom = Math.min(1, Math.max(s.bottom < 1 ? s.bottom - 0.005 : 1, top + 0.045));
       return { page: s.page, top, bottom };
     });

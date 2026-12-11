@@ -28,7 +28,7 @@ const OPTS = {
 };
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const boxes = (placed: ReturnType<typeof layoutOnPage>["placed"]) =>
-  placed.flatMap(p => (p.block ? [p.chip, p.block] : [p.chip]));
+  placed.flatMap(p => [p.chip, ...(p.block ? [p.block] : []), ...(p.stroke ? [p.stroke] : [])]);
 
 describe("text helpers", () => {
   it("wraps without dropping a single word", () => {
@@ -96,6 +96,26 @@ describe("marks on the page (2-page fixture copy)", () => {
     expect(notes).toHaveLength(0);
   });
 
+  it("the remark is written ON the answer, under its last line, from the answer's left edge — not in a side column", () => {
+    const q2 = onPage(0).find(q => q.q_no === "2")!;
+    const end = q2.prefY + 400;
+    const g = grid((x, y) => x >= 90 && x < 700 && y >= q2.prefY && y < end);
+    const p = layoutOnPage(onPage(0), { ...OPTS, grid: g }).placed.find(x => x.q_no === "2")!;
+    expect(p.block).not.toBeNull();
+    expect(p.block!.y).toBeGreaterThanOrEqual(end);
+    expect(p.block!.y).toBeLessThanOrEqual(end + 40);
+    expect(p.block!.x).toBeLessThanOrEqual(100);               // starts where the answer starts, not at the right
+    expect(p.block!.ink).toBe(0);
+  });
+
+  it("an answer that runs to the page bottom: the remark goes to the notes, never beside the writing", () => {
+    const q2 = onPage(0).find(q => q.q_no === "2")!;
+    const g = grid((x, y) => x >= 90 && x < 700 && y >= q2.prefY);
+    const { placed, notes } = layoutOnPage(onPage(0), { ...OPTS, grid: g });
+    expect(placed.find(x => x.q_no === "2")!.block).toBeNull();
+    expect(notes.map(n => n.q_no)).toContain("2");
+  });
+
   it("the red pen avoids the student's writing", () => {
     const g = grid((x) => x < 800);
     const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: g });
@@ -123,6 +143,45 @@ describe("marks on the page (2-page fixture copy)", () => {
     expect(placed.find(p => p.q_no === "12")!.text).toBe("N.A.");   // nothing to say: no marker
   });
 
+  it("like a teacher: marks in the margin right beside the question number, on its line", () => {
+    // writing from x=160 (a ruled margin on the left), every line of the page
+    const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x >= 160 && x < 1150) });
+    for (const p of placed) {
+      const q = onPage(1).find(x => x.q_no === p.q_no)!;
+      expect(p.chip.ink).toBe(0);
+      expect(p.chip.x + p.chip.w).toBeLessThanOrEqual(160);             // in the margin, not the far right
+      expect(Math.abs(p.chip.y - q.prefY)).toBeLessThanOrEqual(2 * 50);  // on the question's own line
+    }
+  });
+
+  it("no margin: marks just above the 'Ans N)' label, at its left — not in the blank space at the far right", () => {
+    // each answer is written in a block from its start to 40 px before the next one: the gap above a label is blank
+    const qsP = onPage(0);
+    const inked = (x: number, y: number) => x < 1000 && qsP.some((q, i) => {
+      const end = i + 1 < qsP.length ? qsP[i + 1].prefY - 60 : H;
+      return y >= q.prefY && y < end;
+    });
+    const { placed } = layoutOnPage(qsP, { ...OPTS, grid: grid(inked) });
+    for (const p of placed) {
+      const q = qsP.find(x => x.q_no === p.q_no)!;
+      expect(p.chip.x).toBeLessThan(W * 0.3);
+      expect(p.chip.y).toBeLessThan(q.prefY);
+      expect(q.prefY - p.chip.y).toBeLessThanOrEqual(90);
+    }
+  });
+
+  it("a big tick / cross across each long answer; none for a blank answer", () => {
+    const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x < 800) });
+    const q12 = placed.find(p => p.q_no === "12")!;
+    expect(q12.stroke).toBeNull();
+    const withStroke = placed.filter(p => p.stroke);
+    expect(withStroke.length).toBeGreaterThan(0);
+    for (const p of withStroke) {
+      const q = onPage(1).find(x => x.q_no === p.q_no)!;
+      expect(p.stroke!.y).toBeGreaterThan(q.prefY);                      // over the answer, below its label
+    }
+  });
+
   it("taken boxes (the total on page 1) are never written over", () => {
     const total = { x: W - 400, y: 0, w: 380, h: 200 };
     const { placed } = layoutOnPage(onPage(0), { ...OPTS, grid: grid(), taken: [total] });
@@ -141,9 +200,10 @@ describe("answer regions (advanced report crops)", () => {
         expect(got[i].bottom).toBeCloseTo(b, 6);
       });
     };
-    near(r[0], [[0, 0.065, 0.295]]);                        // Q1: 80 → stops just above Q2 at 300
-    near(r[1], [[0, 0.285, 1], [1, 0, 0.115]]);             // Q2 → stops just above Q8 on p.2
-    near(r[6], [[1, 0.915, 1]]);                            // last answer: to the page end
+    // tops start ~2 ruled lines above y_start (the AI's estimate often lands a line or two low)
+    near(r[0], [[0, 0.045, 0.295]]);                        // Q1: 80 → stops just above Q2 at 300
+    near(r[1], [[0, 0.265, 1], [1, 0, 0.115]]);             // Q2 → stops just above Q8 on p.2
+    near(r[6], [[1, 0.895, 1]]);                            // last answer: to the page end
   });
 
   it("inkRowRuns groups written rows; stray dots don't count", () => {

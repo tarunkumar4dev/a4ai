@@ -49,6 +49,10 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
   const [batchId, setBatchId] = useState("");
   const [strictness, setStrictness] = useState<Strictness>("medium");
   const [reportLevel, setReportLevel] = useState<ReportLevel>(DEFAULT_REPORT_LEVEL);
+  /** The paper's total marks as printed on it ("Maximum Marks: 35"). Optional; the scheme must add up to it. */
+  const [paperTotal, setPaperTotal] = useState("");
+  const totalNum = Number(paperTotal);
+  const totalValid = paperTotal.trim() === "" || (Number.isFinite(totalNum) && totalNum > 0 && totalNum <= 1000);
   const [busy, setBusy] = useState<string | null>(null);
   /** UI only: the test list folds to the chosen test (with "Change") so the next fields are in view. */
   const [pickingTest, setPickingTest] = useState(!initialTestId);
@@ -90,7 +94,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
     }
   }, [source, chosenTest, qpFiles, titleEdited]);
 
-  const canCreate = !!title.trim() && (source === "test" ? !!testId : qpFiles.length > 0) && !busy;
+  const canCreate = !!title.trim() && (source === "test" ? !!testId : qpFiles.length > 0) && !busy && totalValid;
 
   async function create() {
     if (!user || !canCreate) return;
@@ -118,6 +122,8 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
         batch_id: batchId || null,
         subject: chosenTest?.subject || null, class_grade: chosenTest?.class_grade || null,
         strictness, report_level: reportLevel,
+        // read by the server when it builds the scheme: the paper's own total wins over AI-guessed marks
+        total_marks: source === "upload" && paperTotal.trim() && totalValid ? totalNum : null,
       }).select("id").single();
       if (error) throw error;
 
@@ -156,6 +162,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
     : source === "test" && !testId ? "Pick a test from your list to continue."
     : source === "upload" && !qpFiles.length ? "Add a photo or PDF of the question paper to continue."
     : !title.trim() ? "Give this check a name to continue."
+    : !totalValid ? "Total marks must be a number between 1 and 1000."
     : null;
 
   return (
@@ -266,6 +273,19 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
             <input value={title} onChange={e => { setTitle(e.target.value); setTitleEdited(true); }} placeholder="e.g. Unit Test 2 – Science"
               id="check-title" required aria-required="true" className="ck-input mt-1.5" />
           </div>
+          {source === "upload" && (
+            <div>
+              <label htmlFor="check-total" className="flex items-baseline justify-between text-[13px] font-semibold text-gray-800">
+                Total marks of the paper <span aria-hidden="true" className="text-[11px] font-medium text-gray-500">Recommended</span>
+              </label>
+              <input id="check-total" inputMode="decimal" value={paperTotal} onChange={e => setPaperTotal(e.target.value.replace(/[^0-9.]/g, ""))}
+                placeholder="e.g. 35" aria-describedby="check-total-help" aria-invalid={!totalValid}
+                className="ck-input mt-1.5 sm:max-w-[10rem]" />
+              <p id="check-total-help" className="mt-1.5 text-xs leading-5 text-gray-600">
+                As printed on the paper ("Maximum Marks"). If the paper doesn't show marks for each question, the AI splits this total — otherwise it has to guess.
+              </p>
+            </div>
+          )}
           {scope.batches.length > 0 && (
             <div>
               <label htmlFor="check-batch" className="text-[13px] font-semibold text-gray-800">Class</label>

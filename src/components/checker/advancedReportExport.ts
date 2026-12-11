@@ -14,8 +14,10 @@
 import { supabase } from "@/lib/supabaseClient";
 import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
 import type { CheckSession, CheckSheet, RubricQuestion } from "./copyCheckerApi";
-import type { Advice, AdviceLeaf, GradedQuestion, PointGrade, Solutions, StepStatus } from "./AiGradeBreakdown";
-import { ERROR_LABEL, STEP_LABEL, effectiveMarks } from "./AiGradeBreakdown";
+import type {
+  Advice, AdviceLeaf, CopyReliability, GradedQuestion, PointGrade, Reliability, SecondCheck, Solutions, StepStatus,
+} from "./AiGradeBreakdown";
+import { ERROR_LABEL, RELIABILITY_STYLE, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGradeBreakdown";
 import { marksText, sheetTotal } from "./checkerExport";
 import { markedCopyPages } from "./markedCopyExport";
 import { type Measure, type Slice, answerInkExtent, answerRegions, inkGridFromLuma, wrapText } from "./markedCopyLayout";
@@ -33,14 +35,19 @@ const F = {
   label: `bold 21px ${SANS}`, h2: `bold 34px ${SANS}`, h1: `bold 40px ${SANS}`,
 };
 const LH = { body: 36, small: 31 };
+// Soft, low-glare palette: muted text colours that still read clearly on paper (all ≥ 4.5:1 on white), pastel
+// fills, and separate lighter BAR tints so long rows of bars don't glare.
 const COL = {
-  bg: "#FFFFFF", fg: "#111827", muted: "#4B5563", faint: "#9CA3AF", border: "#E5E7EB", panel: "#F3F4F6",
-  green: "#047857", greenBg: "#ECFDF5", greenBorder: "#A7F3D0",
-  amber: "#B45309", amberBg: "#FFFBEB", amberBorder: "#FDE68A",
-  red: "#DC2626", redBg: "#FEF2F2", redBorder: "#FECACA",
-  blue: "#1D4ED8", blueBg: "#EFF6FF", blueBorder: "#BFDBFE",
-  violet: "#6D28D9", violetBg: "#F5F3FF", violetBorder: "#DDD6FE",
+  bg: "#FFFFFF", fg: "#1F2937", muted: "#5B6472", faint: "#9AA1AC", border: "#ECEEF1", panel: "#F6F7F9",
+  green: "#2F7552", greenBg: "#F1F8F4", greenBorder: "#D3EADD",
+  amber: "#9A5B13", amberBg: "#FDF8EF", amberBorder: "#F1E1C2",
+  red: "#B23B34", redBg: "#FCF3F2", redBorder: "#F1D6D3",
+  blue: "#335C9E", blueBg: "#F2F6FC", blueBorder: "#D6E2F3",
+  violet: "#5E4A9E", violetBg: "#F6F4FB", violetBorder: "#E1DBF1",
 };
+const BAR = { track: "#EEF0F3", green: "#8CC7A6", amber: "#EBC07F", red: "#E9A39C", blue: "#9DB8E3", muted: "#C3C8D0" };
+const barTint = (fg: string) => fg === COL.green ? BAR.green : fg === COL.amber ? BAR.amber : fg === COL.red ? BAR.red
+  : fg === COL.blue ? BAR.blue : BAR.muted;
 const STEP_COL: Record<StepStatus, string> = { correct: COL.green, partial: COL.amber, missing: COL.faint, wrong: COL.red };
 const STEP_ICON: Record<StepStatus, string> = { correct: "✓", partial: "◐", missing: "○", wrong: "✗" };
 const VERDICT_ICON = { full: "✓", mostly: "◐", partial: "◐", none: "✗" } as const;
@@ -103,7 +110,8 @@ class Flow {
   /** Wrapped text, page breaks between lines — nothing is ever cut. */
   text(text: string, o: { font?: string; color?: string; x?: number; w?: number; lh?: number; prefix?: { text: string; color: string; font?: string } } = {}) {
     const font = o.font ?? F.body, lh = o.lh ?? LH.body, x = o.x ?? P;
-    const indent = o.prefix ? 36 : 0;
+    // room for the prefix ("✓", "1.", "+0.5") so the text never runs into it
+    const indent = o.prefix ? Math.max(36, Math.ceil(this.measure(o.prefix.text, o.prefix.font ?? F.bodyB)) + 14) : 0;
     const lines = wrapText(text, (o.w ?? CONTENT_W - (x - P)) - indent, this.measure, font);
     lines.forEach((line, i) => {
       this.ensure(lh);
@@ -119,12 +127,15 @@ class Flow {
   }
 
   /** Coloured section label; keeps at least `keep` px of what follows on the same page. */
-  label(text: string, fg: string, bg: string, border: string, keep = 2 * LH.body) {
-    this.ensure(48 + keep);
-    roundRect(this.ctx, P, this.y, CONTENT_W, 40, 8, bg, border);
+  label(text: string, fg: string, _bg: string, _border: string, keep = 2 * LH.body) {
+    // clean heading: a short accent mark, the title, a hairline — no filled boxes
+    this.ensure(52 + keep);
+    roundRect(this.ctx, P, this.y + 9, 6, 24, 3, barTint(fg) === BAR.muted ? "#D5D9DF" : barTint(fg));
     this.ctx.font = F.label; this.ctx.fillStyle = fg;
-    this.ctx.fillText(text.toUpperCase(), P + 16, this.y + 10);
-    this.y += 54;
+    this.ctx.fillText(text.toUpperCase(), P + 18, this.y + 10);
+    this.ctx.strokeStyle = COL.border; this.ctx.lineWidth = 1.5;
+    this.ctx.beginPath(); this.ctx.moveTo(P, this.y + 46); this.ctx.lineTo(P + CONTENT_W, this.y + 46); this.ctx.stroke();
+    this.y += 60;
   }
 
   /** Rounded chip at (x, y); returns its width. */
@@ -144,8 +155,8 @@ class Flow {
     this.ctx.font = F.body; this.ctx.fillStyle = COL.fg;
     const shown = wrapText(label, labelW, this.measure, F.body)[0] ?? "";
     this.ctx.fillText(shown === label ? shown : `${shown.replace(/\s*\S*$/, "")}…`, P, this.y + 4, labelW);
-    roundRect(this.ctx, barX, this.y + 10, barW, 20, 10, "#E5E7EB");
-    if (frac > 0) roundRect(this.ctx, barX, this.y + 10, Math.max(20, barW * Math.min(1, frac)), 20, 10, color);
+    roundRect(this.ctx, barX, this.y + 12, barW, 16, 8, BAR.track);
+    if (frac > 0) roundRect(this.ctx, barX, this.y + 12, Math.max(16, barW * Math.min(1, frac)), 16, 8, barTint(color));
     this.ctx.font = F.smallB; this.ctx.fillStyle = color; this.ctx.textAlign = "right";
     this.ctx.fillText(value, P + CONTENT_W, this.y + 6);
     this.ctx.textAlign = "left";
@@ -214,18 +225,98 @@ function trimToInk(img: HTMLImageElement, s: Slice): Slice | null {
 
 // ── Overview ──────────────────────────────────────────────────────
 
-function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: GradedQuestion[], paperMax: number,
-  advice: Advice | null, blind: boolean) {
+const REL_COL: Record<Reliability["level"], { fg: string; bg: string; border: string }> = {
+  high: { fg: COL.green, bg: COL.greenBg, border: COL.greenBorder },
+  medium: { fg: COL.amber, bg: COL.amberBg, border: COL.amberBorder },
+  low: { fg: COL.red, bg: COL.redBg, border: COL.redBorder },
+};
+
+/** How far the marking can be trusted: score, how many answers are reliable, what the second examiner found. */
+function reliabilityPanel(f: Flow, r: CopyReliability | null) {
+  if (!r || r.score == null || !r.level) return;
+  const c = REL_COL[r.level];
+  f.label("How reliable is this marking", c.fg, c.bg, c.border, 3 * LH.body);
+  f.text(`Marking reliability ${r.score}/100 — ${RELIABILITY_STYLE[r.level].label.toLowerCase()}.`, { font: F.bodyB, color: c.fg });
+  f.text(`${r.questions.high} answers reliable · ${r.questions.medium} fairly reliable · ${r.questions.low} marked "check this" for the teacher.`,
+    { color: COL.fg });
+  const sc = r.second_check;
+  if (sc?.checked) {
+    f.text(`A second AI examiner independently re-marked the ${sc.checked} answer${sc.checked === 1 ? "" : "s"} most likely to be disputed: `
+      + `agreed on ${sc.agreed}${sc.disagreed ? `, differed on ${sc.disagreed} (sent to the teacher; marks not changed)` : ""}.`, { color: COL.fg });
+  }
+  f.text("Every mark is tied to a point of the marking scheme and to the student's own words, which are quoted below. "
+    + "Reliability goes down for unclear handwriting, borderline points, an estimated marking split or any automatic-check mismatch.",
+    { font: F.small, lh: LH.small, color: COL.muted });
+  f.y += 16;
+}
+
+const TYPE_LABEL: Record<string, string> = {
+  mcq: "Multiple choice", one_word: "One word / fill in", short: "Short answer", long: "Long answer",
+  numerical: "Numericals", derivation: "Derivations", diagram: "Diagrams", case_based: "Case-based", assertion_reason: "Assertion–reason",
+  descriptive: "Descriptive", definition: "Definitions",
+};
+const typeLabel = (t: string) => TYPE_LABEL[t] ?? (t.replace(/_/g, " ").replace(/^./, c => c.toUpperCase()));
+
+/** Marks by kind of question (MCQ, short, long, numericals…) — where the student is strong / weak as a test-taker. */
+function sectionAnalysis(f: Flow, counted: GradedQuestion[], rubricQ: Map<string, RubricQuestion>) {
+  const by = new Map<string, { got: number; max: number; n: number }>();
+  for (const q of counted) {
+    const t = rubricQ.get(q.q_no)?.answer_type || "";
+    if (!t) continue;
+    const e = by.get(t) ?? { got: 0, max: 0, n: 0 };
+    e.got += q.not_attempted ? 0 : effectiveMarks(q); e.max += q.max_marks; e.n += 1;
+    by.set(t, e);
+  }
+  if (by.size < 2) return;                                  // one kind only: the score above already says it
+  f.label("Marks by type of question", COL.blue, COL.blueBg, COL.blueBorder, 3 * 48);
+  for (const [t, e] of [...by.entries()].sort((a, b) => a[1].got / a[1].max - b[1].got / b[1].max)) {
+    const pct = e.max ? e.got / e.max : 0;
+    f.bar(`${typeLabel(t)} (${e.n} Q)`, pct, `${fmt(e.got)}/${fmt(e.max)} · ${Math.round(pct * 100)}%`,
+      pct >= 0.75 ? COL.green : pct >= 0.5 ? COL.amber : COL.red);
+  }
+  f.y += 16;
+}
+
+/** Mistakes a student can fix next time without new learning (slips, missed steps / terms / units, misreading). */
+const RECOVERABLE = new Set(["calculation", "incomplete", "keyword_missing", "presentation", "misread_question"]);
+
+/** "Potential" and "Easy marks": the score this copy would have with the easy slips fixed, and which questions. */
+function potentialTiles(f: Flow, total: number, paperMax: number, counted: GradedQuestion[], advice: Advice | null) {
+  const easy = advice?.recoverable_marks ?? 0;
+  if (!advice || easy <= 0 || paperMax <= 0) return;
+  const qs = counted.filter(q => leafKeys(q).some(k => RECOVERABLE.has(String(advice.by_leaf[k]?.error_type || ""))))
+    .map(q => `Q${q.q_no}`);
+  const potential = Math.min(paperMax, total + easy);
   const { ctx } = f;
-  roundRect(ctx, P, f.y, CONTENT_W, 150, 16, COL.violetBg, COL.violetBorder);
+  const w = Math.floor((CONTENT_W - 16) / 2);
+  const tile = (x: number, eyebrow: string, big: string, small: string) => {
+    roundRect(ctx, x, f.y, w, 132, 14, COL.greenBg, COL.greenBorder);
+    ctx.textAlign = "center"; ctx.fillStyle = COL.green;
+    ctx.font = F.label; ctx.fillText(eyebrow, x + w / 2, f.y + 16);
+    ctx.font = `bold 44px ${SANS}`; ctx.fillText(big, x + w / 2, f.y + 46);
+    ctx.font = F.small; ctx.fillStyle = COL.muted;
+    ctx.fillText(small, x + w / 2, f.y + 98, w - 32);
+    ctx.textAlign = "left";
+  };
+  tile(P, "POTENTIAL SCORE", `${Math.round(potential / paperMax * 100)}%`, `${fmt(potential)} of ${fmt(paperMax)} with the easy slips fixed`);
+  tile(P + w + 16, "EASY MARKS LOST", `+${fmt(easy)}`, qs.length ? qs.slice(0, 8).join(", ") + (qs.length > 8 ? "…" : "") : "slips, steps, key terms, units");
+  f.y += 156;
+}
+
+function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: GradedQuestion[], paperMax: number,
+  advice: Advice | null, blind: boolean, rubricQ: Map<string, RubricQuestion>) {
+  const { ctx } = f;
   ctx.fillStyle = COL.violet; ctx.font = F.label;
-  ctx.fillText("ADVANCED REPORT · STEP-WISE CHECKING", P + 28, f.y + 22);
+  ctx.fillText("ADVANCED REPORT · STEP-WISE CHECKING", P, f.y);
   ctx.fillStyle = COL.fg; ctx.font = F.h1;
-  ctx.fillText(session.title, P + 28, f.y + 56, CONTENT_W - 56);
+  ctx.fillText(session.title, P, f.y + 34, CONTENT_W);
   ctx.fillStyle = COL.muted; ctx.font = F.body;
-  ctx.fillText([session.class_grade && `Class ${session.class_grade}`, session.subject].filter(Boolean).join(" · "),
-    P + 28, f.y + 106, CONTENT_W - 56);
-  f.y += 178;
+  ctx.fillText([session.class_grade && `Class ${session.class_grade}`, session.subject,
+    new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })].filter(Boolean).join(" · "),
+    P, f.y + 86, CONTENT_W);
+  ctx.strokeStyle = COL.border; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(P, f.y + 136); ctx.lineTo(P + CONTENT_W, f.y + 136); ctx.stroke();
+  f.y += 164;
 
   if (!blind) {
     ctx.fillStyle = COL.fg; ctx.font = `600 32px ${SANS}`;
@@ -242,31 +333,35 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
   const totalStr = marksText(sheet) ?? fmt(total);
   const pct = paperMax > 0 ? total / paperMax : 0;
   const scoreCol = pct >= 0.75 ? COL.green : pct >= 0.5 ? COL.amber : COL.red;
-  ctx.fillStyle = scoreCol; ctx.font = `bold 96px ${SANS}`;
+  ctx.fillStyle = COL.fg; ctx.font = `bold 88px ${SANS}`;
   ctx.fillText(totalStr, P, f.y);
   const tw = ctx.measureText(totalStr).width;
-  ctx.fillStyle = COL.muted; ctx.font = `bold 46px ${SANS}`;
-  ctx.fillText(` / ${fmt(paperMax)}`, P + tw, f.y + 40);
-  ctx.textAlign = "right"; ctx.font = `bold 46px ${SANS}`; ctx.fillStyle = scoreCol;
-  ctx.fillText(`${Math.round(pct * 100)}%`, P + CONTENT_W, f.y + 40);
+  ctx.fillStyle = COL.faint; ctx.font = `600 44px ${SANS}`;
+  ctx.fillText(` / ${fmt(paperMax)} marks`, P + tw, f.y + 38);
+  ctx.textAlign = "right"; ctx.font = `bold 44px ${SANS}`; ctx.fillStyle = scoreCol;
+  ctx.fillText(`${Math.round(pct * 100)}%`, P + CONTENT_W, f.y + 38);
   ctx.textAlign = "left";
-  f.y += 120;
-  roundRect(ctx, P, f.y, CONTENT_W, 24, 12, "#E5E7EB");
-  if (pct > 0) roundRect(ctx, P, f.y, Math.max(24, CONTENT_W * Math.min(1, pct)), 24, 12, scoreCol);
-  f.y += 52;
+  f.y += 112;
+  roundRect(ctx, P, f.y, CONTENT_W, 16, 8, BAR.track);
+  if (pct > 0) roundRect(ctx, P, f.y, Math.max(16, CONTENT_W * Math.min(1, pct)), 16, 8, barTint(scoreCol));
+  f.y += 44;
 
   const count = (s: Status) => counted.filter(q => classify(q) === s).length;
   const tiles = (["correct", "partial", "wrong", "skipped"] as Status[]).filter(s => s !== "skipped" || count(s) > 0);
-  const tw2 = Math.floor((CONTENT_W - (tiles.length - 1) * 18) / tiles.length);
+  const tw2 = Math.floor((CONTENT_W - (tiles.length - 1) * 16) / tiles.length);
   tiles.forEach((s, i) => {
-    const x = P + i * (tw2 + 18);
-    roundRect(ctx, x, f.y, tw2, 110, 14, STATUS[s].bg);
+    const x = P + i * (tw2 + 16);
+    roundRect(ctx, x, f.y, tw2, 100, 14, STATUS[s].bg, COL.border);
     ctx.fillStyle = STATUS[s].fg; ctx.textAlign = "center";
-    ctx.font = `bold 48px ${SANS}`; ctx.fillText(String(count(s)), x + tw2 / 2, f.y + 14);
-    ctx.font = F.smallB; ctx.fillText(STATUS[s].label, x + tw2 / 2, f.y + 72);
+    ctx.font = `bold 44px ${SANS}`; ctx.fillText(String(count(s)), x + tw2 / 2, f.y + 12);
+    ctx.font = F.smallB; ctx.fillText(STATUS[s].label, x + tw2 / 2, f.y + 66);
     ctx.textAlign = "left";
   });
-  f.y += 140;
+  f.y += 124;
+
+  potentialTiles(f, total, paperMax, counted, advice);
+  reliabilityPanel(f, sheet.ai_result?.reliability ?? null);
+  sectionAnalysis(f, counted, rubricQ);
 
   if (!advice) return;
 
@@ -322,12 +417,15 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
 
 function summaryTable(f: Flow, counted: GradedQuestion[], advice: Advice | null) {
   const cols = { q: P, marks: P + 110, status: P + 260, note: P + 500 };
-  const noteW = P + CONTENT_W - cols.note;
+  const withTrust = counted.some(q => q.reliability);
+  const trustR = P + CONTENT_W - 12;                        // right edge of the reliability column
+  const noteW = P + CONTENT_W - cols.note - (withTrust ? 130 : 0);
   const header = () => {
     f.ctx.fillStyle = COL.panel; f.ctx.fillRect(P, f.y, CONTENT_W, 44);
     f.ctx.fillStyle = COL.muted; f.ctx.font = F.label;
     f.ctx.fillText("Q", cols.q + 12, f.y + 11); f.ctx.fillText("MARKS", cols.marks, f.y + 11);
     f.ctx.fillText("RESULT", cols.status, f.y + 11); f.ctx.fillText("CONCEPT · WHAT WENT WRONG", cols.note, f.y + 11);
+    if (withTrust) { f.ctx.textAlign = "right"; f.ctx.fillText("RELIABILITY", trustR, f.y + 11); f.ctx.textAlign = "left"; }
     f.y += 54;
   };
   f.page();
@@ -349,6 +447,11 @@ function summaryTable(f: Flow, counted: GradedQuestion[], advice: Advice | null)
     f.ctx.font = F.smallB; f.ctx.fillStyle = STATUS[st].fg; f.ctx.fillText(STATUS[st].label, cols.status, f.y + 8);
     f.ctx.font = F.small; f.ctx.fillStyle = COL.muted;
     lines.forEach((l, i) => f.ctx.fillText(l, cols.note, f.y + 8 + i * LH.small));
+    if (q.reliability && !q.not_attempted) {
+      f.ctx.font = F.smallB; f.ctx.fillStyle = REL_COL[q.reliability.level].fg; f.ctx.textAlign = "right";
+      f.ctx.fillText(`${q.reliability.score}${q.reliability.level === "low" ? " · check" : ""}`, trustR, f.y + 8);
+      f.ctx.textAlign = "left";
+    }
     f.y += rowH;
     f.ctx.strokeStyle = COL.border; f.ctx.lineWidth = 1.5;
     f.ctx.beginPath(); f.ctx.moveTo(P, f.y - 4); f.ctx.lineTo(P + CONTENT_W, f.y - 4); f.ctx.stroke();
@@ -376,7 +479,7 @@ function points(f: Flow, pts: PointGrade[]) {
     const icon = p.marks_awarded >= p.max_marks ? "✓" : VERDICT_ICON[p.verdict] ?? (p.marks_awarded > 0 ? "◐" : "✗");
     f.ensure(LH.body * 2);
     f.ctx.font = F.smallB; f.ctx.fillStyle = col; f.ctx.textAlign = "right";
-    f.ctx.fillText(`${fmt(p.marks_awarded)}/${fmt(p.max_marks)}`, P + CONTENT_W, f.y + 3);
+    if (p.max_marks > 0) f.ctx.fillText(`${fmt(p.marks_awarded)}/${fmt(p.max_marks)}`, P + CONTENT_W, f.y + 3);
     f.ctx.textAlign = "left";
     f.text(p.text || p.expected || "Marking point", { font: F.bodyB, w: CONTENT_W - 110, prefix: { text: icon, color: col } });
     const sub = { font: F.small, lh: LH.small, x: P + 36 };
@@ -410,9 +513,22 @@ function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefi
   if (concept) cx += f.chip(cx, f.y, concept, COL.blue, COL.blueBg) + 10;
   const errs = [...new Set(leaves.map(a => a?.error_type).filter(t => t && t !== "none" && t !== "not_attempted"))];
   for (const e of errs) if (cx < P + CONTENT_W - 260) cx += f.chip(cx, f.y, ERROR_LABEL[e as keyof typeof ERROR_LABEL], COL.red, COL.redBg) + 10;
+  if (q.reliability && !q.not_attempted) {
+    const rel = q.reliability, text = `Reliability ${rel.score}`;
+    f.ctx.font = F.smallB;
+    const w = f.ctx.measureText(text).width + 28;
+    if (cx + w > P + CONTENT_W) { f.y += 50; cx = P; }
+    f.chip(P + CONTENT_W - w, f.y, text, REL_COL[rel.level].fg, REL_COL[rel.level].bg);
+  }
   f.y += 56;
 
-  if (rq?.question_text?.trim()) {
+  const mcq = !q.has_subparts && rq?.answer_type === "mcq" ? mcqOptions(rq, q) : null;
+  if (mcq) {
+    if (mcq.stem) f.text(mcq.stem, { font: F.body, color: COL.muted });
+    f.y += 6;
+    optionList(f, mcq);
+    f.y += 12;
+  } else if (rq?.question_text?.trim()) {
     f.text(rq.question_text.trim(), { font: F.body, color: COL.muted });
     f.y += 12;
   }
@@ -453,6 +569,21 @@ function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefi
     if (q.feedback && q.feedback !== "See sub-part feedback") f.text(q.feedback, { color: COL.muted, font: F.small, lh: LH.small });
     if (q.teacher_note?.trim()) f.text(`Teacher: ${q.teacher_note.trim()}`, { font: F.bodyB, color: COL.red });
     f.y += 12;
+    trustNote(f, q, subs);
+  }
+
+  // what a full-mark answer needed: the points not fully met, with the marks each would have added
+  const missedPts = (subs.length ? subs.flatMap(s => (s.points || []).map(p => ({ p, part: s.sub_id }))) : (q.points || []).map(p => ({ p, part: "" })))
+    .filter(({ p }) => p.marks_awarded < p.max_marks);
+  if (!q.not_attempted && missedPts.length) {
+    const gain = missedPts.reduce((a, { p }) => a + (p.max_marks - p.marks_awarded), 0);
+    f.label(`For full marks (+${fmt(gain)})`, COL.green, COL.greenBg, COL.greenBorder);
+    for (const { p, part } of missedPts) {
+      const what = (p.expected || p.text || "").trim();
+      if (!what) continue;
+      f.text(`${part ? `(${part}) ` : ""}${what}`, { prefix: { text: `+${fmt(p.max_marks - p.marks_awarded)}`, color: COL.green, font: F.smallB } });
+    }
+    f.y += 12;
   }
 
   // step-wise analysis
@@ -476,7 +607,7 @@ function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefi
     f.label("Model answer", COL.blue, COL.blueBg, COL.blueBorder);
     for (const { k, s } of sols) {
       if (sols.length > 1) f.text(`Part ${k}`, { font: F.bodyB, color: COL.blue });
-      f.text(s!, { color: COL.fg });
+      richText(f, s!);
       f.y += 10;
     }
     f.y += 8;
@@ -489,6 +620,175 @@ function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefi
     f.label("How to improve", COL.amber, COL.amberBg, COL.amberBorder);
     for (const x of fixes) f.text(x, { prefix: { text: "→", color: COL.amber } });
     for (const e of enc) f.text(e, { color: COL.green, font: `italic 25px ${SANS}` });
+  }
+}
+
+// ── Model answers: text with "| a | b |" tables (journal entries, ledger accounts, data tables) drawn as tables ──
+
+const cellsOf = (line: string) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim().replace(/\*\*/g, ""));
+const isRule = (line: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
+
+/** Splits text into plain paragraphs and tables (2+ consecutive lines with 2+ "|" cells). */
+export function richBlocks(text: string): ({ kind: "text"; text: string } | { kind: "table"; rows: string[][] })[] {
+  const out: ({ kind: "text"; text: string } | { kind: "table"; rows: string[][] })[] = [];
+  const lines = text.split(/\r?\n/);
+  let i = 0;
+  while (i < lines.length) {
+    const isRow = (l: string) => (l.match(/\|/g) || []).length >= 2;
+    if (isRow(lines[i]) && i + 1 < lines.length && isRow(lines[i + 1])) {
+      const rows: string[][] = [];
+      while (i < lines.length && isRow(lines[i])) { if (!isRule(lines[i])) rows.push(cellsOf(lines[i])); i += 1; }
+      const n = Math.max(...rows.map(r => r.length));
+      out.push({ kind: "table", rows: rows.map(r => [...r, ...Array(n - r.length).fill("")]) });
+    } else {
+      const last = out[out.length - 1];
+      if (last && last.kind === "text") last.text += `\n${lines[i]}`;
+      else out.push({ kind: "text", text: lines[i] });
+      i += 1;
+    }
+  }
+  return out.filter(b => b.kind === "table" || b.text.trim());
+}
+
+function table(f: Flow, rows: string[][]) {
+  const n = rows[0]?.length || 0;
+  if (!n) return;
+  const font = F.small, lh = LH.small, pad = 10;
+  // width by content: amount columns stay narrow, the particulars column gets the rest
+  const want = Array.from({ length: n }, (_, c) => Math.min(520, Math.max(90, ...rows.map(r => f.measure(r[c] || "", font) + 2 * pad))));
+  const scale = Math.min(1, CONTENT_W / want.reduce((a, b) => a + b, 0));
+  const widths = want.map(w => w * scale);
+  const widest = widths.indexOf(Math.max(...widths));          // the particulars column gets the spare width
+  widths[widest] += CONTENT_W - widths.reduce((a, b) => a + b, 0);
+  const wrapped = rows.map((r, ri) => r.map((t, c) => wrapText(t, widths[c] - 2 * pad, f.measure, ri === 0 ? F.smallB : font)));
+  const heights = wrapped.map(cells => Math.max(1, ...cells.map(c => c.length)) * lh + 2 * pad - 6);
+  const total = heights.reduce((a, b) => a + b, 0);
+  if (total <= BODY_H) f.ensure(total);                          // a table that fits a page is never split
+  rows.forEach((r, ri) => {
+    const cells = wrapped[ri];
+    const h = heights[ri];
+    f.ensure(h);
+    if (ri === 0) { f.ctx.fillStyle = COL.panel; f.ctx.fillRect(P, f.y, CONTENT_W, h); }
+    let x = P;
+    cells.forEach((lines, c) => {
+      const numeric = ri > 0 && /^[₹\s\d,.()-]+$/.test(r[c]) && r[c].trim() !== "";
+      f.ctx.font = ri === 0 ? F.smallB : font; f.ctx.fillStyle = ri === 0 ? COL.muted : COL.fg;
+      f.ctx.textAlign = numeric ? "right" : "left";
+      lines.forEach((l, li) => f.ctx.fillText(l, numeric ? x + widths[c] - pad : x + pad, f.y + pad - 3 + li * lh));
+      f.ctx.textAlign = "left";
+      x += widths[c];
+    });
+    f.ctx.strokeStyle = "#DADDE2"; f.ctx.lineWidth = 1.2;
+    f.ctx.strokeRect(P, f.y, CONTENT_W, h);
+    x = P;
+    for (let c = 0; c < n - 1; c++) { x += widths[c]; f.ctx.beginPath(); f.ctx.moveTo(x, f.y); f.ctx.lineTo(x, f.y + h); f.ctx.stroke(); }
+    f.y += h;
+  });
+  f.y += 12;
+}
+
+/** A model answer: paragraphs as text, tables as tables. */
+function richText(f: Flow, text: string) {
+  for (const b of richBlocks(text)) {
+    if (b.kind === "table") table(f, b.rows);
+    else f.text(b.text.trim(), { color: COL.fg });
+  }
+}
+
+// ── MCQ: the options, the key's answer and the student's choice ──
+
+interface Mcq { stem: string; options: { letter: string; text: string }[]; correct: string | null; chosen: string | null }
+
+const OPTION_RE = /(?:^|\s)\(?([a-dA-D])\)\s*([\s\S]+?)(?=\s+\(?[a-dA-D]\)\s|$)/g;
+const words = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]+/g) || []));
+function overlap(a: string, b: string): number {
+  const A = words(a), B = words(b);
+  if (!A.size || !B.size) return 0;
+  let n = 0;
+  A.forEach(w => { if (B.has(w)) n += 1; });
+  return n / Math.max(A.size, B.size);
+}
+
+/** Options read from the question text ("(a) … (b) …"); null when there aren't at least two. */
+export function mcqOptions(rq: RubricQuestion, q: GradedQuestion): Mcq | null {
+  const text = (rq.question_text || "").trim();
+  const options = [...text.matchAll(OPTION_RE)].map(m => ({ letter: m[1].toLowerCase(), text: m[2].trim().replace(/[.;,]$/, "") }));
+  if (options.length < 2 || new Set(options.map(o => o.letter)).size !== options.length) return null;
+  const first = text.search(/(?:^|\s)\(?[a-dA-D]\)\s/);
+  const stem = first > 0 ? text.slice(0, first).trim() : "";
+  const keyText = (rq.points?.[0]?.expected || "").trim();
+  const keyLabel = keyText.match(/^\(?\s*(?:option\s*)?([a-d])\s*[).:]/i)?.[1]?.toLowerCase();
+  const correct = (rq.correct_option || keyLabel || "").toLowerCase() || null;
+  const said = (q.student_answer_summary || q.points?.[0]?.evidence || "").trim();
+  let chosen = said.match(/^\(?\s*(?:option\s*)?([a-d])\s*[).:]/i)?.[1]?.toLowerCase() ?? null;
+  if (!chosen && said) {
+    const best = options.map(o => ({ o, s: overlap(said, o.text) })).sort((a, b) => b.s - a.s)[0];
+    if (best && best.s >= 0.6) chosen = best.o.letter;
+  }
+  return { stem, options, correct: options.some(o => o.letter === correct) ? correct : null, chosen };
+}
+
+function optionList(f: Flow, m: Mcq) {
+  for (const o of m.options) {
+    const isKey = o.letter === m.correct, isMine = o.letter === m.chosen;
+    const col = isKey ? COL.green : isMine ? COL.red : COL.muted;
+    const tag = isKey && isMine ? "  ✓ correct · student's answer" : isKey ? "  ✓ correct" : isMine ? "  ✗ student's answer" : "";
+    const lines = wrapText(`${o.text}${tag}`, CONTENT_W - 76, f.measure, isKey || isMine ? F.bodyB : F.body);
+    const h = lines.length * LH.body + 12;
+    f.ensure(h);
+    if (isKey || isMine) roundRect(f.ctx, P, f.y - 2, CONTENT_W, h, 10, isKey ? COL.greenBg : COL.redBg);
+    f.ctx.font = F.smallB; f.ctx.fillStyle = col;
+    f.ctx.fillText(o.letter.toUpperCase(), P + 18, f.y + 6);
+    f.ctx.font = isKey || isMine ? F.bodyB : F.body; f.ctx.fillStyle = isKey || isMine ? col : COL.fg;
+    lines.forEach((l, i) => f.ctx.fillText(l, P + 56, f.y + 4 + i * LH.body));
+    f.y += h + 4;
+  }
+}
+
+/** Why this mark can (or can't yet) be trusted, and the second examiner's differing view, if any. */
+function trustNote(f: Flow, q: GradedQuestion, subs: { sub_id: string; max_marks: number; second_check?: SecondCheck }[]) {
+  const rel: Reliability | undefined = q.reliability;
+  const checks = (subs.length ? subs.map(s => ({ id: s.sub_id, max: s.max_marks, sc: s.second_check }))
+    : [{ id: "", max: q.max_marks, sc: q.second_check }]).filter(x => x.sc);
+  if (!rel && !checks.length) return;
+  const col = rel ? REL_COL[rel.level].fg : COL.muted;
+  if (rel) {
+    // the second examiner gets its own line below (with its marks): not repeated in the reasons
+    const why = [...rel.good, ...rel.bad].filter(w => !(checks.length && /second AI examiner/i.test(w))).join(" · ");
+    f.text(`Reliability ${rel.score}/100${why ? ` — ${why}` : ""}`, { font: F.small, lh: LH.small, color: col });
+  }
+  for (const { id, max, sc } of checks) {
+    const part = id ? `Part ${id}: a` : "A";
+    if (sc!.agree) {
+      f.text(`${part} second AI examiner marked it independently and agreed (${fmt(sc!.marks)}/${fmt(max)}).`,
+        { font: F.small, lh: LH.small, color: COL.green });
+    } else {
+      f.text(`${part} second AI examiner gave ${fmt(sc!.marks)}/${fmt(max)}. Sent to the teacher; the marks above were not changed.`,
+        { font: F.smallB, lh: LH.small, color: COL.amber });
+      for (const p of sc!.points) {
+        f.text(`${p.id}: ${VERDICT_STYLE[p.first]?.label ?? p.first} → ${VERDICT_STYLE[p.second]?.label ?? p.second}${p.reason ? ` — ${p.reason}` : ""}`,
+          { font: F.small, lh: LH.small, color: COL.muted, x: P + 36 });
+      }
+    }
+  }
+  f.y += 12;
+}
+
+/** The copy as the student handed it in, one page per sheet, so every crop above can be checked in context. */
+function appendix(f: Flow, images: Map<number, HTMLImageElement>, count: number) {
+  for (let i = 0; i < count; i++) {
+    const img = images.get(i);
+    if (!img) continue;
+    f.page();
+    f.ctx.fillStyle = COL.faint; f.ctx.font = F.label;
+    f.ctx.fillText(`SUBMITTED PAGES · PAGE ${i + 1} OF ${count}`, P, f.y);
+    f.y += 44;
+    const scale = Math.min(CONTENT_W / img.naturalWidth, (BOTTOM - f.y) / img.naturalHeight);
+    const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+    const x = P + Math.round((CONTENT_W - w) / 2);
+    f.ctx.drawImage(img, x, f.y, w, h);
+    f.ctx.strokeStyle = "#D5D9DF"; f.ctx.lineWidth = 2; f.ctx.strokeRect(x, f.y, w, h);
+    f.y += h;
   }
 }
 
@@ -540,12 +840,13 @@ export async function buildAdvancedReportPdf(
   const rubricQ = new Map((session.rubric?.questions || []).map(q => [q.q_no, q] as const));
 
   const f = new Flow();
-  overview(f, session, sheet, counted, paperMax, advice, opts.blind);
+  overview(f, session, sheet, counted, paperMax, advice, opts.blind, rubricQ);
   summaryTable(f, counted, advice);
   all.forEach((q, i) => {
     if (q.counted === false) return;
     questionSection(f, q, rubricQ.get(q.q_no), regions[i], images, solutions, advice);
   });
+  appendix(f, images, pagePaths.length);
   footers(f.pages, [session.title, opts.blind ? null : sheet.student_name].filter(Boolean).join(" · "));
 
   let pdf: InstanceType<typeof jsPDF> | null = null;
