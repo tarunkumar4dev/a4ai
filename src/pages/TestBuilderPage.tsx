@@ -108,6 +108,14 @@ import {
   type StatsFacets,
 } from "@/lib/ncert/builderQuery";
 import { CheckingLinkButton } from "@/components/teacher/copySubmissions/CheckingLink";
+import PaperBrandingControls from "@/components/PaperBrandingControls";
+import {
+  fetchTeacherBrandingProfile,
+  loadBrandingPrefs,
+  resolveActiveWatermark,
+  saveBrandingPrefs,
+} from "@/lib/paperBranding";
+import { buildExportFilename, type DocumentType } from "@/lib/documentContract";
 import {
   bilingualHistoryFields,
   blockAsRow,
@@ -272,32 +280,6 @@ function getAuthHeaders(): Record<string, string> {
     /* no auth token */
   }
   return headers;
-}
-
-const LOGO_STORAGE_KEY = "a4ai.testBuilder.logo";
-
-/** Downscales a logo to ≤600px PNG so exports stay small and fast. */
-function compressLogo(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = reject;
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = reject;
-      img.onload = () => {
-        const scale = Math.min(1, 600 / Math.max(img.width, img.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return resolve(reader.result as string);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/png"));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
-  });
 }
 
 function isFigureMissing(q: NCERTQuestion): boolean {
@@ -632,11 +614,13 @@ function DraggableQuestion({
   onAdd,
   isAdded,
   isMobile,
+  isAssignment = false,
 }: {
   question: NCERTQuestion;
   onAdd: (q: NCERTQuestion) => void;
   isAdded: boolean;
   isMobile: boolean;
+  isAssignment?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } =
     useSortable({ id: `lib-${question.id}` });
@@ -690,9 +674,11 @@ function DraggableQuestion({
 
             <DifficultyBadge difficulty={question.difficulty} />
 
-            <span className="text-[10px] font-bold text-gray-700 bg-gray-100 px-2 py-0.5 rounded-md ml-auto">
-              {question.marks}m
-            </span>
+            {!isAssignment && (
+              <span className="text-[10px] font-bold text-gray-700 bg-gray-100 px-2 py-0.5 rounded-md ml-auto">
+                {question.marks}m
+              </span>
+            )}
           </div>
 
           <MemoQuestionBody question={question} truncateAt={isMobile ? 180 : 300} />
@@ -738,6 +724,7 @@ function SortableTestQuestion({
   onMoveUp,
   onMoveDown,
   isMobile,
+  isAssignment = false,
 }: {
   question: TestQuestion;
   index: number;
@@ -747,6 +734,7 @@ function SortableTestQuestion({
   onMoveUp: (paperId: string) => void;
   onMoveDown: (paperId: string) => void;
   isMobile: boolean;
+  isAssignment?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } =
     useSortable({ id: question.paperId });
@@ -821,18 +809,20 @@ function SortableTestQuestion({
             </button>
           </div>
 
-          {/* Marks Picker */}
-          <select
-            value={question.marks}
-            onChange={(e) => onEditMarks(question.paperId, Number(e.target.value))}
-            className="bg-white border border-gray-200 text-gray-700 text-xs font-bold rounded-lg px-2 py-1 focus:ring-1 focus:ring-gray-900 outline-none cursor-pointer"
-          >
-            {[1, 2, 3, 4, 5, 6].map((m) => (
-              <option key={m} value={m}>
-                {m}m
-              </option>
-            ))}
-          </select>
+          {/* Marks Picker (hidden in Assignment mode; state preserved) */}
+          {!isAssignment && (
+            <select
+              value={question.marks}
+              onChange={(e) => onEditMarks(question.paperId, Number(e.target.value))}
+              className="bg-white border border-gray-200 text-gray-700 text-xs font-bold rounded-lg px-2 py-1 focus:ring-1 focus:ring-gray-900 outline-none cursor-pointer"
+            >
+              {[1, 2, 3, 4, 5, 6].map((m) => (
+                <option key={m} value={m}>
+                  {m}m
+                </option>
+              ))}
+            </select>
+          )}
 
           {/* Delete Button */}
           <button
@@ -1035,12 +1025,14 @@ function MobileBottomBar({
   onViewPaper,
   onOpenLibrary,
   activeScreen,
+  isAssignment = false,
 }: {
   questionCount: number;
   totalMarks: number;
   onViewPaper: () => void;
   onOpenLibrary: () => void;
   activeScreen: "library" | "paper";
+  isAssignment?: boolean;
 }) {
   const isPaper = activeScreen === "paper";
 
@@ -1048,7 +1040,7 @@ function MobileBottomBar({
     <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-gray-200 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-lg flex items-center justify-between gap-3">
       <div>
         <div className="text-xs font-bold text-gray-900">
-          {questionCount} Questions • {totalMarks} Marks
+          {isAssignment ? `${questionCount} Questions` : `${questionCount} Questions • ${totalMarks} Marks`}
         </div>
         <div className="text-[11px] text-gray-500">
           {isPaper ? "Review & Export" : "Tap View Paper to review"}
@@ -1141,67 +1133,51 @@ export default function TestBuilderPage() {
   const [restoreState, setRestoreState] = useState<"loading" | "done" | "failed">(() =>
     loadSavedSelection().length ? "loading" : "done"
   );
+  const [documentType, setDocumentType] = useState<DocumentType>("test");
+  const isAssignment = documentType === "assignment";
   const [examTitle, setExamTitle] = useState("");
   const [savedPaper, setSavedPaper] = useState<{ id: string; sig: string } | null>(null);
   const [templateTier, setTemplateTier] = useState<"standard" | "premium">("standard");
   const [colorTheme, setColorTheme] = useState<"teal" | "navy" | "dark_green" | "orange">("teal");
-  const [instituteName, setInstituteName] = useState("");
-  const [teacherName, setTeacherName] = useState("");
+  const initialBranding = useMemo(() => loadBrandingPrefs(), []);
+  const [instituteName, setInstituteName] = useState(initialBranding.instituteName);
+  const [teacherName, setTeacherName] = useState(initialBranding.teacherName);
   const [duration, setDuration] = useState("");
   const [topic, setTopic] = useState("");
-  // Branding: logo is remembered on this device so teachers upload it once.
-  const [logoBase64, setLogoBase64] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(LOGO_STORAGE_KEY);
-    } catch {
-      return null;
-    }
-  });
-  const [watermarkOn, setWatermarkOn] = useState(false);
-  const [watermarkText, setWatermarkText] = useState("");
-  const [watermarkLogo, setWatermarkLogo] = useState(false);
-  const logoInputRef = useRef<HTMLInputElement>(null);
+  const [logoBase64, setLogoBase64] = useState<string | null>(initialBranding.logoBase64 || null);
+  const [watermarkOn, setWatermarkOn] = useState(initialBranding.watermarkEnabled);
+  const [watermarkText, setWatermarkText] = useState(initialBranding.watermarkText);
+  const [watermarkLogo, setWatermarkLogo] = useState(initialBranding.watermarkLogo);
 
-  const handleLogoFile = async (file: File | undefined) => {
-    if (!file) return;
-    if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) {
-      toast.error("Please upload a PNG, JPG or WebP logo.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Logo must be under 5 MB.");
-      return;
-    }
-    try {
-      const dataUrl = await compressLogo(file);
-      setLogoBase64(dataUrl);
-      try {
-        localStorage.setItem(LOGO_STORAGE_KEY, dataUrl);
-      } catch {
-        /* storage full / private mode — logo still works for this session */
-      }
-      toast.success("Logo added — it will appear on your PDF.");
-    } catch {
-      toast.error("Could not read this image.");
-    }
-  };
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (!active || !user?.id) return;
+      fetchTeacherBrandingProfile(user.id).then((prof) => {
+        if (!active || !prof) return;
+        setInstituteName((cur) => {
+          if (cur || !prof.instituteName) return cur;
+          saveBrandingPrefs({ instituteName: prof.instituteName });
+          return prof.instituteName;
+        });
+        setTeacherName((cur) => {
+          if (cur || !prof.teacherName) return cur;
+          saveBrandingPrefs({ teacherName: prof.teacherName });
+          return prof.teacherName;
+        });
+      });
+    });
+    return () => { active = false; };
+  }, []);
 
-  const removeLogo = () => {
-    setLogoBase64(null);
-    setWatermarkLogo(false);
-    try {
-      localStorage.removeItem(LOGO_STORAGE_KEY);
-    } catch {
-      /* ignore */
-    }
-    if (logoInputRef.current) logoInputRef.current.value = "";
-  };
-
-  const brandingPayload = () => ({
-    logoBase64: logoBase64 || undefined,
-    watermarkText: watermarkOn ? (watermarkText.trim() || instituteName.trim() || undefined) : undefined,
-    watermarkLogo: watermarkOn && watermarkLogo && !!logoBase64,
-  });
+  const brandingPayload = () =>
+    resolveActiveWatermark({
+      watermarkEnabled: watermarkOn,
+      watermarkText,
+      watermarkLogo,
+      logoBase64: logoBase64 || "",
+      instituteName,
+    });
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
 
@@ -1627,7 +1603,7 @@ export default function TestBuilderPage() {
 
   // ── Export Flow & Auto-save ───────────────────────────────────
   // One Test History row per paper: exporting the same paper again (or opening its Checking Link) reuses it.
-  const paperSignature = () => `${examTitle}|${testQuestions.map((q) => q.paperId ?? q.id).join(",")}`;
+  const paperSignature = () => `${documentType}|${examTitle}|${testQuestions.map((q) => q.paperId ?? q.id).join(",")}`;
   const autoSaveTestToHistory = async (): Promise<string | null> => {
     try {
       const sig = paperSignature();
@@ -1635,11 +1611,12 @@ export default function TestBuilderPage() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user?.id) return null;
 
+      const defaultDocTitle = `${subject} Class ${classGrade} ${isAssignment ? "Assignment" : "Test"}`;
       const testId = crypto.randomUUID();
       const { error: testErr } = await supabase.from("tests").insert({
         id: testId,
         teacher_id: user.id,
-        exam_title: examTitle || `${subject} Class ${classGrade} Test`,
+        exam_title: examTitle || defaultDocTitle,
         board: "CBSE",
         class_grade: `Class ${classGrade}`,
         subject: subject,
@@ -1649,6 +1626,11 @@ export default function TestBuilderPage() {
         created_at: new Date().toISOString(),
         paper_date: isoDate(),   // `date` column, DateStyle MDY: "25/10/2026" was rejected
         cbse_pattern: false,
+        request_payload: {
+          document_type: documentType,
+          institute_name: instituteName || undefined,
+          teacher_name: teacherName || undefined,
+        },
       });
 
       if (!testErr) {
@@ -1665,7 +1647,7 @@ export default function TestBuilderPage() {
             difficulty: q.difficulty || "medium",
             chapter: q.chapter || chapterName || "",
             topic: (q as any).topic || "",
-            format: (q as any).format || (q.options && q.options.length > 0 ? "mcq" : "short_answer"),
+            format: (q as any).format || (q as any).question_type || (q.options && q.options.length > 0 ? "mcq" : "short_answer"),
             position: idx + 1,
             image_url: q.image_url || undefined,
           };
@@ -1684,13 +1666,21 @@ export default function TestBuilderPage() {
   };
 
   const linkTestRef = (id: string) => ({
-    id, title: examTitle || `${subject} Class ${classGrade} Test`, subject, class_grade: `Class ${classGrade}`,
-    board: "CBSE", total_marks: totalMarks,
+    id,
+    title: examTitle || `${subject} Class ${classGrade} ${isAssignment ? "Assignment" : "Test"}`,
+    subject,
+    class_grade: `Class ${classGrade}`,
+    board: "CBSE",
+    total_marks: totalMarks,
+    document_type: documentType,
   });
   const ensureSavedForLink = async () => {
-    if (testQuestions.length === 0) { toast.error("Please add at least 1 question to the test paper!"); return null; }
+    if (testQuestions.length === 0) {
+      toast.error(`Please add at least 1 question to the ${isAssignment ? "assignment" : "test paper"}!`);
+      return null;
+    }
     const id = await autoSaveTestToHistory();
-    if (!id) { toast.error("Couldn't save the test. Check that you're logged in and try again."); return null; }
+    if (!id) { toast.error("Couldn't save. Check that you're logged in and try again."); return null; }
     return linkTestRef(id);
   };
   const linkTest = savedPaper && savedPaper.sig === paperSignature() ? linkTestRef(savedPaper.id) : null;
@@ -1705,11 +1695,13 @@ export default function TestBuilderPage() {
 
   const handleExport = async (format: "pdf" | "docx") => {
     if (testQuestions.length === 0) {
-      toast.error("Please add at least 1 question to the test paper!");
+      toast.error(`Please add at least 1 question to the ${isAssignment ? "assignment" : "test paper"}!`);
       return;
     }
     setExporting(true);
     autoSaveTestToHistory();
+    const bp = brandingPayload();
+    const resolvedTitle = examTitle || `${subject} Class ${classGrade} ${isAssignment ? "Assignment" : "Test"}`;
 
     try {
       const payload = {
@@ -1717,17 +1709,19 @@ export default function TestBuilderPage() {
         board: "CBSE",
         classGrade: `Class ${classGrade}`,
         subject,
+        documentType,
+        document_type: documentType,
         format,
         includeAnswers: false,
         includeExplanations: false,
         template: templateTier === "premium" ? `${colorTheme}_premium` : colorTheme,
         teacher_name: teacherName || undefined,
         institute_name: instituteName || undefined,
-        duration: duration || undefined,
+        duration: isAssignment ? undefined : (duration || undefined),
         topic: topic || chapterName || testQuestions[0]?.chapter || undefined,
         paperDate: new Date().toLocaleDateString("en-GB"),
         questions: buildQuestionsPayload(false),
-        ...brandingPayload(),
+        ...bp,
       };
 
       const res = await fetch(`${API_BASE}/test-generator/export`, {
@@ -1742,11 +1736,11 @@ export default function TestBuilderPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      const fileTitle = (examTitle || `${subject}_Class_${classGrade}_Test`).replace(/\s+/g, "_");
-      a.download = `${fileTitle}.${format}`;
+      const baseName = buildExportFilename({ documentType, subject, title: resolvedTitle });
+      a.download = `${baseName}.${format}`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success("Test Paper downloaded successfully!");
+      toast.success(`${isAssignment ? "Assignment" : "Test Paper"} downloaded successfully!`);
     } catch {
       if (format === "pdf" && needsServerPdf()) {
         toast.error("PDF export needs the server. Please try again.");
@@ -1755,20 +1749,25 @@ export default function TestBuilderPage() {
           await generateTestPaperPdf(
             {
               id: "temp",
-              exam_title: examTitle || `${subject} Class ${classGrade} Test`,
+              exam_title: resolvedTitle,
               board: "CBSE",
               class_grade: `Class ${classGrade}`,
               subject,
+              document_type: documentType,
               total_questions: testQuestions.length,
               total_marks: totalMarks,
               teacher_name: teacherName,
               institute_name: instituteName,
-              duration,
+              duration: isAssignment ? undefined : duration,
+              logoBase64: bp.logoBase64,
+              watermarkText: bp.watermarkText,
+              watermarkLogo: bp.watermarkLogo,
             },
             testQuestions.map((q, idx) => ({
               position: idx + 1,
               text: q.question_text || (q as any).text || "",
               marks: q.marks,
+              format: (q as any).format || (q as any).question_type,
               options: q.options,
               correct_answer: q.answer || (q as any).correctAnswer || "",
               explanation: "",
@@ -1796,6 +1795,8 @@ export default function TestBuilderPage() {
     }
     setExporting(true);
     autoSaveTestToHistory();
+    const bp = brandingPayload();
+    const resolvedTitle = examTitle || `${subject} Class ${classGrade} ${isAssignment ? "Assignment" : "Test"}`;
 
     try {
       const payload = {
@@ -1803,6 +1804,8 @@ export default function TestBuilderPage() {
         board: "CBSE",
         classGrade: `Class ${classGrade}`,
         subject,
+        documentType,
+        document_type: documentType,
         format,
         // TODO: explanation column needed before re-enabling — ncert_questions has no explanation/solution
         // column, so the builder can only send explanation: "" (the "With Explanations" box printed nothing).
@@ -1810,11 +1813,11 @@ export default function TestBuilderPage() {
         template: templateTier === "premium" ? `${colorTheme}_premium` : colorTheme,
         teacher_name: teacherName || undefined,
         institute_name: instituteName || undefined,
-        duration: duration || undefined,
+        duration: isAssignment ? undefined : (duration || undefined),
         topic: topic || chapterName || testQuestions[0]?.chapter || undefined,
         paperDate: new Date().toLocaleDateString("en-GB"),
         questions: buildQuestionsPayload(true),
-        ...brandingPayload(),
+        ...bp,
       };
 
       const res = await fetch(`${API_BASE}/test-generator/export-answer-key`, {
@@ -1829,8 +1832,8 @@ export default function TestBuilderPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      const fileTitle = (examTitle || `${subject}_Class_${classGrade}_Test`).replace(/\s+/g, "_");
-      a.download = `${fileTitle}_AnswerKey.${format}`;
+      const baseName = buildExportFilename({ documentType, subject, title: resolvedTitle, suffix: "AnswerKey" });
+      a.download = `${baseName}.${format}`;
       a.click();
       URL.revokeObjectURL(url);
       toast.success("Answer Key downloaded successfully!");
@@ -1842,20 +1845,25 @@ export default function TestBuilderPage() {
           await generateAnswerKeyPdf(
             {
               id: "temp",
-              exam_title: examTitle || `${subject} Class ${classGrade} Test`,
+              exam_title: resolvedTitle,
               board: "CBSE",
               class_grade: `Class ${classGrade}`,
               subject,
+              document_type: documentType,
               total_questions: testQuestions.length,
               total_marks: totalMarks,
               teacher_name: teacherName,
               institute_name: instituteName,
-              duration,
+              duration: isAssignment ? undefined : duration,
+              logoBase64: bp.logoBase64,
+              watermarkText: bp.watermarkText,
+              watermarkLogo: bp.watermarkLogo,
             },
             testQuestions.map((q, idx) => ({
               position: idx + 1,
               text: q.question_text || (q as any).text || "",
               marks: q.marks,
+              format: (q as any).format || (q as any).question_type,
               options: q.options,
               correct_answer: q.answer || (q as any).correctAnswer || (q as any).solution || "",
               explanation: (q as any).solution || (q as any).explanation || "",
@@ -1969,7 +1977,7 @@ export default function TestBuilderPage() {
           ))}
         </select>
 
-        {(marksFacets.length > 0 || marksFilter !== null) && (
+        {!isAssignment && (marksFacets.length > 0 || marksFilter !== null) && (
           <select
             value={marksFilter ?? ""}
             onChange={(e) => setMarksFilter(e.target.value ? Number(e.target.value) : null)}
@@ -2013,6 +2021,7 @@ export default function TestBuilderPage() {
       onAdd={addToTest}
       isAdded={addedIds.has(q.id)}
       isMobile={isMobile}
+      isAssignment={isAssignment}
     />
   );
 
@@ -2089,12 +2098,37 @@ export default function TestBuilderPage() {
                   <span className="text-xs text-gray-400 font-medium">• 1,00,000+ Questions</span>
                 </div>
                 <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight mt-0.5">
-                  Test Paper Builder
+                  {isAssignment ? "Assignment Builder" : "Test Paper Builder"}
                 </h1>
               </div>
 
               {/* Right Primary Controls */}
               <div className="flex flex-wrap items-center gap-2">
+                {/* Test | Assignment Toggle (state-preserving) */}
+                <div
+                  role="radiogroup"
+                  aria-label="Builder document mode"
+                  data-testid="builder-doc-type-toggle"
+                  className="flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200/70"
+                >
+                  {(["test", "assignment"] as const).map((dt) => (
+                    <button
+                      key={dt}
+                      type="button"
+                      role="radio"
+                      aria-checked={documentType === dt}
+                      data-testid={`builder-doc-type-${dt}`}
+                      onClick={() => setDocumentType(dt)}
+                      className={`text-xs font-bold px-2.5 py-1 rounded-lg transition-all ${
+                        documentType === dt
+                          ? "bg-gray-900 text-white shadow-sm"
+                          : "text-gray-600 hover:text-gray-900"
+                      }`}
+                    >
+                      {dt === "test" ? "Test" : "Assignment"}
+                    </button>
+                  ))}
+                </div>
                 {/* Class Chips */}
                 <div className="flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200/70">
                   {CLASS_OPTIONS.map((c) => (
@@ -2173,7 +2207,10 @@ export default function TestBuilderPage() {
                   </label>
                   <input
                     value={instituteName}
-                    onChange={(e) => setInstituteName(e.target.value)}
+                    onChange={(e) => {
+                      setInstituteName(e.target.value);
+                      saveBrandingPrefs({ instituteName: e.target.value });
+                    }}
                     placeholder="e.g. Apex Academy"
                     className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
                   />
@@ -2184,22 +2221,27 @@ export default function TestBuilderPage() {
                   </label>
                   <input
                     value={teacherName}
-                    onChange={(e) => setTeacherName(e.target.value)}
+                    onChange={(e) => {
+                      setTeacherName(e.target.value);
+                      saveBrandingPrefs({ teacherName: e.target.value });
+                    }}
                     placeholder="e.g. Prof. Sharma"
                     className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
                   />
                 </div>
-                <div>
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">
-                    Duration
-                  </label>
-                  <input
-                    value={duration}
-                    onChange={(e) => setDuration(e.target.value)}
-                    placeholder="e.g. 1.5 Hours"
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
-                  />
-                </div>
+                {!isAssignment && (
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">
+                      Duration
+                    </label>
+                    <input
+                      value={duration}
+                      onChange={(e) => setDuration(e.target.value)}
+                      placeholder="e.g. 1.5 Hours"
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">
                     Subtitle / Topic
@@ -2259,82 +2301,43 @@ export default function TestBuilderPage() {
                 </div>
               </div>
 
-              {/* Branding: logo + watermark */}
-              <div className="flex flex-wrap items-start gap-6 pt-3 border-t border-gray-100">
-                <div className="flex items-center gap-3">
-                  <input
-                    ref={logoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => handleLogoFile(e.target.files?.[0])}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => logoInputRef.current?.click()}
-                    className="w-14 h-14 rounded-xl border-2 border-dashed border-gray-300 hover:border-gray-500 bg-gray-50 flex items-center justify-center overflow-hidden flex-shrink-0"
-                    title={logoBase64 ? "Change logo" : "Add your logo"}
-                  >
-                    {logoBase64 ? (
-                      <img src={logoBase64} alt="Institute logo" className="max-w-full max-h-full object-contain p-1" />
-                    ) : (
-                      <ImageIcon className="w-5 h-5 text-gray-400" />
-                    )}
-                  </button>
-                  <div>
-                    <p className="text-xs font-semibold text-gray-800">Institute Logo</p>
-                    <p className="text-[10px] text-gray-500">Printed in the paper header (PDF &amp; Word)</p>
-                    <div className="flex items-center gap-2 mt-1">
-                      <button
-                        type="button"
-                        onClick={() => logoInputRef.current?.click()}
-                        className="text-[11px] font-semibold text-blue-700 hover:underline"
-                      >
-                        {logoBase64 ? "Change" : "Add your logo"}
-                      </button>
-                      {logoBase64 && (
-                        <button type="button" onClick={removeLogo} className="text-[11px] font-semibold text-rose-600 hover:underline">
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex-1 min-w-[240px]">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-gray-800 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={watermarkOn}
-                      onChange={(e) => setWatermarkOn(e.target.checked)}
-                      className="w-4 h-4 accent-gray-900"
-                    />
-                    Watermark on every page <span className="font-normal text-gray-500">(PDF)</span>
-                  </label>
-                  {watermarkOn && (
-                    <div className="mt-2 flex flex-wrap items-center gap-3">
-                      <input
-                        value={watermarkText}
-                        onChange={(e) => setWatermarkText(e.target.value.slice(0, 60))}
-                        placeholder={instituteName || "e.g. Apex Academy / CONFIDENTIAL"}
-                        className="flex-1 min-w-[180px] px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
-                      />
-                      <label
-                        className={`flex items-center gap-1.5 text-xs ${logoBase64 ? "text-gray-700 cursor-pointer" : "text-gray-400"}`}
-                        title={logoBase64 ? "" : "Add a logo first"}
-                      >
-                        <input
-                          type="checkbox"
-                          disabled={!logoBase64}
-                          checked={watermarkLogo && !!logoBase64}
-                          onChange={(e) => setWatermarkLogo(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-gray-900"
-                        />
-                        Faded logo in background
-                      </label>
-                    </div>
-                  )}
-                </div>
+              {/* Shared Branding: logo + watermark */}
+              <div className="pt-3 border-t border-gray-100">
+                <PaperBrandingControls
+                  compact
+                  instanceId="builder"
+                  showIdentityFields={false}
+                  instituteName={instituteName}
+                  onInstituteNameChange={(v) => {
+                    setInstituteName(v);
+                    saveBrandingPrefs({ instituteName: v });
+                  }}
+                  teacherName={teacherName}
+                  onTeacherNameChange={(v) => {
+                    setTeacherName(v);
+                    saveBrandingPrefs({ teacherName: v });
+                  }}
+                  logoBase64={logoBase64 || ""}
+                  onLogoChange={(b64) => {
+                    setLogoBase64(b64 || null);
+                    saveBrandingPrefs({ logoBase64: b64 });
+                  }}
+                  watermarkEnabled={watermarkOn}
+                  onWatermarkEnabledChange={(en) => {
+                    setWatermarkOn(en);
+                    saveBrandingPrefs({ watermarkEnabled: en });
+                  }}
+                  watermarkText={watermarkText}
+                  onWatermarkTextChange={(txt) => {
+                    setWatermarkText(txt);
+                    saveBrandingPrefs({ watermarkText: txt });
+                  }}
+                  watermarkLogo={watermarkLogo}
+                  onWatermarkLogoChange={(en) => {
+                    setWatermarkLogo(en);
+                    saveBrandingPrefs({ watermarkLogo: en });
+                  }}
+                />
               </div>
             </div>
           </div>
@@ -2511,13 +2514,19 @@ export default function TestBuilderPage() {
                 {/* Paper Summary Header */}
                 <div className="p-4 border-b border-gray-100 flex items-center justify-between">
                   <div>
-                    <h2 className="text-sm font-bold text-gray-900">Your Test Paper</h2>
+                    <h2 className="text-sm font-bold text-gray-900">
+                      {isAssignment ? "Your Assignment" : "Your Test Paper"}
+                    </h2>
                     <div className="flex items-center gap-2 mt-0.5 text-xs text-gray-500">
                       <span className="font-semibold text-gray-800">{testQuestions.length} Questions</span>
-                      <span>•</span>
-                      <span className="font-semibold text-emerald-600">{totalMarks} Marks</span>
-                      <span>•</span>
-                      <span className="text-gray-400">~{Math.max(15, totalMarks * 1.5)} mins</span>
+                      {!isAssignment && (
+                        <>
+                          <span>•</span>
+                          <span className="font-semibold text-emerald-600">{totalMarks} Marks</span>
+                          <span>•</span>
+                          <span className="text-gray-400">~{Math.max(15, totalMarks * 1.5)} mins</span>
+                        </>
+                      )}
                     </div>
                     {mixedLanguageNote}
                   </div>
@@ -2563,6 +2572,7 @@ export default function TestBuilderPage() {
                             onMoveUp={(id) => moveQuestion(id, -1)}
                             onMoveDown={(id) => moveQuestion(id, 1)}
                             isMobile={false}
+                            isAssignment={isAssignment}
                           />
                         ))}
                       </SortableContext>
@@ -2575,7 +2585,7 @@ export default function TestBuilderPage() {
                   <div className="p-4 border-t border-gray-100 bg-[#FAFAFC] space-y-3">
                     <div>
                       <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">
-                        Download Test Paper
+                        {isAssignment ? "Download Assignment" : "Download Test Paper"}
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <button
@@ -2584,7 +2594,7 @@ export default function TestBuilderPage() {
                           className="bg-gray-900 hover:bg-black text-white font-semibold py-2.5 px-3 rounded-xl text-xs shadow-sm flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                         >
                           {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                          Question Paper (PDF)
+                          {isAssignment ? "Assignment (PDF)" : "Question Paper (PDF)"}
                         </button>
 
                         <button
@@ -2693,7 +2703,7 @@ export default function TestBuilderPage() {
                   <div className="flex items-center justify-between">
                     <div>
                       <h2 className="text-sm font-bold text-gray-900">
-                        {testQuestions.length} Questions • {totalMarks} Marks
+                        {isAssignment ? `${testQuestions.length} Questions` : `${testQuestions.length} Questions • ${totalMarks} Marks`}
                       </h2>
                       {mixedLanguageNote}
                     </div>
@@ -2734,6 +2744,7 @@ export default function TestBuilderPage() {
                             onMoveUp={(id) => moveQuestion(id, -1)}
                             onMoveDown={(id) => moveQuestion(id, 1)}
                             isMobile
+                            isAssignment={isAssignment}
                           />
                         ))}
                       </SortableContext>
@@ -2786,6 +2797,7 @@ export default function TestBuilderPage() {
             onViewPaper={() => setMobileScreen("paper")}
             onOpenLibrary={() => setMobileScreen("library")}
             activeScreen={mobileScreen}
+            isAssignment={isAssignment}
           />
         )}
 

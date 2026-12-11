@@ -8,18 +8,24 @@ import {
   Loader2, AlertCircle, FileText,
 } from "lucide-react";
 
-import { formSchema, FormSchema } from "@/lib/schema";
+import { formSchema, FormSchema, validateAssignmentQuestionTypes } from "@/lib/schema";
 import { TestRowEditor, FORMAT_MAP } from "./TestRowEditor";
-import { LogoUpload } from "./LogoUpload";
 import { DifficultyMix } from "./DifficultyMix";
 import { TabBar } from "./TabBar";
 import { PreviewModal } from "./PreviewModal";
 import { SummaryStats } from "./SummaryStats";
 import GeneratedTestView from "./GeneratedTestView";
+import PaperBrandingControls from "./PaperBrandingControls";
 import { useTestGenerator } from "@/hooks/useTestGenerator";
 import { useAuth } from "@/providers/AuthProvider";
 import { loadDraft, saveDraft } from "@/lib/testGenDraft";
 import { generationStage } from "@/lib/paperQuality";
+import { canonicalizeClassGrade, isSyncedMathsClass } from "@/lib/syllabus";
+import {
+  fetchTeacherBrandingProfile,
+  loadBrandingPrefs,
+  saveBrandingPrefs,
+} from "@/lib/paperBranding";
 
 // ═══════════════════════════════════════════════════════════════════════
 // SUBJECT CONFIG
@@ -221,7 +227,6 @@ function GeneratorForm({
   onGenerated,
 }: TestGeneratorFormProps) {
   const [showPreview, setShowPreview] = useState(false);
-  const [logoBase64, setLogoBase64] = useState<string | null>(null);
   const [cbsePattern, setCbsePattern] = useState(false);
 
   const { generate, isLoading, result, error, reset } = useTestGenerator();
@@ -243,6 +248,7 @@ function GeneratorForm({
   const userId = user?.id ?? null;
   const [initialValues] = useState(() => {
     const draft = userId ? loadDraft(userId) : null;
+    const branding = loadBrandingPrefs();
     // a class this form doesn't offer would leave no subject and no rows
     if (draft?.classGrade && !CLASS_OPTIONS.includes(draft.classGrade)) {
       delete draft.classGrade;
@@ -255,9 +261,20 @@ function GeneratorForm({
       classGrade: "Class 10",
       subject: "Science",
       mode: "Simple",
+      documentType: "test" as const,
+      instituteName: branding.instituteName || "",
+      teacherName: branding.teacherName || "",
+      enableWatermark: branding.watermarkEnabled,
+      watermarkText: branding.watermarkText || "",
+      watermarkLogo: branding.watermarkLogo,
+      logoBase64: branding.logoBase64 || "",
+      questionTypes: ["MCQ", "Short", "Long"] as ("MCQ" | "Short" | "Long" | "Assertion-Reason" | "Case-Study")[],
+      questionTypeCounts: {} as Record<string, number>,
       simpleData: [{ id: "1", topic: "", quantity: 5, marks: 1, difficulty: "Medium" as const, format: "MCQ" }],
       useNCERT: true,
       ncertChapters: [],
+      course: "041" as const,
+      includeFormative: false,
       ...draft,
     };
   });
@@ -273,10 +290,51 @@ function GeneratorForm({
     return () => sub.unsubscribe();
   }, [userId, methods]);
 
-  const classGrade = useWatch({ control: methods.control, name: "classGrade" });
-  const subject    = useWatch({ control: methods.control, name: "subject" });
-  const board      = useWatch({ control: methods.control, name: "board" });
+  // Session-cached profile prefill (only if empty so teacher edits aren't overwritten)
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    fetchTeacherBrandingProfile(userId).then((prof) => {
+      if (!active || !prof) return;
+      if (!methods.getValues("instituteName") && prof.instituteName) {
+        methods.setValue("instituteName", prof.instituteName);
+        saveBrandingPrefs({ instituteName: prof.instituteName });
+      }
+      if (!methods.getValues("teacherName") && prof.teacherName) {
+        methods.setValue("teacherName", prof.teacherName);
+        saveBrandingPrefs({ teacherName: prof.teacherName });
+      }
+    });
+    return () => { active = false; };
+  }, [userId, methods]);
+
+  const classGrade       = useWatch({ control: methods.control, name: "classGrade" });
+  const subject          = useWatch({ control: methods.control, name: "subject" });
+  const board            = useWatch({ control: methods.control, name: "board" });
+  const course           = useWatch({ control: methods.control, name: "course" }) || "041";
+  const includeFormative = Boolean(useWatch({ control: methods.control, name: "includeFormative" }));
+  const documentType     = (useWatch({ control: methods.control, name: "documentType" }) || "test") as "test" | "assignment";
+  const instituteName    = useWatch({ control: methods.control, name: "instituteName" }) || "";
+  const teacherName      = useWatch({ control: methods.control, name: "teacherName" }) || "";
+  const logoBase64       = useWatch({ control: methods.control, name: "logoBase64" }) || "";
+  const watermarkEnabled = Boolean(useWatch({ control: methods.control, name: "enableWatermark" }));
+  const watermarkText    = useWatch({ control: methods.control, name: "watermarkText" }) || "";
+  const watermarkLogo    = Boolean(useWatch({ control: methods.control, name: "watermarkLogo" }) ?? true);
+  const questionTypes    = useWatch({ control: methods.control, name: "questionTypes" }) || [];
+  const questionTypeCounts = useWatch({ control: methods.control, name: "questionTypeCounts" }) || {};
+  const simpleDataWatch  = useWatch({ control: methods.control, name: "simpleData" }) || [];
+
+  const isAssignment = documentType === "assignment";
+  const effectiveCbsePattern = !isAssignment && cbsePattern;
+  const totalSimpleQuestions = simpleDataWatch.reduce((acc, r) => acc + (Number(r?.quantity) || 0), 0);
+  const assignmentTypeError = isAssignment
+    ? validateAssignmentQuestionTypes(questionTypes, questionTypeCounts, totalSimpleQuestions)
+    : null;
+  const noAssignmentTypesSelected = isAssignment && questionTypes.length === 0;
+
   const availableSubjects = SUBJECTS_BY_CLASS[classGrade] || SUBJECTS_BY_CLASS["Class 10"];
+  const isSyncedMaths = isSyncedMathsClass(subject, classGrade);
+  const classNum = canonicalizeClassGrade(classGrade);
 
   useEffect(() => {
     const subs = SUBJECTS_BY_CLASS[classGrade] || [];
@@ -291,16 +349,68 @@ function GeneratorForm({
       return;
     }
 
-    const userId = user?.id || (data as any).userId;
+    const activeDocType = data.documentType === "assignment" ? "assignment" : "test";
+    const isAsgSubmit = activeDocType === "assignment";
+    const resolvedUserId = user?.id || (data as any).userId;
+
+    // Expand quick multi-type selections onto single-row chapters cleanly for Assignments
+    let effectiveRows = data.simpleData;
+    const selectedTypes = data.questionTypes || [];
+    const countsMap = data.questionTypeCounts || {};
+    const hasExplicitCounts = selectedTypes.some((t) => Number(countsMap[t] || 0) > 0);
+
+    if (isAsgSubmit && selectedTypes.length > 0 && effectiveRows.length > 0) {
+      const validTopics = effectiveRows.filter((r) => r.topic?.trim());
+      if (hasExplicitCounts && validTopics.length > 0) {
+        const anchor = validTopics[0];
+        const expanded = selectedTypes
+          .filter((t) => Number(countsMap[t] || 0) > 0)
+          .map((t, idx) => ({
+            id: `${anchor.id}-qt-${idx}`,
+            topic: anchor.topic,
+            subtopic: anchor.subtopic,
+            quantity: Number(countsMap[t]),
+            marks: t === "Case-Study" ? 4 : t === "Long" ? 5 : t === "Short" ? 2 : 1,
+            difficulty: anchor.difficulty || "Medium",
+            format: t,
+          }));
+        if (expanded.length > 0) effectiveRows = expanded;
+      } else if (validTopics.length === 1 && selectedTypes.length > 1) {
+        const single = validTopics[0];
+        const totalQ = Math.max(selectedTypes.length, Number(single.quantity) || 5);
+        const base = Math.floor(totalQ / selectedTypes.length);
+        let rem = totalQ % selectedTypes.length;
+        effectiveRows = selectedTypes.map((t, idx) => {
+          const qty = base + (rem > 0 ? 1 : 0);
+          if (rem > 0) rem -= 1;
+          return {
+            ...single,
+            id: `${single.id}-qt-${idx}`,
+            quantity: Math.max(1, qty),
+            format: t,
+            marks: t === "Case-Study" ? 4 : t === "Long" ? 5 : t === "Short" ? 2 : 1,
+          };
+        });
+      }
+    }
+
     const mappedData = {
       ...data,
-      simpleData: data.simpleData.map((row) => ({
+      documentType: activeDocType,
+      simpleData: effectiveRows.map((row) => ({
         ...row,
-        format: FORMAT_MAP[row.format] ?? "mcq",
+        format: row.format || "MCQ",
       })),
     };
-    const payload = { ...mappedData, cbsePattern, paperDate: data.paperDate, userId };
-    console.log("📝 Submitting with userId:", userId ? userId.slice(0, 8) + "..." : "none");
+    const payload = {
+      ...mappedData,
+      cbsePattern: !isAsgSubmit && cbsePattern,
+      paperDate: data.paperDate,
+      userId: resolvedUserId,
+      course: isSyncedMaths && classNum === "10" ? (data.course || "041") : undefined,
+      includeFormative: isSyncedMaths && classNum === "11" ? Boolean(data.includeFormative) : false,
+    };
+    console.log("📝 Submitting with userId:", resolvedUserId ? resolvedUserId.slice(0, 8) + "..." : "none");
     await generate(payload);
   };
 
@@ -309,7 +419,17 @@ function GeneratorForm({
       <>
         <GenerationStatus running={isLoading} seconds={elapsed} />
         <div className="space-y-4 sm:space-y-6 pb-28 sm:pb-32">
-          <GeneratedTestView result={result} onReset={reset} logoBase64={logoBase64} />
+          <GeneratedTestView
+            result={result}
+            onReset={reset}
+            logoBase64={logoBase64}
+            documentType={documentType}
+            initialInstituteName={instituteName}
+            initialTeacherName={teacherName}
+            watermarkEnabled={watermarkEnabled}
+            watermarkText={watermarkText}
+            watermarkLogo={watermarkLogo}
+          />
         </div>
       </>
     );
@@ -343,11 +463,55 @@ function GeneratorForm({
           variants={itemVariants}
           className="bg-white rounded-2xl sm:rounded-[24px] p-4 sm:p-6 md:p-8 shadow-[0_4px_20px_rgba(0,0,0,0.03)] sm:shadow-[0_8px_30px_rgba(0,0,0,0.04)] border border-white/50"
         >
+          {/* Test vs Assignment mode toggle (preserves rows, chapters and marks in state) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-gray-100">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Document Mode</p>
+              <p className="text-[11px] text-gray-400">
+                {isAssignment
+                  ? "Assignment mode removes marks, duration, sections and exam instructions."
+                  : "Test mode includes marks, sections, duration and board/custom pattern."}
+              </p>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Document mode"
+              data-testid="doc-type-toggle"
+              className="inline-flex rounded-xl bg-gray-100 p-1 border border-gray-200"
+            >
+              {(["test", "assignment"] as const).map((dt) => {
+                const active = documentType === dt;
+                return (
+                  <button
+                    key={dt}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-testid={`doc-type-${dt}`}
+                    onClick={() => methods.setValue("documentType", dt, { shouldDirty: true })}
+                    className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all min-h-[34px] ${
+                      active
+                        ? "bg-[#111827] text-white shadow-sm"
+                        : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    {dt === "test" ? "Test" : "Assignment"}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 md:gap-8">
-            <div className="lg:col-span-9 space-y-4 sm:space-y-6">
+            <div className="lg:col-span-8 space-y-4 sm:space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div className="sm:col-span-2">
-                  <PremiumInput label="Exam Title" name="examTitle" placeholder="e.g. Annual Final Assessment 2025" register={methods.register} />
+                  <PremiumInput
+                    label={isAssignment ? "Assignment Title" : "Exam Title"}
+                    name="examTitle"
+                    placeholder={isAssignment ? "e.g. Quadratic Equations Practice Assignment" : "e.g. Annual Final Assessment 2025"}
+                    register={methods.register}
+                  />
                 </div>
                 <div>
                   <label className="text-[10px] sm:text-[11px] font-bold text-gray-400 uppercase tracking-wider ml-1 block mb-1.5 sm:mb-2">
@@ -370,9 +534,155 @@ function GeneratorForm({
                 <ClassSelect register={methods.register} />
                 <SubjectSelect register={methods.register} subjects={availableSubjects} />
               </div>
+
+              {isSyncedMaths && classNum === "10" && (
+                <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-indigo-950 block">CBSE Class 10 Mathematics Paper Profile</span>
+                    <span className="text-[11px] text-indigo-700">
+                      Same 14 NCERT/CBSE 2026-27 chapters; Basic (241) emphasises core Remembering &amp; Understanding questions.
+                    </span>
+                  </div>
+                  <div className="inline-flex rounded-lg bg-white p-1 border border-indigo-200 self-start sm:self-auto">
+                    {(
+                      [
+                        { code: "041", label: "Standard (041)" },
+                        { code: "241", label: "Basic (241)" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => methods.setValue("course", opt.code)}
+                        className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
+                          course === opt.code
+                            ? "bg-indigo-600 text-white shadow-sm"
+                            : "text-indigo-700 hover:bg-indigo-50"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {isSyncedMaths && classNum === "11" && (
+                <label className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeFormative}
+                    onChange={(e) => methods.setValue("includeFormative", e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-amber-950 block">Include formative-only topics (CBSE 2026-27)</span>
+                    <span className="text-[11px] text-amber-800">
+                      Off by default: excludes topics marked formative-only in the CBSE Class 11 syllabus (e.g., Mathematical Induction, practical set problems, general trig solutions).
+                    </span>
+                  </div>
+                </label>
+              )}
+
+              {isAssignment && (
+                <div className="rounded-xl border border-gray-200 bg-gray-50/60 p-3.5 space-y-2.5" data-testid="assignment-question-types">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-gray-900">Assignment Question Types</p>
+                      <p className="text-[11px] text-gray-500">Pick one or more types; continuous numbering with no Section headings.</p>
+                    </div>
+                    {assignmentTypeError && (
+                      <span role="alert" className="text-[11px] font-bold text-red-600">
+                        {assignmentTypeError}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {(["MCQ", "Short", "Long", "Assertion-Reason", "Case-Study"] as const).map((qt) => {
+                      const checked = questionTypes.includes(qt);
+                      const countVal = questionTypeCounts[qt] ?? "";
+                      return (
+                        <div
+                          key={qt}
+                          className={`rounded-lg border p-2 transition-colors ${
+                            checked ? "bg-white border-gray-900 shadow-xs" : "bg-gray-100/60 border-gray-200 opacity-75"
+                          }`}
+                        >
+                          <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-gray-800">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const next = e.target.checked
+                                  ? [...new Set([...questionTypes, qt])]
+                                  : questionTypes.filter((x) => x !== qt);
+                                methods.setValue("questionTypes", next, { shouldValidate: true, shouldDirty: true });
+                              }}
+                              className="h-3.5 w-3.5 rounded border-gray-300 text-gray-900"
+                            />
+                            <span className="truncate">{qt}</span>
+                          </label>
+                          {checked && (
+                            <input
+                              type="number"
+                              min={0}
+                              max={50}
+                              placeholder="Auto"
+                              aria-label={`${qt} count`}
+                              value={countVal === 0 ? "" : countVal}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                const num = raw === "" ? 0 : Math.max(0, Math.min(50, Number(raw) || 0));
+                                methods.setValue(
+                                  "questionTypeCounts",
+                                  { ...questionTypeCounts, [qt]: num },
+                                  { shouldValidate: true, shouldDirty: true },
+                                );
+                              }}
+                              className="mt-1.5 w-full h-7 rounded border border-gray-200 bg-gray-50 px-2 text-[11px] font-semibold text-gray-800 outline-none focus:border-gray-900"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="lg:col-span-3">
-              <LogoUpload onLogoChange={setLogoBase64} />
+            <div className="lg:col-span-4">
+              <PaperBrandingControls
+                instanceId="generator"
+                instituteName={instituteName}
+                onInstituteNameChange={(val) => {
+                  methods.setValue("instituteName", val, { shouldDirty: true });
+                  saveBrandingPrefs({ instituteName: val });
+                }}
+                teacherName={teacherName}
+                onTeacherNameChange={(val) => {
+                  methods.setValue("teacherName", val, { shouldDirty: true });
+                  saveBrandingPrefs({ teacherName: val });
+                }}
+                logoBase64={logoBase64}
+                onLogoChange={(b64) => {
+                  methods.setValue("logoBase64", b64, { shouldDirty: true });
+                  saveBrandingPrefs({ logoBase64: b64 });
+                }}
+                watermarkEnabled={watermarkEnabled}
+                onWatermarkEnabledChange={(en) => {
+                  methods.setValue("enableWatermark", en, { shouldDirty: true });
+                  saveBrandingPrefs({ watermarkEnabled: en });
+                }}
+                watermarkText={watermarkText}
+                onWatermarkTextChange={(txt) => {
+                  methods.setValue("watermarkText", txt, { shouldDirty: true });
+                  saveBrandingPrefs({ watermarkText: txt });
+                }}
+                watermarkLogo={watermarkLogo}
+                onWatermarkLogoChange={(en) => {
+                  methods.setValue("watermarkLogo", en, { shouldDirty: true });
+                  saveBrandingPrefs({ watermarkLogo: en });
+                }}
+              />
             </div>
           </div>
         </motion.div>
@@ -380,11 +690,12 @@ function GeneratorForm({
         {/* 2. MODE SELECTOR & ROW EDITOR */}
         <motion.div variants={itemVariants} className="space-y-4">
           <TabBar
-            activeMode={cbsePattern ? "cbse" : "custom"}
+            activeMode={effectiveCbsePattern ? "cbse" : "custom"}
             onModeChange={(mode) => setCbsePattern(mode === "cbse")}
+            isAssignmentMode={isAssignment}
           />
 
-          {cbsePattern ? (
+          {effectiveCbsePattern ? (
             <div className="space-y-4">
               {/* CBSE Sections Preview Banner */}
               <div className="bg-white rounded-2xl sm:rounded-[24px] p-4 sm:p-5 shadow-[0_4px_20px_rgba(0,0,0,0.03)] border border-[#E5E7EB]">
@@ -412,7 +723,7 @@ function GeneratorForm({
         </motion.div>
 
         {/* 3. DIFFICULTY MIX & STATS */}
-        {!cbsePattern && (
+        {!effectiveCbsePattern && (
           <motion.div
             variants={itemVariants}
             className="bg-white rounded-2xl sm:rounded-[24px] p-4 sm:p-6 md:p-8 shadow-[0_4px_20px_rgba(0,0,0,0.03)] sm:shadow-[0_8px_30px_rgba(0,0,0,0.04)] border border-white/50 flex flex-col lg:flex-row gap-5 sm:gap-8 items-center justify-between"
@@ -422,7 +733,7 @@ function GeneratorForm({
           </motion.div>
         )}
 
-        {cbsePattern && (
+        {effectiveCbsePattern && (
           <motion.div
             variants={itemVariants}
             className="bg-white rounded-2xl sm:rounded-[24px] p-4 sm:p-6 shadow-[0_4px_20px_rgba(0,0,0,0.03)] sm:shadow-[0_8px_30px_rgba(0,0,0,0.04)] border border-white/50"
@@ -511,8 +822,18 @@ function GeneratorForm({
           >
             <div className="flex items-center justify-center sm:justify-start px-1 sm:px-0">
               <div className="flex items-center gap-1.5 sm:gap-2 text-gray-400">
-                {cbsePattern && (
+                {effectiveCbsePattern && (
                   <span className="text-[9px] sm:text-[10px] bg-white/10 px-2 py-0.5 rounded-full font-bold hidden xs:inline">CBSE</span>
+                )}
+                {isAssignment && (
+                  <span className="text-[9px] sm:text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full font-bold">
+                    ASSIGNMENT
+                  </span>
+                )}
+                {noAssignmentTypesSelected && (
+                  <span className="text-[11px] font-semibold text-amber-300">
+                    Select at least one question type
+                  </span>
                 )}
               </div>
             </div>
@@ -532,9 +853,9 @@ function GeneratorForm({
               </motion.button>
 
               <motion.button
-                whileTap={!isLoading ? { scale: 0.96 } : {}}
+                whileTap={!(isLoading || noAssignmentTypesSelected || Boolean(assignmentTypeError)) ? { scale: 0.96 } : {}}
                 type="submit"
-                disabled={isLoading}
+                disabled={isLoading || noAssignmentTypesSelected || Boolean(assignmentTypeError)}
                 className="px-5 sm:px-8 py-3 sm:py-3.5
                   bg-[#111111] hover:bg-[#222222]
                   rounded-xl font-bold text-[13px] sm:text-sm text-white
@@ -554,7 +875,13 @@ function GeneratorForm({
                 ) : (
                   <>
                     <Zap size={16} className="fill-yellow-400 text-yellow-400" />
-                    <span className="hidden sm:inline">{cbsePattern ? "Generate CBSE Paper" : "Generate Test"}</span>
+                    <span className="hidden sm:inline">
+                      {isAssignment
+                        ? "Generate Assignment"
+                        : effectiveCbsePattern
+                        ? "Generate CBSE Paper"
+                        : "Generate Test"}
+                    </span>
                     <span className="sm:hidden">Generate</span>
                   </>
                 )}

@@ -41,14 +41,19 @@ export function wrapText(text: string, maxW: number, measure: Measure, font: str
   return lines;
 }
 
-/** "(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6" — only for questions graded in sub-parts. */
-export function subpartLine(q: GradedQuestion): string | null {
+/** "(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6" — in Assignment mode uses qualitative ticks only. */
+export function subpartLine(q: GradedQuestion, assignmentMode = false): string | null {
   const subs = (q.has_subparts ? q.subpart_grades || [] : []).filter(s => s.counted !== false);
   if (subs.length < 2) return null;
   const label = (id: string) => {
     const bare = id.replace(new RegExp(`^Q?${q.q_no.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`, "i"), "").trim() || id;
     return /^\(.*\)$/.test(bare) ? bare : `(${bare.replace(/^[(]|[)]$/g, "")})`;
   };
+  if (assignmentMode === true) {
+    return subs
+      .map(s => `${label(s.sub_id)} ${s.marks_awarded >= s.max_marks ? "✓" : s.marks_awarded > 0 ? "◐" : "✗"}`)
+      .join(" · ");
+  }
   const parts = subs.map(s => `${label(s.sub_id)} ${fmt(s.marks_awarded)}/${fmt(s.max_marks)}`);
   return `${parts.join(" · ")} = ${fmt(effectiveMarks(q))}/${fmt(q.max_marks)}`;
 }
@@ -64,9 +69,13 @@ export function questionComment(q: GradedQuestion): string | null {
   return text && text !== "See sub-part feedback" ? text : null;
 }
 
-export function marksText(q: GradedQuestion): string {
+export function marksText(q: GradedQuestion, assignmentMode = false): string {
   if (q.not_attempted) return `Q${q.q_no} —`;
   const got = effectiveMarks(q);
+  if (assignmentMode === true) {
+    const status = got >= q.max_marks ? "✓ Checked" : got > 0 ? "◐ Partial" : "✗ Review";
+    return `Q${q.q_no} ${status}`;
+  }
   const tick = got >= q.max_marks ? "✓ " : got === 0 ? "✗ " : "";
   return `Q${q.q_no} ${tick}${fmt(got)}/${fmt(q.max_marks)}`;
 }
@@ -244,8 +253,15 @@ export const tickOf = (q: GradedQuestion): Tick => {
   const got = effectiveMarks(q);
   return got >= q.max_marks ? "full" : got > 0 ? "partial" : "zero";
 };
-/** What the teacher writes next to an answer: "3/4", or "N.A." for a blank answer. */
-export const chipText = (q: GradedQuestion) => (q.not_attempted ? "N.A." : `${fmt(effectiveMarks(q))}/${fmt(q.max_marks)}`);
+/** What the teacher writes next to an answer: "3/4" (or qualitative tick / "N.A." in Assignment mode). */
+export const chipText = (q: GradedQuestion, assignmentMode = false) => {
+  if (q.not_attempted) return "N.A.";
+  if (assignmentMode === true) {
+    const got = effectiveMarks(q);
+    return got >= q.max_marks ? "OK" : got > 0 ? "Part" : "Rev";
+  }
+  return `${fmt(effectiveMarks(q))}/${fmt(q.max_marks)}`;
+};
 
 export interface OnPage {
   q_no: string;
@@ -271,7 +287,7 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
   grid: InkGrid; pageW: number; pageH: number; top: number; bottom: number; pad: number;
   chipSize: (text: string) => { w: number; h: number };
   blockWidth: number; fonts: LayoutFonts; measure: Measure; firstMarker?: number; taken?: Rect[];
-  maxBlockInk?: number;
+  maxBlockInk?: number; assignmentMode?: boolean;
 }): PageMarks {
   const qs = [...questions].sort((a, b) => a.prefY - b.prefY);
   const taken: Rect[] = [...(o.taken || [])];
@@ -283,9 +299,9 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
 
   qs.forEach((q, i) => {
     const nextY = i + 1 < qs.length ? qs[i + 1].prefY : o.bottom;
-    let text = chipText(q);
+    let text = chipText(q, Boolean(o.assignmentMode));
     const comment = questionComment(q);
-    const sub = subpartLine(q);
+    const sub = subpartLine(q, Boolean(o.assignmentMode));
     const size = o.chipSize(`${text} ①`);           // room for a marker, whether or not it is needed
     const minY = Math.max(o.top, q.prefY - size.h * 0.6);
     const maxY = Math.min(o.bottom, Math.max(q.prefY + near + size.h, minY + size.h));
@@ -408,19 +424,24 @@ export const REVIEW_TEXT: Record<string, string> = {
 };
 const reviewText = (r: string) => REVIEW_TEXT[r] || r.replace(/_/g, " ");
 
-export function summaryRows(questions: GradedQuestion[]): SummaryRow[] {
-  return questions.filter(q => q.counted !== false).map(q => ({
-    q_no: q.q_no,
-    marks: q.not_attempted ? "—" : fmt(effectiveMarks(q)),
-    max: fmt(q.max_marks),
-    sub: subpartLine(q),
-    comment: q.not_attempted ? "Not attempted" : questionComment(q) || (effectiveMarks(q) >= q.max_marks ? "Correct" : ""),
-    review: [
-      ...(q.needs_review || q.review_reasons?.length ? (q.review_reasons?.length ? q.review_reasons : ["low_confidence"]) : []),
-      ...(q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false).flatMap(s => s.review_reasons || []) : []),
-      ...(q.legibility_issue ? ["illegible"] : []),
-    ].filter((r, i, a) => a.indexOf(r) === i).map(reviewText),
-  }));
+export function summaryRows(questions: GradedQuestion[], assignmentMode = false): SummaryRow[] {
+  const isAsg = assignmentMode === true;
+  return questions.filter(q => q.counted !== false).map(q => {
+    const got = effectiveMarks(q);
+    const statusStr = q.not_attempted ? "—" : got >= q.max_marks ? "Correct" : got > 0 ? "Partial" : "Review";
+    return {
+      q_no: q.q_no,
+      marks: isAsg ? statusStr : (q.not_attempted ? "—" : fmt(got)),
+      max: isAsg ? "" : fmt(q.max_marks),
+      sub: subpartLine(q, isAsg),
+      comment: q.not_attempted ? "Not attempted" : questionComment(q) || (got >= q.max_marks ? "Correct" : ""),
+      review: [
+        ...(q.needs_review || q.review_reasons?.length ? (q.review_reasons?.length ? q.review_reasons : ["low_confidence"]) : []),
+        ...(q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false).flatMap(s => s.review_reasons || []) : []),
+        ...(q.legibility_issue ? ["illegible"] : []),
+      ].filter((r, i, a) => a.indexOf(r) === i).map(reviewText),
+    };
+  });
 }
 
 /** Review flags of the whole copy: the sheet's reasons + every question that needs a look. */

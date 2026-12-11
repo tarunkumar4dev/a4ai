@@ -147,6 +147,7 @@ function notesBand(measure: Measure, notes: Note[], extra: string[], width: numb
 /** One page: the student's page with the marks written next to each answer, notes band + footer below. */
 function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY: number })[], opts: {
   totalText: string | null; footer: string; sheetNotes: string[]; firstMarker: number; extraNotes: string[];
+  assignmentMode?: boolean;
 }): { canvas: HTMLCanvasElement; markersUsed: number } {
   const w = img.naturalWidth, h = img.naturalHeight;
   const s = Math.max(0.5, w / BASE_W);
@@ -173,6 +174,7 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
   const layout = layoutOnPage(questions, {
     grid, pageW: w, pageH: h, top: 6 * s, bottom: h - 6 * s, pad, chipSize,
     blockWidth: Math.min(w * 0.36, 430 * s), fonts, measure, firstMarker: opts.firstMarker, taken,
+    assignmentMode: opts.assignmentMode,
   });
   const band = notesBand(measure, layout.notes, [...opts.extraNotes, ...opts.sheetNotes], w, s);
 
@@ -254,8 +256,8 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
 }
 
 /** Summary page(s), A4 at 150 dpi: total, one row per question (Q, marks, max, comment), review flags. */
-function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText: string, blind: boolean,
-                       title: string): HTMLCanvasElement[] {
+function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText: string | null, blind: boolean,
+                       title: string, assignmentMode = false): HTMLCanvasElement[] {
   const W = 1240, H = 1754, P = 70;
   const cols = { q: P, marks: P + 110, max: P + 240, comment: P + 350 };
   const commentW = W - P - cols.comment;
@@ -275,26 +277,35 @@ function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText
     y = P;
     if (first) {
       ctx.fillStyle = "#111827"; ctx.font = `bold 34px ${SANS}`;
-      ctx.fillText("Summary", P, y); y += 50;
+      ctx.fillText(assignmentMode ? "Assignment Feedback Summary" : "Summary", P, y); y += 50;
       ctx.font = `22px ${SANS}`; ctx.fillStyle = GREY;
       ctx.fillText([title, blind ? null : sheet.student_name, sheet.roll_no && !blind ? `Roll ${sheet.roll_no}` : null]
         .filter(Boolean).join(" · "), P, y, W - 2 * P);
       y += 44;
-      ctx.fillStyle = RED; ctx.font = `bold 56px ${HAND}`;
-      ctx.fillText(`Total ${totalText}`, P, y); y += 84;
+      if (!assignmentMode && totalText) {
+        ctx.fillStyle = RED; ctx.font = `bold 56px ${HAND}`;
+        ctx.fillText(`Total ${totalText}`, P, y); y += 84;
+      } else {
+        ctx.fillStyle = "#047857"; ctx.font = `bold 24px ${SANS}`;
+        ctx.fillText("Feedback & Question-Wise Status (No Marks Shown)", P, y); y += 44;
+      }
     } else {
       ctx.fillStyle = GREY; ctx.font = `20px ${SANS}`; ctx.fillText("Summary (continued)", P, y); y += 40;
     }
     ctx.font = `bold 20px ${SANS}`; ctx.fillStyle = "#111827";
-    ctx.fillText("Q", cols.q, y); ctx.fillText("Marks", cols.marks, y); ctx.fillText("Max", cols.max, y);
-    ctx.fillText("Comment", cols.comment, y);
+    if (assignmentMode) {
+      ctx.fillText("Q", cols.q, y); ctx.fillText("Status", cols.marks, y); ctx.fillText("Feedback", cols.comment, y);
+    } else {
+      ctx.fillText("Q", cols.q, y); ctx.fillText("Marks", cols.marks, y); ctx.fillText("Max", cols.max, y);
+      ctx.fillText("Comment", cols.comment, y);
+    }
     y += 32;
     ctx.strokeStyle = "#D1D5DB"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(P, y - 6); ctx.lineTo(W - P, y - 6); ctx.stroke();
   };
 
   newPage(true);
-  const rows = summaryRows(questions);
+  const rows = summaryRows(questions, assignmentMode);
   for (const r of rows) {
     const sub = r.sub ? wrapText(r.sub, commentW, measure, small) : [];
     const com = r.comment ? wrapText(r.comment, commentW, measure, body) : [];
@@ -304,7 +315,8 @@ function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText
     ctx.fillStyle = "#111827"; ctx.font = `bold 21px ${SANS}`;
     ctx.fillText(`Q${r.q_no}`, cols.q, y);
     ctx.font = body;
-    ctx.fillText(r.marks, cols.marks, y); ctx.fillText(r.max, cols.max, y);
+    ctx.fillText(r.marks, cols.marks, y);
+    if (!assignmentMode) ctx.fillText(r.max, cols.max, y);
     let cy = y;
     ctx.font = small; ctx.fillStyle = GREY;
     for (const l of sub) { ctx.fillText(l, cols.comment, cy); cy += 24; }
@@ -372,19 +384,21 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     if (q.counted === false || !placeable(q)) continue;
     byPage.set(q.page_index!, [...(byPage.get(q.page_index!) || []), q]);
   }
+  const assignmentMode = session.rubric?.document_type === "assignment";
+
   // Older results (before page_index existed) or answers the grader could not place: written in the notes under
-  // page 1 (marks + comment) instead of at a made-up spot on the student's page.
+  // page 1 (marks + comment, or qualitative status + comment for assignments).
   const unplacedNotes = (r.graded_questions || [])
     .filter(q => q.counted !== false && !placeable(q))
     .map(q => {
       const c = questionComment(q);
-      return `${qMarksText(q)}${c ? ` — ${c}` : ""} (answer not located on the pages)`;
+      return `${qMarksText(q, assignmentMode)}${c ? ` — ${c}` : ""} (answer not located on the pages)`;
     });
 
-  // with grace marks: "27+2*/40" on the copy, and the * explained on the summary page
+  // with grace marks: "27+2*/40" on the copy, and the * explained on the summary page (suppressed for assignments)
   const paperMax = session.rubric ? countedTotal(session.rubric) : r.max_marks;
-  const totalText = `${marksText(sheet) ?? effectiveTotal(r)}/${paperMax}`;
-  const summaryTotal = graceOf(sheet) ? `${totalText}  (* grace marks)` : totalText;
+  const totalText = assignmentMode ? null : `${marksText(sheet) ?? effectiveTotal(r)}/${paperMax}`;
+  const summaryTotal = assignmentMode || !totalText ? null : (graceOf(sheet) ? `${totalText}  (* grace marks)` : totalText);
   const notes = sheetNotes(r.sheet_flags);
   let pdf: InstanceType<typeof jsPDF> | null = null;
   const addCanvas = (canvas: HTMLCanvasElement) => {
@@ -403,11 +417,12 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     const { canvas, markersUsed } = renderPage(img, qs, {
       totalText: i === 0 ? totalText : null, footer, sheetNotes: i === 0 ? notes : [], firstMarker: nextMarker,
       extraNotes: i === 0 ? unplacedNotes : [],
+      assignmentMode,
     });
     nextMarker += markersUsed;
     addCanvas(canvas);
   }
-  for (const c of renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title)) addCanvas(c);
+  for (const c of renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title, assignmentMode)) addCanvas(c);
 
   return pdf!.output("blob");
 }

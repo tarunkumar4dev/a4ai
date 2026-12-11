@@ -26,7 +26,12 @@ export interface RubricQuestion {
   subparts: { sub_id: string; text: string; marks: number; points: RubricPoint[] }[];
 }
 export interface Rubric {
-  questions: RubricQuestion[]; total_marks: number; total_questions: number; marks_mismatch?: string; stated_max_marks?: number;
+  questions: RubricQuestion[];
+  total_marks: number;
+  total_questions: number;
+  marks_mismatch?: string;
+  stated_max_marks?: number;
+  document_type?: "test" | "assignment" | string;
   /** the paper's total as the teacher typed it; the scheme is built to add up to it */
   teacher_total?: number;
 }

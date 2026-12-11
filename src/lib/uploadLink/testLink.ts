@@ -27,7 +27,16 @@ export function keyCoverage(questions: { correct_answer?: unknown; correctAnswer
   return { total: questions.length, withKey, empty: withKey === 0 };
 }
 
-export interface TestRef { id: string; title: string; subject?: string | null; class_grade?: string | null; board?: string | null; total_marks?: number | null; paper_date?: string | null }
+export interface TestRef {
+  id: string;
+  title: string;
+  subject?: string | null;
+  class_grade?: string | null;
+  board?: string | null;
+  total_marks?: number | null;
+  paper_date?: string | null;
+  document_type?: "test" | "assignment" | null;
+}
 
 export interface LinkChoice {
   batchId: string;
@@ -60,28 +69,34 @@ export async function createOrReuseCheckingLink(
   const questions = await deps.fetchQuestions(test.id, userId);
   if (!questions.length) throw new Error("This test's questions aren't saved. Save the test first.");
   const cov = keyCoverage(questions);
+  const docType = test.document_type === "assignment" ? "assignment" : "test";
   const meta: TestPaperMeta = {
     id: test.id, exam_title: test.title, subject: test.subject || undefined, class_grade: test.class_grade || undefined,
     board: test.board || undefined, total_marks: test.total_marks || undefined, paper_date: test.paper_date || undefined,
+    document_type: docType,
   };
 
   let asg = await deps.findAssignment(test.id, choice.batchId);
   const reused = !!asg;
   if (!asg) {
     asg = await deps.insertAssignment({
-      title: test.title, description: "Upload your answer copy (all pages) on this link.",
+      title: test.title,
+      description: docType === "assignment"
+        ? "Assignment — Upload your answer copy (all pages) on this link."
+        : "Upload your answer copy (all pages) on this link.",
       institute_id: instituteId, batch_id: choice.batchId, created_by: userId, status: "active",
       max_marks: test.total_marks ?? null, deadline: choice.deadline, test_id: test.id,
       // opens now (a deadline already in the past keeps it unset: opens_at must be before the deadline)
       opens_at: !choice.deadline || new Date(choice.deadline) > new Date() ? new Date().toISOString() : null,
     });
   }
+  const filePrefix = docType === "assignment" ? `Assignment_${safeName(test.title)}` : safeName(test.title);
   if (!asg.file_url) {
-    const paper = await deps.uploadPaper(instituteId || userId, await deps.exportPdf(meta, questions, false), `${safeName(test.title)}.pdf`);
+    const paper = await deps.uploadPaper(instituteId || userId, await deps.exportPdf(meta, questions, false), `${filePrefix}.pdf`);
     await deps.setPaper(asg.id, paper.url, paper.name);
   }
   if (!asg.has_key && !cov.empty) {
-    await deps.attachKey(asg.id, userId, await deps.exportPdf(meta, questions, true), `${safeName(test.title)}_AnswerKey.pdf`);
+    await deps.attachKey(asg.id, userId, await deps.exportPdf(meta, questions, true), `${filePrefix}_AnswerKey.pdf`);
   }
   await deps.saveSettings(asg.id, {
     ...choice.settings, deadline: choice.deadline, upload_link_enabled: true, status: "active",
