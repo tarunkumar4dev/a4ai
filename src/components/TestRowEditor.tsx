@@ -33,7 +33,16 @@ import {
   AlignLeft, ListChecks, ArrowLeftRight, Loader2, AlertCircle, ChevronDown, Sparkles,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { api } from "@/lib/api";
 import { backendUrl } from "@/lib/apiBase";
+import {
+  buildFallbackMathsPayload,
+  canonicalizeClassGrade,
+  getSubtopicsForMathsChapter,
+  isSyncedMathsClass,
+  type MathsChapterItem,
+  type MathsClassSyllabus,
+} from "@/lib/syllabus";
 
 // ==================== TYPES ====================
 interface SimpleRowData {
@@ -50,7 +59,7 @@ interface ChapterGroup {
   book: string;
   chapter_type: string;
   label: string;
-  chapters: { name: string; order: number | null }[];
+  chapters: { name: string; label?: string; order: number | null; hasNcertChunks?: boolean }[];
 }
 
 interface RowProps {
@@ -62,11 +71,16 @@ interface RowProps {
   chaptersLoading: boolean;
   remove: (index: number) => void;
   isCbseMode?: boolean;
+  mathsSyllabusClass?: MathsClassSyllabus | null;
+  mathsSubtopicsByKey?: Record<string, string[]>;
+  chapterMetaByName?: Record<string, MathsChapterItem>;
 }
 
 interface FormValues {
   classGrade: string;
   subject: string;
+  course?: "041" | "241";
+  includeFormative?: boolean;
   useNCERT: boolean;
   ncertChapters: string[];
   simpleData: SimpleRowData[];
@@ -74,7 +88,7 @@ interface FormValues {
 
 // API base: backendUrl() in src/lib/apiBase.ts (also covers the LAN dev host on :8000).
 
-// ==================== MOCK FALLBACK ====================
+// ==================== MOCK FALLBACK (non-Maths; Maths Classes 10-12 use syllabus API) ====================
 const MOCK_CHAPTERS: Record<string, string[]> = {
   Science: [
     "Chemical Reactions and Equations",
@@ -92,27 +106,101 @@ const MOCK_CHAPTERS: Record<string, string[]> = {
     "Magnetic Effects of Electric Current",
     "Our Environment",
   ],
-  Maths: [
-    "Real Numbers", "Polynomials", "Pair of Linear Equations",
-    "Quadratic Equations", "Arithmetic Progressions", "Triangles",
-    "Coordinate Geometry", "Introduction to Trigonometry",
-    "Some Applications of Trigonometry", "Circles", "Constructions",
-    "Areas Related to Circles", "Surface Areas and Volumes",
-    "Statistics", "Probability",
-  ],
 };
 
 // ==================== API: FETCH CHAPTERS ====================
 interface ChaptersFetchResult {
   flat: string[];
   groups: ChapterGroup[] | null;
+  subtopics?: Record<string, string[]>;
+  mathsClass?: MathsClassSyllabus | null;
+  mathsSubtopicsByKey?: Record<string, string[]>;
+  chapterMetaByName?: Record<string, MathsChapterItem>;
+}
+
+function shapeMathsSyllabusResult(
+  classSyllabus: MathsClassSyllabus,
+  subtopicsByKey: Record<string, string[]>,
+): ChaptersFetchResult {
+  const flat: string[] = [];
+  const groups: ChapterGroup[] = [];
+  const subtopics: Record<string, string[]> = {};
+  const chapterMetaByName: Record<string, MathsChapterItem> = {};
+
+  for (const unit of classSyllabus.units) {
+    const unitChs: ChapterGroup["chapters"] = [];
+    for (const ch of unit.chapters) {
+      flat.push(ch.name);
+      subtopics[ch.name] = subtopicsByKey[`${classSyllabus.class_grade}:${ch.id}`] ?? ch.subtopics ?? [];
+      chapterMetaByName[ch.name] = ch;
+      unitChs.push({
+        name: ch.name,
+        order: ch.ncert_chapter_no ?? ch.number,
+        hasNcertChunks: ch.has_ncert_chunks,
+        label: `${ch.number}. ${ch.name}${ch.name_hi ? ` (${ch.name_hi})` : ""}`,
+      });
+    }
+    if (unitChs.length > 0) {
+      groups.push({
+        book: unit.id,
+        chapter_type: "unit",
+        label: `Unit ${unit.roman}: ${unit.name} (${unit.marks} marks)`,
+        chapters: unitChs,
+      });
+    }
+  }
+
+  if (classSyllabus.formative_only_chapters && classSyllabus.formative_only_chapters.length > 0) {
+    const formChs: ChapterGroup["chapters"] = [];
+    for (const ch of classSyllabus.formative_only_chapters) {
+      flat.push(ch.name);
+      subtopics[ch.name] = subtopicsByKey[`${classSyllabus.class_grade}:${ch.id}`] ?? ch.subtopics ?? [];
+      chapterMetaByName[ch.name] = ch;
+      formChs.push({
+        name: ch.name,
+        order: ch.ncert_chapter_no ?? ch.number,
+        hasNcertChunks: ch.has_ncert_chunks,
+        label: `${ch.name}${ch.name_hi ? ` (${ch.name_hi})` : ""}${ch.has_ncert_chunks ? "" : " (Formative · No NCERT chunks)"}`,
+      });
+    }
+    groups.push({
+      book: "formative",
+      chapter_type: "formative_only",
+      label: "Formative-Only Topics (CBSE 2026-27 Opt-In)",
+      chapters: formChs,
+    });
+  }
+
+  return {
+    flat,
+    groups,
+    subtopics,
+    mathsClass: classSyllabus,
+    mathsSubtopicsByKey: subtopicsByKey,
+    chapterMetaByName,
+  };
 }
 
 async function fetchChaptersFromAPI(
   classLevel: string,
   subject: string,
   signal: AbortSignal,
+  course?: string,
+  includeFormative?: boolean,
 ): Promise<ChaptersFetchResult> {
+  if (isSyncedMathsClass(subject, classLevel)) {
+    const classNum = canonicalizeClassGrade(classLevel);
+    const payload = await api.getMathsSyllabus({
+      classGrade: classNum,
+      course: classNum === "10" ? course || "041" : undefined,
+      includeFormative: classNum === "11" ? Boolean(includeFormative) : false,
+      signal,
+    });
+    const clsData = payload.classes?.[classNum];
+    if (!clsData) throw new Error(`Missing Maths syllabus for Class ${classNum}`);
+    return shapeMathsSyllabusResult(clsData, payload.subtopics_by_key || {});
+  }
+
   const classNum = classLevel.replace(/\D/g, "") || "10";
   const url = `${backendUrl("/v1/test-generator/chapters")}?subject=${encodeURIComponent(subject)}&class_grade=${encodeURIComponent(classNum)}`;
 
@@ -136,10 +224,13 @@ async function fetchChaptersFromAPI(
 }
 
 // ==================== HOOK: useChapters ====================
-function useChapters(classLevel: string, subject: string) {
+function useChapters(classLevel: string, subject: string, course?: string, includeFormative?: boolean) {
   const [chapters, setChapters]          = useState<string[]>([]);
   const [chapterGroups, setChapterGroups] = useState<ChapterGroup[] | null>(null);
   const [subtopicsMap, setSubtopicsMap]  = useState<Record<string, string[]>>({});
+  const [mathsClass, setMathsClass]      = useState<MathsClassSyllabus | null>(null);
+  const [mathsSubtopicsByKey, setMathsSubtopicsByKey] = useState<Record<string, string[]>>({});
+  const [chapterMetaByName, setChapterMetaByName] = useState<Record<string, MathsChapterItem>>({});
   const [loading, setLoading]            = useState(false);
   const [error, setError]                = useState<string | null>(null);
 
@@ -148,6 +239,9 @@ function useChapters(classLevel: string, subject: string) {
       setChapters([]);
       setChapterGroups(null);
       setSubtopicsMap({});
+      setMathsClass(null);
+      setMathsSubtopicsByKey({});
+      setChapterMetaByName({});
       return;
     }
 
@@ -155,20 +249,49 @@ function useChapters(classLevel: string, subject: string) {
     setLoading(true);
     setError(null);
 
-    fetchChaptersFromAPI(classLevel, subject, controller.signal)
-      .then(({ flat, groups }) => {
-        setChapters(flat);
-        setChapterGroups(groups);
-        const sMap: Record<string, string[]> = {};
-        flat.forEach((ch) => {
-          if (COMMON_SUBTOPICS[ch]) sMap[ch] = COMMON_SUBTOPICS[ch];
-        });
-        setSubtopicsMap(sMap);
+    fetchChaptersFromAPI(classLevel, subject, controller.signal, course, includeFormative)
+      .then((res) => {
+        setChapters(res.flat);
+        setChapterGroups(res.groups);
+        setMathsClass(res.mathsClass ?? null);
+        setMathsSubtopicsByKey(res.mathsSubtopicsByKey ?? {});
+        setChapterMetaByName(res.chapterMetaByName ?? {});
+        if (res.subtopics) {
+          setSubtopicsMap(res.subtopics);
+        } else {
+          const sMap: Record<string, string[]> = {};
+          res.flat.forEach((ch) => {
+            if (COMMON_SUBTOPICS[ch]) sMap[ch] = COMMON_SUBTOPICS[ch];
+          });
+          setSubtopicsMap(sMap);
+        }
       })
       .catch((err: Error) => {
         if (err.name === "AbortError") return;
         console.error("Chapter fetch failed:", err.message);
         setError(err.message);
+        if (isSyncedMathsClass(subject, classLevel)) {
+          const classNum = canonicalizeClassGrade(classLevel);
+          const fb = buildFallbackMathsPayload({
+            classGrade: classNum,
+            course: classNum === "10" ? course || "041" : undefined,
+            includeFormative: classNum === "11" ? Boolean(includeFormative) : false,
+          });
+          const clsData = fb.classes[classNum];
+          if (clsData) {
+            const shaped = shapeMathsSyllabusResult(clsData, fb.subtopics_by_key);
+            setChapters(shaped.flat);
+            setChapterGroups(shaped.groups);
+            setSubtopicsMap(shaped.subtopics || {});
+            setMathsClass(shaped.mathsClass ?? null);
+            setMathsSubtopicsByKey(shaped.mathsSubtopicsByKey ?? {});
+            setChapterMetaByName(shaped.chapterMetaByName ?? {});
+            return;
+          }
+        }
+        setMathsClass(null);
+        setMathsSubtopicsByKey({});
+        setChapterMetaByName({});
         if (MOCK_CHAPTERS[subject]) {
           setChapters(MOCK_CHAPTERS[subject]);
           setChapterGroups(null);
@@ -183,9 +306,9 @@ function useChapters(classLevel: string, subject: string) {
       });
 
     return () => { controller.abort(); };
-  }, [classLevel, subject]);
+  }, [classLevel, subject, course, includeFormative]);
 
-  return { chapters, chapterGroups, subtopicsMap, loading, error };
+  return { chapters, chapterGroups, subtopicsMap, mathsClass, mathsSubtopicsByKey, chapterMetaByName, loading, error };
 }
 
 // ==================== COMMON SUBTOPICS (helper map only) ====================
@@ -255,11 +378,6 @@ const COMMON_SUBTOPICS: Record<string, string[]> = {
   "Heredity and Evolution": ["Mendel's experiments", "Inheritance of traits", "Evolution and speciation"],
   "Our Environment": ["Ecosystem", "Food chains", "Energy flow", "Pollution"],
 
-  // ─────────── Class X Maths ───────────
-  "Real Numbers": ["Euclid's division", "Fundamental theorem", "Irrational numbers", "Decimal expansions"],
-  "Polynomials": ["Zeros of polynomial", "Relationship between zeros", "Division algorithm"],
-  "Quadratic Equations": ["Standard form", "Solution by factorization", "Quadratic formula", "Nature of roots"],
-
   // ─────────── Class IX Science ───────────
   "Matter in Our Surroundings": ["States of matter", "Physical and chemical changes", "Latent heat", "Evaporation"],
   "Is Matter Around Us Pure": ["Mixtures", "Solutions", "Separation techniques", "Compounds and elements"],
@@ -290,128 +408,7 @@ const COMMON_SUBTOPICS: Record<string, string[]> = {
   "Financial Statements": ["Trading account", "Profit and loss account", "Balance sheet", "Adjustments"],
   "Accounting for Partnership": ["Nature", "Partnership deed", "Profit sharing ratio", "Capital accounts"],
 
-  // ─────────── Class XII Maths (NCERT 2025-26) ───────────
-  "Relations and Functions": [
-    "Types of relations",
-    "Equivalence relations",
-    "Types of functions",
-    "Composition of functions",
-    "Invertible functions",
-    "Binary operations",
-  ],
-  "Inverse Trigonometric Functions": [
-    "Basic concepts and definitions",
-    "Domain and range of inverse trig functions",
-    "Principal value branches",
-    "Properties of inverse trig functions",
-    "Graphs of inverse trig functions",
-  ],
-  "Matrices": [
-    "Types of matrices",
-    "Operations on matrices",
-    "Transpose of a matrix",
-    "Symmetric and skew-symmetric matrices",
-    "Elementary row and column operations",
-    "Invertible matrices",
-  ],
-  "Determinants": [
-    "Determinant of a matrix",
-    "Properties of determinants",
-    "Area of a triangle",
-    "Minors and cofactors",
-    "Adjoint and inverse of a matrix",
-    "Applications: System of linear equations",
-    "Cramer's rule",
-  ],
-  "Continuity and Differentiability": [
-    "Continuity at a point",
-    "Algebra of continuous functions",
-    "Differentiability",
-    "Derivatives of composite functions (Chain rule)",
-    "Derivatives of implicit functions",
-    "Derivatives of inverse trig functions",
-    "Exponential and logarithmic functions",
-    "Logarithmic differentiation",
-    "Derivatives in parametric form",
-    "Second order derivatives",
-    "Mean Value Theorem (Rolle's and Lagrange's)",
-  ],
-  "Application of Derivatives": [
-    "Rate of change of quantities",
-    "Increasing and decreasing functions",
-    "Tangents and normals",
-    "Approximations",
-    "Maxima and minima",
-    "First and second derivative test",
-    "Absolute maximum and minimum",
-  ],
-  "Integrals": [
-    "Indefinite integrals",
-    "Integration by substitution",
-    "Integration using trigonometric identities",
-    "Integration by partial fractions",
-    "Integration by parts",
-    "Integrals of special functions",
-    "Definite integrals",
-    "Fundamental theorem of calculus",
-    "Properties of definite integrals",
-  ],
-  "Application of Integrals": [
-    "Area under simple curves",
-    "Area between two curves",
-    "Area bounded by a curve and a line",
-    "Area using definite integrals",
-  ],
-  "Differential Equations": [
-    "Basic concepts and definitions",
-    "Order and degree of differential equations",
-    "General and particular solutions",
-    "Formation of differential equations",
-    "Variable separable method",
-    "Homogeneous differential equations",
-    "Linear differential equations",
-  ],
-  "Vector Algebra": [
-    "Types of vectors",
-    "Addition of vectors",
-    "Multiplication of vector by a scalar",
-    "Components of a vector",
-    "Position vector",
-    "Direction cosines and direction ratios",
-    "Section formula",
-    "Scalar (dot) product",
-    "Vector (cross) product",
-    "Projection of vector on a line",
-  ],
-  "Three Dimensional Geometry": [
-    "Direction cosines and direction ratios of a line",
-    "Equation of a line in space",
-    "Angle between two lines",
-    "Shortest distance between two lines",
-    "Coplanar and skew lines",
-    "Equation of a plane",
-    "Angle between two planes",
-    "Distance of a point from a plane",
-    "Angle between a line and a plane",
-  ],
-  "Linear Programming": [
-    "Introduction and definitions",
-    "Mathematical formulation of LPP",
-    "Graphical method of solution",
-    "Feasible and infeasible regions",
-    "Optimal solutions",
-    "Different types of LPP (manufacturing, diet, transportation problems)",
-  ],
-  "Probability": [
-    "Conditional probability",
-    "Multiplication theorem on probability",
-    "Independent events",
-    "Bayes' theorem",
-    "Total probability theorem",
-    "Random variables and probability distribution",
-    "Mean and variance of random variable",
-    "Bernoulli trials and binomial distribution",
-  ],
+  // Maths Classes 10-12 subtopics are strictly keyed by (class, chapter_id) in src/lib/syllabus.ts
 
   // --- Physics Class 11 ---
   "GRAVITATION": ["Kepler's laws", "Universal law of gravitation", "Acceleration due to gravity", "Escape speed", "Orbital velocity"],
@@ -429,22 +426,6 @@ const COMMON_SUBTOPICS: Record<string, string[]> = {
   "WAVES": ["Transverse and longitudinal waves", "Superposition principle", "Standing waves", "Doppler effect"],
   "WORK, ENERGY AND POWER": ["Work-energy theorem", "Kinetic and potential energy", "Conservation of mechanical energy", "Collisions"],
 
-  // --- Mathematics Class 11 (Matched to UI Dropdown) ---
-  "BINOMIALTHEOREM": ["Pascal's triangle", "General and middle terms"],
-  "COMPLEX NUMBERS AND QUADRATIC EQUATIONS": ["Argand plane", "Modulus and conjugate", "Roots of quadratic equations"],
-  "CONIC SECTIONS": ["Circle", "Parabola", "Ellipse", "Hyperbola"],
-  "INTRODUCTION TO THREE DIMENSIONAL GEOMETRY": ["Coordinate axes", "Distance formula", "Section formula"],
-  "LIMITS AND DERIVATIVES": ["Standard limits", "Derivative as rate of change", "Product and quotient rule"],
-  "LINEAR INEQUALITIES": ["Algebraic solutions", "Graphical representation"],
-  "PERMUTATIONS AND COMBINATIONS": ["Fundamental principle of counting", "Factorials", "nPr and nCr formulas"],
-  "PROBABILITY_CLASS_11": ["Random experiments", "Events", "Axiomatic approach"],
-  "RELATIONS AND FUNCTIONS_CLASS_11": ["Cartesian product", "Domain and range", "Types of functions"],
-  "SEQUENCES AND SERIES": ["Arithmetic progression (AP)", "Geometric progression (GP)"],
-  "SETS": ["Representation of sets", "Subsets", "Venn diagrams", "Operations on sets"],
-  "STATISTICS": ["Measures of dispersion", "Mean deviation", "Variance and standard deviation"],
-  "STRAIGHT LINES": ["Slope of a line", "Equations of a line", "Distance formulas"],
-  "TRIGONOMETRIC FUNCTIONS": ["Radian and Degree", "Trigonometric equations", "Compound angle formulas"],
-
   // --- Chemistry Class 11 (Matched to UI Dropdown) ---
   "Chemical Bonding and Molecular Structure": ["VSEPR theory", "Valence bond theory", "Hybridization", "Molecular orbital theory"],
   "Classification of Elements and Periodicity in Properties": ["Modern periodic law", "Periodic trends", "Atomic radii", "Electronegativity"],
@@ -453,21 +434,6 @@ const COMMON_SUBTOPICS: Record<string, string[]> = {
   "Structure of Atom": ["Bohr's model", "Quantum numbers", "Electronic configuration", "Photoelectric effect"],
   "Thermodynamics": ["Internal energy", "Enthalpy", "Hess's law", "Entropy", "Gibbs energy"],
   
-  // --- Mathematics Class 12 (Matched to UI Dropdown) ---
-  "APPLICATION OF DERIVATIVES": ["Rate of change", "Increasing and decreasing functions", "Maxima and minima"],
-  "APPLICATION OF INTEGRALS": ["Area under simple curves", "Area between curves"],
-  "CONTINUITY AND DIFFERENTIABILITY": ["Chain rule", "Implicit differentiation", "Logarithmic differentiation", "Second order derivatives"],
-  "DETERMINANTS": ["Adjoint of matrix", "Inverse of matrix", "Solving linear equations", "Area of triangle"],
-  "DIFFERENTIAL EQUATIONS": ["Order and degree", "Variable separable method", "Homogeneous equations", "Linear differential equations"],
-  "INTEGRALS": ["Integration by substitution", "Integration by parts", "Definite integrals", "Partial fractions"],
-  "INVERSE TRIGONOMETRIC FUNCTIONS": ["Principal value branch", "Domain and range of inverse trig", "Graphs"],
-  "LINEAR PROGRAMMING": ["Feasible region", "Objective function", "Optimization"],
-  "MATRICES": ["Types of matrices", "Matrix operations", "Transpose", "Symmetric and skew-symmetric"],
-  "PROBABILITY_CLASS_12": ["Conditional probability", "Bayes' theorem", "Random variables", "Multiplication theorem"],
-  "RELATIONS AND FUNCTIONS_CLASS_12": ["Equivalence relations", "One-to-one and onto functions", "Composition of functions"],
-  "THREE DIMENSIONAL GEOMETRY": ["Shortest distance between lines", "Equation of a line", "Direction ratios"],
-  "VECTOR ALGEBRA": ["Dot product", "Cross product", "Direction cosines", "Position vector"],
-   
   // --- Physics Class 12 (Matched to UI Dropdown) ---
   "Alternating Current (AC)": ["AC voltage applied to a resistor", "LC oscillations", "LCR series circuit", "Resonance", "Transformers", "Power in AC circuits"],
   "Atoms": ["Alpha-particle scattering experiment", "Rutherford's model of atom", "Bohr model of hydrogen atom", "Hydrogen line spectra"],
@@ -561,6 +527,25 @@ const generateUUID = (): string => {
   });
 };
 
+function getRowSubtopics(
+  classLevel: string,
+  subject: string,
+  currentTopic: string,
+  subtopicsMap: Record<string, string[]>,
+  mathsSyllabusClass?: MathsClassSyllabus | null,
+  mathsSubtopicsByKey?: Record<string, string[]>,
+): string[] {
+  if (!currentTopic) return [];
+  if (isSyncedMathsClass(subject, classLevel)) {
+    if (mathsSyllabusClass) {
+      const scoped = getSubtopicsForMathsChapter(mathsSyllabusClass, currentTopic, mathsSubtopicsByKey);
+      if (scoped.length > 0) return scoped;
+    }
+    return subtopicsMap[currentTopic] || [];
+  }
+  return subtopicsMap[currentTopic] || COMMON_SUBTOPICS[currentTopic] || [];
+}
+
 // ==================== CHAPTER OPTIONS RENDERER ====================
 function renderChapterOptions(
   chapterGroups: ChapterGroup[] | null,
@@ -570,7 +555,7 @@ function renderChapterOptions(
     return chapterGroups.map((group) => (
       <optgroup key={`${group.book || "x"}-${group.chapter_type || "x"}`} label={group.label}>
         {group.chapters.map((ch) => (
-          <option key={ch.name} value={ch.name}>{ch.name}</option>
+          <option key={ch.name} value={ch.name}>{ch.label || ch.name}</option>
         ))}
       </optgroup>
     ));
@@ -624,6 +609,7 @@ FormatSelector.displayName = "FormatSelector";
 // ═══════════════════════════════════════════════════════════════════════
 const MobileCard = memo(({
   index, field, availableTopics, chapterGroups, subtopicsMap, chaptersLoading, remove, isCbseMode,
+  mathsSyllabusClass, mathsSubtopicsByKey, chapterMetaByName,
 }: RowProps) => {
   const { control, watch, setValue } = useFormContext<FormValues>();
   const uid = React.useId();
@@ -633,7 +619,9 @@ const MobileCard = memo(({
   // which is what stops the mobile snap-back.
   const currentTopic = watch(`simpleData.${index}.topic`) ?? "";
   const subject      = watch("subject") ?? "";
-  const subOptions   = subtopicsMap[currentTopic] || COMMON_SUBTOPICS[currentTopic] || [];
+  const classGrade   = watch("classGrade") ?? "";
+  const subOptions   = getRowSubtopics(classGrade, subject, currentTopic, subtopicsMap, mathsSyllabusClass, mathsSubtopicsByKey);
+  const selectedMeta = chapterMetaByName?.[currentTopic];
 
   const inputClass = "w-full min-h-[44px] bg-white border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-sm font-semibold text-[#111827] outline-none focus:border-gray-500 focus:ring-2 focus:ring-gray-400/10 transition-all appearance-none";
   const labelClass = "text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5 block";
@@ -720,6 +708,11 @@ const MobileCard = memo(({
             </select>
           )}
         />
+        {selectedMeta && !selectedMeta.has_ncert_chunks && (
+          <p role="status" className="mt-1.5 text-[11px] font-medium text-amber-700">
+            No indexed NCERT chunks for this chapter — generation will warn and fall back only within the same unit.
+          </p>
+        )}
       </div>
 
       {isCbseMode ? (
@@ -812,12 +805,15 @@ MobileCard.displayName = "MobileCard";
 // ═══════════════════════════════════════════════════════════════════════
 const TableRow = memo(forwardRef<HTMLTableRowElement, RowProps>(({
   index, field, availableTopics, chapterGroups, subtopicsMap, chaptersLoading, remove, isCbseMode,
+  mathsSyllabusClass, mathsSubtopicsByKey, chapterMetaByName,
 }, ref) => {
   const { control, watch, setValue } = useFormContext<FormValues>();
 
   const currentTopic = watch(`simpleData.${index}.topic`) ?? "";
   const subject      = watch("subject") ?? "";
-  const subOptions   = subtopicsMap[currentTopic] || COMMON_SUBTOPICS[currentTopic] || [];
+  const classGrade   = watch("classGrade") ?? "";
+  const subOptions   = getRowSubtopics(classGrade, subject, currentTopic, subtopicsMap, mathsSyllabusClass, mathsSubtopicsByKey);
+  const selectedMeta = chapterMetaByName?.[currentTopic];
 
   return (
     <motion.tr
@@ -886,6 +882,11 @@ const TableRow = memo(forwardRef<HTMLTableRowElement, RowProps>(({
               )}
             />
           </div>
+          {selectedMeta && !selectedMeta.has_ncert_chunks && (
+            <p role="status" className="text-[11px] font-medium text-amber-700">
+              No indexed NCERT chunks for this chapter — generation will warn rather than fabricate.
+            </p>
+          )}
         </div>
       </td>
 
@@ -1003,11 +1004,21 @@ const SimpleModeView: React.FC<{ isCbseMode?: boolean }> = ({ isCbseMode = false
   const { fields, append, remove } = useFieldArray({ control, name: "simpleData" });
   const isWide = useIsWide();
 
-  const classLevel     = watch("classGrade") ?? "";
-  const currentSubject = watch("subject") ?? "";
+  const classLevel       = watch("classGrade") ?? "";
+  const currentSubject   = watch("subject") ?? "";
+  const course           = watch("course") ?? "041";
+  const includeFormative = Boolean(watch("includeFormative"));
 
-  const { chapters: apiChapters, chapterGroups: apiChapterGroups, subtopicsMap, loading: chaptersLoading, error: chaptersError } =
-    useChapters(classLevel, currentSubject);
+  const {
+    chapters: apiChapters,
+    chapterGroups: apiChapterGroups,
+    subtopicsMap,
+    mathsClass,
+    mathsSubtopicsByKey,
+    chapterMetaByName,
+    loading: chaptersLoading,
+    error: chaptersError,
+  } = useChapters(classLevel, currentSubject, course, includeFormative);
 
   const isEnglish = currentSubject?.toLowerCase() === "english";
 
@@ -1051,6 +1062,20 @@ const SimpleModeView: React.FC<{ isCbseMode?: boolean }> = ({ isCbseMode = false
 
     prevKeyRef.current = newKey;
   }, [classLevel, currentSubject, setFormValue]);
+
+  useEffect(() => {
+    if (!isSyncedMathsClass(currentSubject, classLevel)) return;
+    if (chaptersLoading || apiChapters.length === 0) return;
+    const allowed = new Set(apiChapters);
+    const len = fieldsLenRef.current;
+    for (let idx = 0; idx < len; idx++) {
+      const curTopic = watch(`simpleData.${idx}.topic`);
+      if (curTopic && !allowed.has(curTopic) && !resolveMathsChapterInSyllabus(mathsClass, curTopic)) {
+        setFormValue(`simpleData.${idx}.topic` as any, "");
+        setFormValue(`simpleData.${idx}.subtopic` as any, "");
+      }
+    }
+  }, [includeFormative, apiChapters, chaptersLoading, classLevel, currentSubject, mathsClass, setFormValue, watch]);
 
   const handleAddRow = useCallback(() => {
     append({ id: generateUUID(), topic: "", quantity: 5, marks: 1, difficulty: "Medium", format: "MCQ" });
@@ -1124,6 +1149,9 @@ const SimpleModeView: React.FC<{ isCbseMode?: boolean }> = ({ isCbseMode = false
                   chaptersLoading={chaptersLoading}
                   remove={remove}
                   isCbseMode={isCbseMode}
+                  mathsSyllabusClass={mathsClass}
+                  mathsSubtopicsByKey={mathsSubtopicsByKey}
+                  chapterMetaByName={chapterMetaByName}
                 />
               ))}
             </AnimatePresence>
@@ -1168,6 +1196,9 @@ const SimpleModeView: React.FC<{ isCbseMode?: boolean }> = ({ isCbseMode = false
                       chaptersLoading={chaptersLoading}
                       remove={remove}
                       isCbseMode={isCbseMode}
+                      mathsSyllabusClass={mathsClass}
+                      mathsSubtopicsByKey={mathsSubtopicsByKey}
+                      chapterMetaByName={chapterMetaByName}
                     />
                   ))}
                 </AnimatePresence>

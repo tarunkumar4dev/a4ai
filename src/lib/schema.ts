@@ -15,19 +15,19 @@ const todayISO = () => {
   return `${yyyy}-${mm}-${dd}`;
 };
 
-// 1. Simple Mode Row (matches TestRowEditor)
+// 1. Simple Mode Row (matches TestRowEditor — kept as pure ZodObject so testGenDraft.ts can .extend() it)
 export const simpleRowSchema = z.object({
-    id: z.string(),
-    topic: z.string().min(1, "Topic is required"),
-    subtopic: z.string().optional(),
-    quantity: z.number().min(1).max(50).default(5),
-    marks: z.number().min(1).max(10).default(1),
-    difficulty: difficultyEnum.default("Medium"),
-    format: z.string().default("MCQ"),
+  id: z.string(),
+  topic: z.string().min(1, "Topic is required"),
+  subtopic: z.string().optional(),
+  quantity: z.number().min(1).max(50).default(5),
+  marks: z.number().min(1).max(10).default(1),
+  difficulty: difficultyEnum.default("Medium"),
+  format: z.string().default("MCQ"),
 });
 
 // 2. Main Form Schema
-export const formSchema = z.object({
+const baseFormSchema = z.object({
   // Metadata
   examTitle: z.string().min(3, "Exam title is required"),
   board: z.string().min(1, "Board is required"),
@@ -43,8 +43,10 @@ export const formSchema = z.object({
   enableWatermark: z.boolean().default(true),
   shuffleQuestions: z.boolean().default(false),
 
-  // CBSE Pattern
+  // CBSE Pattern & Maths syllabus profile/scope
   cbsePattern: z.boolean().default(false),
+  course: z.enum(["041", "241"]).default("041"),
+  includeFormative: z.boolean().default(false),
 
   // Data Arrays
   simpleData: z.array(simpleRowSchema),
@@ -58,6 +60,18 @@ export const formSchema = z.object({
 
   // User ID (from Supabase auth)
   userId: z.string().optional(),
+});
+
+export const formSchema = baseFormSchema.superRefine((data, ctx) => {
+  data.simpleData.forEach((row, idx) => {
+    if (!row.topic.trim() && (row.subtopic || "").trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["simpleData", idx, "topic"],
+        message: `Select a parent chapter for subtopic "${row.subtopic}".`,
+      });
+    }
+  });
 });
 
 export type FormSchema = z.infer<typeof formSchema>;

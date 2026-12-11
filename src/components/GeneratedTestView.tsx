@@ -1349,6 +1349,16 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
                   Requested {shortfall.requested} questions, AI could deliver {shortfall.delivered}. You can regenerate or continue.
                 </div>
               )}
+              {Array.isArray(result.meta?.warnings) && result.meta.warnings.length > 0 && (
+                <div role="status" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-1">
+                  {result.meta.warnings.map((w: string, idx: number) => (
+                    <p key={idx} className="font-medium flex items-start gap-1.5">
+                      <AlertCircle size={13} className="mt-0.5 flex-shrink-0 text-amber-600" />
+                      <span>{w}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
               {verify && (
                 <div className="mt-2 text-xs font-semibold">
                   {verify.state === "running" && (

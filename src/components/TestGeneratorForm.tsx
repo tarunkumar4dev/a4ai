@@ -20,6 +20,7 @@ import { useTestGenerator } from "@/hooks/useTestGenerator";
 import { useAuth } from "@/providers/AuthProvider";
 import { loadDraft, saveDraft } from "@/lib/testGenDraft";
 import { generationStage } from "@/lib/paperQuality";
+import { canonicalizeClassGrade, isSyncedMathsClass } from "@/lib/syllabus";
 
 // ═══════════════════════════════════════════════════════════════════════
 // SUBJECT CONFIG
@@ -258,6 +259,8 @@ function GeneratorForm({
       simpleData: [{ id: "1", topic: "", quantity: 5, marks: 1, difficulty: "Medium" as const, format: "MCQ" }],
       useNCERT: true,
       ncertChapters: [],
+      course: "041" as const,
+      includeFormative: false,
       ...draft,
     };
   });
@@ -276,7 +279,11 @@ function GeneratorForm({
   const classGrade = useWatch({ control: methods.control, name: "classGrade" });
   const subject    = useWatch({ control: methods.control, name: "subject" });
   const board      = useWatch({ control: methods.control, name: "board" });
+  const course     = useWatch({ control: methods.control, name: "course" }) || "041";
+  const includeFormative = Boolean(useWatch({ control: methods.control, name: "includeFormative" }));
   const availableSubjects = SUBJECTS_BY_CLASS[classGrade] || SUBJECTS_BY_CLASS["Class 10"];
+  const isSyncedMaths = isSyncedMathsClass(subject, classGrade);
+  const classNum = canonicalizeClassGrade(classGrade);
 
   useEffect(() => {
     const subs = SUBJECTS_BY_CLASS[classGrade] || [];
@@ -299,7 +306,14 @@ function GeneratorForm({
         format: FORMAT_MAP[row.format] ?? "mcq",
       })),
     };
-    const payload = { ...mappedData, cbsePattern, paperDate: data.paperDate, userId };
+    const payload = {
+      ...mappedData,
+      cbsePattern,
+      paperDate: data.paperDate,
+      userId,
+      course: isSyncedMaths && classNum === "10" ? (data.course || "041") : undefined,
+      includeFormative: isSyncedMaths && classNum === "11" ? Boolean(data.includeFormative) : false,
+    };
     console.log("📝 Submitting with userId:", userId ? userId.slice(0, 8) + "..." : "none");
     await generate(payload);
   };
@@ -370,6 +384,55 @@ function GeneratorForm({
                 <ClassSelect register={methods.register} />
                 <SubjectSelect register={methods.register} subjects={availableSubjects} />
               </div>
+
+              {isSyncedMaths && classNum === "10" && (
+                <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-indigo-950 block">CBSE Class 10 Mathematics Paper Profile</span>
+                    <span className="text-[11px] text-indigo-700">
+                      Same 14 NCERT/CBSE 2026-27 chapters; Basic (241) emphasises core Remembering &amp; Understanding questions.
+                    </span>
+                  </div>
+                  <div className="inline-flex rounded-lg bg-white p-1 border border-indigo-200 self-start sm:self-auto">
+                    {(
+                      [
+                        { code: "041", label: "Standard (041)" },
+                        { code: "241", label: "Basic (241)" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => methods.setValue("course", opt.code)}
+                        className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
+                          course === opt.code
+                            ? "bg-indigo-600 text-white shadow-sm"
+                            : "text-indigo-700 hover:bg-indigo-50"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {isSyncedMaths && classNum === "11" && (
+                <label className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeFormative}
+                    onChange={(e) => methods.setValue("includeFormative", e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-amber-950 block">Include formative-only topics (CBSE 2026-27)</span>
+                    <span className="text-[11px] text-amber-800">
+                      Off by default: excludes topics marked formative-only in the CBSE Class 11 syllabus (e.g., Mathematical Induction, practical set problems, general trig solutions).
+                    </span>
+                  </div>
+                </label>
+              )}
             </div>
             <div className="lg:col-span-3">
               <LogoUpload onLogoChange={setLogoBase64} />

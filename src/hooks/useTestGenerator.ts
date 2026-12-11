@@ -114,6 +114,8 @@ export function useTestGenerator(): UseTestGeneratorReturn {
         ncertChapters: formData.ncertChapters || [],
         userId: formData.userId || undefined,
         cbsePattern: formData.cbsePattern ?? false,
+        ...(formData.course ? { course: formData.course } : {}),
+        ...(formData.includeFormative ? { includeFormative: true } : {}),
       };
 
       // Step 3: Call backend
