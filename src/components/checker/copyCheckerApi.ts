@@ -23,7 +23,14 @@ export interface RubricQuestion {
   points: RubricPoint[];
   subparts: { sub_id: string; text: string; marks: number; points: RubricPoint[] }[];
 }
-export interface Rubric { questions: RubricQuestion[]; total_marks: number; total_questions: number; marks_mismatch?: string; stated_max_marks?: number }
+export interface Rubric {
+  questions: RubricQuestion[];
+  total_marks: number;
+  total_questions: number;
+  marks_mismatch?: string;
+  stated_max_marks?: number;
+  document_type?: "test" | "assignment" | string;
+}
 
 /** Detect OR alternatives the AI didn't tag and assign or_group (mirrors backend _auto_or_groups). */
 function autoOrGroups(questions: RubricQuestion[]): void {

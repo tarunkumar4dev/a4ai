@@ -193,6 +193,12 @@ export const api = {
     board: string;
     classGrade: string;
     subject: string;
+    documentType?: "test" | "assignment";
+    document_type?: "test" | "assignment";
+    instituteName?: string;
+    institute_name?: string;
+    teacherName?: string;
+    teacher_name?: string;
     simpleData: {
       topic: string;
       subtopic?: string;
@@ -203,6 +209,11 @@ export const api = {
     }[];
     mode?: string;
     enableWatermark?: boolean;
+    watermarkText?: string;
+    watermarkLogo?: boolean;
+    logoBase64?: string;
+    questionTypes?: string[];
+    questionTypeCounts?: Record<string, number>;
     shuffleQuestions?: boolean;
     useNCERT?: boolean;
     ncertChapters?: string[];
@@ -367,6 +378,10 @@ export const api = {
     format: "pdf" | "docx";
     template?: string;
     logoBase64?: string | null;
+    watermarkText?: string | null;
+    watermarkLogo?: boolean;
+    documentType?: "test" | "assignment";
+    document_type?: "test" | "assignment";
     teacher_name?: string | null;
     institute_name?: string | null;
     duration?: string | null;
@@ -407,6 +422,10 @@ export const api = {
     format: "pdf" | "docx";
     template?: string;
     logoBase64?: string | null;
+    watermarkText?: string | null;
+    watermarkLogo?: boolean;
+    documentType?: "test" | "assignment";
+    document_type?: "test" | "assignment";
     teacher_name?: string | null;
     institute_name?: string | null;
     duration?: string | null;

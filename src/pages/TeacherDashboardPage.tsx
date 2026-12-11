@@ -18,6 +18,8 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { type TestLinkInfo, testLinks } from "@/lib/uploadLink/testLink";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
+import { isAssignmentDocument } from "@/lib/documentContract";
+import { saveDraft } from "@/lib/testGenDraft";
 import { effectiveHomeRoute, PROCTOR_UI_ENABLED } from "@/config/features";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
 
@@ -354,6 +356,8 @@ interface SavedTest {
   total_questions: number;
   total_marks: number;
   created_at: string;
+  document_type?: string | null;
+  request_payload?: Record<string, unknown> | null;
 }
 
 interface Suggestion {
@@ -616,12 +620,14 @@ function TestHistory({
   loading,
   user,
   onDeleted,
+  onDuplicated,
 }: {
   onCreateNew: () => void;
   tests: SavedTest[];
   loading: boolean;
   user: any;
   onDeleted: (testId: string) => void;
+  onDuplicated?: (cloned: SavedTest) => void;
 }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "saved" | "draft">("all");
@@ -723,6 +729,8 @@ function TestHistory({
   ) => {
     setDownloadingId(t.id);
     setDownloadingType(isAnswerKey ? "key" : format === "docx" ? "docx" : "paper");
+    const rp = (t.request_payload && typeof t.request_payload === "object" ? t.request_payload : {}) as Record<string, any>;
+    const docType = isAssignmentDocument(t) ? "assignment" : "test";
     try {
       await downloadTestDocument({
         test: {
@@ -735,7 +743,9 @@ function TestHistory({
           total_questions: t.total_questions,
           total_marks: t.total_marks,
           created_at: t.created_at,
-          teacher_name: user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Teacher",
+          document_type: docType,
+          institute_name: rp.institute_name || rp.instituteName || undefined,
+          teacher_name: rp.teacher_name || rp.teacherName || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Teacher",
         },
         format,
         isAnswerKey,
@@ -747,6 +757,117 @@ function TestHistory({
     } finally {
       setDownloadingId(null);
       setDownloadingType(null);
+    }
+  };
+
+  const handleDuplicate = async (t: SavedTest) => {
+    if (!user?.id) {
+      toast.error("Please log in to duplicate.");
+      return;
+    }
+    const isAsg = isAssignmentDocument(t);
+    const copyTitle = `${t.exam_title || (isAsg ? "Untitled Assignment" : "Untitled Test Paper")} (Copy)`;
+    try {
+      const qs = await fetchQuestionsForTest(t.id, user.id);
+      const newId = crypto.randomUUID();
+      const rp = {
+        ...(t.request_payload && typeof t.request_payload === "object" ? t.request_payload : {}),
+        document_type: isAsg ? "assignment" : "test",
+      };
+      const newRow = {
+        id: newId,
+        teacher_id: user.id,
+        exam_title: copyTitle,
+        board: t.board || "CBSE",
+        class_grade: t.class_grade,
+        subject: t.subject,
+        status: t.status === "draft" ? "draft" : "saved",
+        total_questions: qs.length || t.total_questions || 0,
+        total_marks: t.total_marks || 0,
+        request_payload: rp,
+      };
+      const { error: insErr } = await supabase.from("tests").insert(newRow);
+      if (insErr) throw insErr;
+      if (qs.length > 0) {
+        const qRows = qs.map((q: any, idx: number) => ({
+          test_id: newId,
+          text: q.text || q.question_text || "",
+          options: Array.isArray(q.options) ? q.options : [],
+          correct_answer: q.correct_answer || q.correctAnswer || "",
+          explanation: q.explanation || "",
+          marks: q.marks || 1,
+          difficulty: q.difficulty || "medium",
+          chapter: q.chapter || "",
+          topic: q.topic || "",
+          format: q.format || "mcq",
+          position: q.position || idx + 1,
+          image_url: q.image_url || undefined,
+        }));
+        await supabase.from("questions").insert(qRows);
+      }
+      onDuplicated?.({
+        id: newId,
+        exam_title: copyTitle,
+        board: t.board,
+        class_grade: t.class_grade,
+        subject: t.subject,
+        status: newRow.status,
+        total_questions: newRow.total_questions,
+        total_marks: newRow.total_marks,
+        created_at: new Date().toISOString(),
+        document_type: rp.document_type,
+        request_payload: rp,
+      });
+      toast.success(`Duplicated as "${copyTitle}"`);
+    } catch (err) {
+      console.error("Duplicate failed:", err);
+      toast.error("Couldn't duplicate this paper.");
+    }
+  };
+
+  const handleReopenInGenerator = async (t: SavedTest) => {
+    if (!user?.id) {
+      handleOpenPreview(t);
+      return;
+    }
+    try {
+      const qs = await fetchQuestionsForTest(t.id, user.id);
+      const isAsg = isAssignmentDocument(t);
+      const rp = (t.request_payload && typeof t.request_payload === "object" ? t.request_payload : {}) as Record<string, any>;
+      const grouped = new Map<string, { topic: string; quantity: number; marks: number; difficulty: string; format: string }>();
+      for (const q of qs) {
+        const fmtRaw = String((q as any).format || "mcq").toLowerCase();
+        const uiFmt = fmtRaw === "short_answer" ? "Short" : fmtRaw === "long_answer" ? "Long" : fmtRaw === "assertion_reason" ? "Assertion-Reason" : fmtRaw === "case_based" ? "Case-Study" : "MCQ";
+        const ch = (q as any).chapter || t.subject || "General";
+        const key = `${ch}::${uiFmt}`;
+        const prev = grouped.get(key);
+        if (prev) prev.quantity += 1;
+        else grouped.set(key, { topic: ch, quantity: 1, marks: Number(q.marks) || 1, difficulty: "Medium", format: uiFmt });
+      }
+      const simpleData = grouped.size > 0
+        ? Array.from(grouped.values()).map((g, i) => ({
+            id: `reopen-${i + 1}`,
+            topic: g.topic,
+            quantity: Math.min(20, g.quantity),
+            marks: Math.min(10, Math.max(1, g.marks)),
+            difficulty: "Medium" as const,
+            format: g.format,
+          }))
+        : [{ id: "reopen-1", topic: "", quantity: 5, marks: 1, difficulty: "Medium" as const, format: "MCQ" }];
+
+      saveDraft(user.id, {
+        examTitle: t.exam_title || "",
+        board: t.board || "CBSE",
+        classGrade: String(t.class_grade || "").startsWith("Class") ? t.class_grade : `Class ${t.class_grade}`,
+        subject: t.subject || "Science",
+        documentType: isAsg ? "assignment" : "test",
+        instituteName: rp.institute_name || rp.instituteName || "",
+        teacherName: rp.teacher_name || rp.teacherName || "",
+        simpleData,
+      });
+      navigateTo("/dashboard/test-generator?tab=ai");
+    } catch {
+      handleOpenPreview(t);
     }
   };
 
@@ -914,9 +1035,17 @@ function TestHistory({
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <h4 title={t.exam_title || "Untitled Test Paper"} className="font-extrabold text-slate-900 dark:text-white text-base sm:text-lg transition-colors break-words min-w-0">
-                        {t.exam_title || "Untitled Test Paper"}
+                      <h4 title={t.exam_title || (isAssignmentDocument(t) ? "Untitled Assignment" : "Untitled Test Paper")} className="font-extrabold text-slate-900 dark:text-white text-base sm:text-lg transition-colors break-words min-w-0">
+                        {t.exam_title || (isAssignmentDocument(t) ? "Untitled Assignment" : "Untitled Test Paper")}
                       </h4>
+                      {isAssignmentDocument(t) && (
+                        <span
+                          data-testid="assignment-badge"
+                          className="inline-flex items-center text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-300/80 dark:border-teal-700/60"
+                        >
+                          Assignment
+                        </span>
+                      )}
                       {t.status === "saved" ? (
                         <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-700/60 shadow-xs">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -938,7 +1067,7 @@ function TestHistory({
                 <div className="flex items-center gap-2 sm:gap-3 flex-wrap pt-3 border-t border-slate-100 dark:border-slate-700/50">
                   {t.total_questions > 0 && (
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300 inset-pill border-none px-3 py-1.5 rounded-[16px]">
-                      {t.total_questions}Q · {t.total_marks}M
+                      {isAssignmentDocument(t) ? `${t.total_questions}Q` : `${t.total_questions}Q · ${t.total_marks}M`}
                     </span>
                   )}
 
@@ -1013,6 +1142,12 @@ function TestHistory({
                         className="flex items-center justify-center min-w-[40px] px-3 py-2 rounded-xl text-sm font-black bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer">⋯</button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => handleReopenInGenerator(t)}>
+                        ✏️ Reopen in Generator
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => handleDuplicate(t)}>
+                        📄 Duplicate / Clone
+                      </DropdownMenuItem>
                       {t.status === "saved" && (
                         <DropdownMenuItem onSelect={() => setLinkTest(t)}>
                           📸 {links[t.id]?.length ? "Checking Link ✓" : "Checking Link"}
@@ -1033,8 +1168,8 @@ function TestHistory({
 
       {linkTest && (
         <Suspense fallback={null}><CheckingLinkModal open={!!linkTest} onOpenChange={o => { if (!o) setLinkTest(null); }}
-          test={{ id: linkTest.id, title: linkTest.exam_title || "Test Paper", subject: linkTest.subject, class_grade: linkTest.class_grade,
-                  board: linkTest.board, total_marks: linkTest.total_marks }}
+          test={{ id: linkTest.id, title: linkTest.exam_title || (isAssignmentDocument(linkTest) ? "Assignment" : "Test Paper"), subject: linkTest.subject, class_grade: linkTest.class_grade,
+                  board: linkTest.board, total_marks: linkTest.total_marks, document_type: isAssignmentDocument(linkTest) ? "assignment" : "test" }}
           links={links[linkTest.id] || []}
           onLinked={l => setLinks(m => ({ ...m, [linkTest.id]: [l, ...(m[linkTest.id] || []).filter(x => x.assignmentId !== l.assignmentId)] }))} /></Suspense>
       )}
@@ -1101,7 +1236,8 @@ function TestHistory({
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    Board: {previewTest.board} · Date: {formatDate(previewTest.created_at)} · Max Marks: {previewTest.total_marks}M
+                    Board: {previewTest.board} · Date: {formatDate(previewTest.created_at)}
+                    {!isAssignmentDocument(previewTest) && ` · Max Marks: ${previewTest.total_marks}M`}
                   </p>
                 </div>
 
@@ -1196,9 +1332,11 @@ function TestHistory({
                               </span>
                             )}
                           </div>
-                          <span className="text-xs font-black text-indigo-600 dark:text-indigo-400">
-                            [{qMarks} Mark{qMarks > 1 ? "s" : ""}]
-                          </span>
+                          {!isAssignmentDocument(previewTest) && (
+                            <span className="text-xs font-black text-indigo-600 dark:text-indigo-400">
+                              [{qMarks} Mark{qMarks > 1 ? "s" : ""}]
+                            </span>
+                          )}
                         </div>
 
                         {/* Question Text */}
@@ -1417,7 +1555,7 @@ export default function TeacherDashboardPage() {
     setTestsLoading(true);
     supabase
       .from("tests")
-      .select("id, exam_title, board, class_grade, subject, status, total_questions, total_marks, created_at")
+      .select("id, exam_title, board, class_grade, subject, status, total_questions, total_marks, created_at, request_payload")
       .eq("teacher_id", userId)
       .or(DELIVERED_TESTS_FILTER)
       .order("created_at", { ascending: false })
@@ -2150,9 +2288,16 @@ export default function TeacherDashboardPage() {
                               <Icons.FileText />
                             </div>
                             <div className="min-w-0">
-                              <h4 className="font-extrabold text-slate-900 dark:text-white text-base sm:text-xl transition-colors truncate">
-                                {test.exam_title || "Untitled Test"}
-                              </h4>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h4 className="font-extrabold text-slate-900 dark:text-white text-base sm:text-xl transition-colors truncate">
+                                  {test.exam_title || (isAssignmentDocument(test) ? "Untitled Assignment" : "Untitled Test")}
+                                </h4>
+                                {isAssignmentDocument(test) && (
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-300">
+                                    Assignment
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 sm:mt-1 font-medium">
                                 Class {test.class_grade} · {test.subject} · {formatDate(test.created_at)}
                               </p>
@@ -2161,7 +2306,7 @@ export default function TeacherDashboardPage() {
                           <div className="flex items-center gap-2 sm:gap-3 flex-wrap sm:flex-nowrap shrink-0">
                             {test.total_questions > 0 && (
                               <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 inset-pill border-none px-3 sm:px-4 py-1.5 sm:py-2 rounded-[16px] sm:rounded-[20px]">
-                                {test.total_questions}Q · {test.total_marks}M
+                                {isAssignmentDocument(test) ? `${test.total_questions}Q` : `${test.total_questions}Q · ${test.total_marks}M`}
                               </span>
                             )}
                             <button
@@ -2169,7 +2314,18 @@ export default function TeacherDashboardPage() {
                                 e.stopPropagation();
                                 setDownloadingRecentId(test.id + "_paper");
                                 try {
-                                  await downloadTestDocument({ test, format: "pdf", isAnswerKey: false, teacherId: user?.id });
+                                  const rp = (test.request_payload && typeof test.request_payload === "object" ? test.request_payload : {}) as Record<string, any>;
+                                  await downloadTestDocument({
+                                    test: {
+                                      ...test,
+                                      document_type: isAssignmentDocument(test) ? "assignment" : "test",
+                                      institute_name: rp.institute_name || rp.instituteName || undefined,
+                                      teacher_name: rp.teacher_name || rp.teacherName || undefined,
+                                    },
+                                    format: "pdf",
+                                    isAnswerKey: false,
+                                    teacherId: user?.id,
+                                  });
                                 } finally {
                                   setDownloadingRecentId(null);
                                 }
@@ -2189,7 +2345,18 @@ export default function TeacherDashboardPage() {
                                 e.stopPropagation();
                                 setDownloadingRecentId(test.id + "_key");
                                 try {
-                                  await downloadTestDocument({ test, format: "pdf", isAnswerKey: true, teacherId: user?.id });
+                                  const rp = (test.request_payload && typeof test.request_payload === "object" ? test.request_payload : {}) as Record<string, any>;
+                                  await downloadTestDocument({
+                                    test: {
+                                      ...test,
+                                      document_type: isAssignmentDocument(test) ? "assignment" : "test",
+                                      institute_name: rp.institute_name || rp.instituteName || undefined,
+                                      teacher_name: rp.teacher_name || rp.teacherName || undefined,
+                                    },
+                                    format: "pdf",
+                                    isAnswerKey: true,
+                                    teacherId: user?.id,
+                                  });
                                 } finally {
                                   setDownloadingRecentId(null);
                                 }
@@ -2258,6 +2425,7 @@ export default function TeacherDashboardPage() {
                 loading={testsLoading}
                 user={user}
                 onDeleted={(id) => setAllTests((prev) => prev.filter((t) => t.id !== id))}
+                onDuplicated={(cloned) => setAllTests((prev) => [cloned, ...prev])}
               />
             )}
 

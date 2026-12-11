@@ -30,7 +30,7 @@ import React, { useRef, memo, useCallback, forwardRef, useState, useEffect } fro
 import { useFieldArray, useFormContext, Controller } from "react-hook-form";
 import {
   GripVertical, Trash2, PlusCircle, FileText, BookOpen,
-  AlignLeft, ListChecks, ArrowLeftRight, Loader2, AlertCircle, ChevronDown, Sparkles,
+  AlignLeft, ListChecks, ArrowLeftRight, Loader2, AlertCircle, ChevronDown, Sparkles, HelpCircle, Layers,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
@@ -504,10 +504,12 @@ const COMMON_SUBTOPICS: Record<string, string[]> = {
 
 // ==================== QUESTION TYPE CONFIG ====================
 const QUESTION_FORMATS = [
-  { value: "MCQ",   label: "MCQ",   icon: ListChecks,     color: "bg-gray-800 text-white" },
-  { value: "Short", label: "Short", icon: AlignLeft,      color: "bg-blue-600 text-white" },
-  { value: "Long",  label: "Long",  icon: FileText,       color: "bg-purple-600 text-white" },
-  { value: "Essay", label: "Essay", icon: ArrowLeftRight, color: "bg-amber-600 text-white" },
+  { value: "MCQ",              label: "MCQ",              icon: ListChecks,     color: "bg-gray-800 text-white" },
+  { value: "Short",            label: "Short",            icon: AlignLeft,      color: "bg-blue-600 text-white" },
+  { value: "Long",             label: "Long",             icon: FileText,       color: "bg-purple-600 text-white" },
+  { value: "Assertion-Reason", label: "Assertion-Reason", icon: HelpCircle,     color: "bg-indigo-600 text-white" },
+  { value: "Case-Study",       label: "Case-Study",       icon: Layers,         color: "bg-teal-600 text-white" },
+  { value: "Essay",            label: "Essay",            icon: ArrowLeftRight, color: "bg-amber-600 text-white" },
 ];
 
 const ACCOUNTANCY_FORMATS = [
@@ -620,6 +622,7 @@ const MobileCard = memo(({
   const currentTopic = watch(`simpleData.${index}.topic`) ?? "";
   const subject      = watch("subject") ?? "";
   const classGrade   = watch("classGrade") ?? "";
+  const isAssignment = watch("documentType") === "assignment";
   const subOptions   = getRowSubtopics(classGrade, subject, currentTopic, subtopicsMap, mathsSyllabusClass, mathsSubtopicsByKey);
   const selectedMeta = chapterMetaByName?.[currentTopic];
 
@@ -726,7 +729,7 @@ const MobileCard = memo(({
       ) : (
         <>
           {/* ✅ v9: Quantity + Marks — Controller (no snap-back on mobile) */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className={`grid ${isAssignment ? "grid-cols-1" : "grid-cols-2"} gap-3`}>
             <div>
               <label htmlFor={`${uid}-quantity`} className={labelClass}>Quantity</label>
               <Controller
@@ -745,24 +748,26 @@ const MobileCard = memo(({
                 )}
               />
             </div>
-            <div>
-              <label htmlFor={`${uid}-marks`} className={labelClass}>Marks each</label>
-              <Controller
-                name={`simpleData.${index}.marks`}
-                control={control}
-                render={({ field: f }) => (
-                  <select
-                    id={`${uid}-marks`}
-                    value={f.value ?? 1}
-                    onChange={(e) => f.onChange(Number(e.target.value))}
-                    onBlur={f.onBlur}
-                    className={inputClass}
-                  >
-                    {[1,2,3,4,5,6,7,8,9,10].map((n) => <option key={n} value={n}>{n} marks</option>)}
-                  </select>
-                )}
-              />
-            </div>
+            {!isAssignment && (
+              <div>
+                <label htmlFor={`${uid}-marks`} className={labelClass}>Marks each</label>
+                <Controller
+                  name={`simpleData.${index}.marks`}
+                  control={control}
+                  render={({ field: f }) => (
+                    <select
+                      id={`${uid}-marks`}
+                      value={f.value ?? 1}
+                      onChange={(e) => f.onChange(Number(e.target.value))}
+                      onBlur={f.onBlur}
+                      className={inputClass}
+                    >
+                      {[1,2,3,4,5,6,7,8,9,10].map((n) => <option key={n} value={n}>{n} marks</option>)}
+                    </select>
+                  )}
+                />
+              </div>
+            )}
           </div>
 
           {/* ✅ v9: Difficulty — Controller */}
@@ -812,6 +817,7 @@ const TableRow = memo(forwardRef<HTMLTableRowElement, RowProps>(({
   const currentTopic = watch(`simpleData.${index}.topic`) ?? "";
   const subject      = watch("subject") ?? "";
   const classGrade   = watch("classGrade") ?? "";
+  const isAssignment = watch("documentType") === "assignment";
   const subOptions   = getRowSubtopics(classGrade, subject, currentTopic, subtopicsMap, mathsSyllabusClass, mathsSubtopicsByKey);
   const selectedMeta = chapterMetaByName?.[currentTopic];
 
@@ -918,24 +924,26 @@ const TableRow = memo(forwardRef<HTMLTableRowElement, RowProps>(({
             />
           </td>
 
-          {/* ✅ v9: Marks — Controller */}
-          <td className="py-3 px-4 text-center">
-            <Controller
-              name={`simpleData.${index}.marks`}
-              control={control}
-              render={({ field: f }) => (
-                <select
-                  aria-label={`Section ${index + 1} marks each`}
-                  value={f.value ?? 1}
-                  onChange={(e) => f.onChange(Number(e.target.value))}
-                  onBlur={f.onBlur}
-                  className="w-16 bg-[#F3F4F6] border-none rounded-xl py-2 text-center text-xs font-bold text-[#111827] focus:ring-2 focus:ring-gray-400/20 outline-none appearance-none"
-                >
-                  {[1,2,3,4,5,6,7,8,9,10].map((n) => <option key={n} value={n}>{n}m</option>)}
-                </select>
-              )}
-            />
-          </td>
+          {/* ✅ v9: Marks — Controller (hidden in Assignment mode; state preserved) */}
+          {!isAssignment && (
+            <td className="py-3 px-4 text-center">
+              <Controller
+                name={`simpleData.${index}.marks`}
+                control={control}
+                render={({ field: f }) => (
+                  <select
+                    aria-label={`Section ${index + 1} marks each`}
+                    value={f.value ?? 1}
+                    onChange={(e) => f.onChange(Number(e.target.value))}
+                    onBlur={f.onBlur}
+                    className="w-16 bg-[#F3F4F6] border-none rounded-xl py-2 text-center text-xs font-bold text-[#111827] focus:ring-2 focus:ring-gray-400/20 outline-none appearance-none"
+                  >
+                    {[1,2,3,4,5,6,7,8,9,10].map((n) => <option key={n} value={n}>{n}m</option>)}
+                  </select>
+                )}
+              />
+            </td>
+          )}
 
           {/* ✅ v9: Difficulty — Controller */}
           <td className="py-3 px-4">
@@ -1008,6 +1016,7 @@ const SimpleModeView: React.FC<{ isCbseMode?: boolean }> = ({ isCbseMode = false
   const currentSubject   = watch("subject") ?? "";
   const course           = watch("course") ?? "041";
   const includeFormative = Boolean(watch("includeFormative"));
+  const isAssignmentMode = watch("documentType") === "assignment";
 
   const {
     chapters: apiChapters,
@@ -1176,7 +1185,7 @@ const SimpleModeView: React.FC<{ isCbseMode?: boolean }> = ({ isCbseMode = false
                     <th className="py-4 px-6 w-12 text-center" />
                     <th className="py-4 px-4">Chapter & Topics</th>
                     <th className="py-4 px-4 w-20 text-center">Quantity</th>
-                    <th className="py-4 px-4 w-20 text-center">Marks</th>
+                    {!isAssignmentMode && <th className="py-4 px-4 w-20 text-center">Marks</th>}
                     <th className="py-4 px-4 w-32">Difficulty</th>
                     <th className="py-4 px-4 w-48">Question Type</th>
                     <th className="py-4 px-4 w-12 text-center" />
@@ -1235,11 +1244,13 @@ export const TestRowEditor = ({
 };
 
 export const FORMAT_MAP: Record<string, string> = {
-  MCQ:          "mcq",
-  Short:        "short_answer",
-  Long:         "long_answer",
-  Essay:        "long_answer",
-  JournalEntry: "journal_entry",
-  Ledger:       "ledger",
-  TrialBalance: "trial_balance",
+  MCQ:                "mcq",
+  Short:              "short_answer",
+  Long:               "long_answer",
+  Essay:              "long_answer",
+  "Assertion-Reason": "assertion_reason",
+  "Case-Study":       "case_based",
+  JournalEntry:       "journal_entry",
+  Ledger:             "ledger",
+  TrialBalance:       "trial_balance",
 };

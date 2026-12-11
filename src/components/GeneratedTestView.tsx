@@ -38,6 +38,13 @@ import { toast } from "sonner";
 import { backendUrl } from "@/lib/apiBase";
 import { acceptFix, afterTeacherEdit, applyVerdicts, paperShortfall, summarizeVerification } from "@/lib/paperQuality";
 import type { QuestionVerification } from "@/lib/paperQuality";
+import PaperBrandingControls from "./PaperBrandingControls";
+import {
+  buildExportFilename,
+  normalizeDocumentType,
+  organizeAssignmentQuestions,
+} from "@/lib/documentContract";
+import { loadBrandingPrefs, resolveActiveWatermark, saveBrandingPrefs } from "@/lib/paperBranding";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -177,6 +184,8 @@ const BloomBadge = ({ level }: { level: string | null }) => {
 // ── Format Badge (v7 — table format type) ──────────────────────────────
 
 const formatBadgeConfig: Record<string, { bg: string; text: string; border: string; label: string }> = {
+  assertion_reason: { bg: "bg-indigo-50", text: "text-indigo-700", border: "border-indigo-200", label: "Assertion-Reason" },
+  case_based: { bg: "bg-teal-50", text: "text-teal-700", border: "border-teal-200", label: "Case-Study" },
   journal_entry: { bg: "bg-indigo-50", text: "text-indigo-700", border: "border-indigo-200", label: "Journal Entry" },
   ledger: { bg: "bg-violet-50", text: "text-violet-700", border: "border-violet-200", label: "Ledger" },
   trial_balance: { bg: "bg-fuchsia-50", text: "text-fuchsia-700", border: "border-fuchsia-200", label: "Trial Balance" },
@@ -444,11 +453,12 @@ const VerdictPanel = ({ question, onAcceptFix }: { question: QuestionWithStatus;
 };
 
 const QuestionCard = ({
-  question, index, showAnswer, onStatusChange, onEdit, onSaveEdit, onAcceptFix,
+  question, index, showAnswer, isAssignment = false, onStatusChange, onEdit, onSaveEdit, onAcceptFix,
 }: {
   question: QuestionWithStatus;
   index: number;
   showAnswer: boolean;
+  isAssignment?: boolean;
   onStatusChange: (id: string, status: QuestionStatus) => void;
   onEdit: (id: string, field: string, value: any) => void;
   onSaveEdit: (id: string) => void;
@@ -559,7 +569,9 @@ const QuestionCard = ({
 
           {/* Actions */}
           <div className="flex items-center gap-1.5 flex-shrink-0">
-            <span className="text-xs font-bold text-gray-400 mr-1">{question.marks}m</span>
+            {!isAssignment && (
+              <span className="text-xs font-bold text-gray-400 mr-1">{question.marks}m</span>
+            )}
             <button
               onClick={() => onStatusChange(question.id, question.status === "approved" ? "pending" : "approved")}
               className={`p-1.5 rounded-lg transition-all ${question.status === "approved" ? "bg-emerald-500 text-white" : "bg-gray-100 text-gray-400 hover:bg-emerald-100 hover:text-emerald-600"}`}
@@ -613,7 +625,7 @@ const QuestionCard = ({
                     <MathText text={sp.text} />
                   </div>
                 </div>
-                {sp.marks && (
+                {!isAssignment && sp.marks && (
                   <span className="text-[11px] font-bold text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200 shrink-0">
                     {sp.marks}m
                   </span>
@@ -742,12 +754,12 @@ const QuestionCard = ({
         </div>
       )}
 
-      {/* Step-by-Step Marking Scheme */}
+      {/* Step-by-Step Marking Scheme / Solution Guide */}
       {showAnswer && markingScheme && markingScheme.length > 0 && (
         <div className="px-5 pb-3">
           <div className="rounded-xl bg-purple-50/70 border border-purple-200 p-3.5">
             <p className="text-[10px] font-bold text-purple-700 uppercase tracking-wider mb-2">
-              Marking Scheme
+              {isAssignment ? "Stepwise Solution Guide" : "Marking Scheme"}
             </p>
             <div className="space-y-1.5">
               {markingScheme.map((ms: any, msIdx: number) => (
@@ -759,9 +771,11 @@ const QuestionCard = ({
                       {ms.description && <span className="text-purple-700">: {ms.description}</span>}
                     </span>
                   </div>
-                  <span className="font-bold text-[10px] bg-purple-100 text-purple-800 px-2 py-0.5 rounded shrink-0">
-                    +{ms.marks}m
-                  </span>
+                  {!isAssignment && (
+                    <span className="font-bold text-[10px] bg-purple-100 text-purple-800 px-2 py-0.5 rounded shrink-0">
+                      +{ms.marks}m
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
@@ -839,17 +853,19 @@ const QuestionCard = ({
 
 async function downloadFile(
   questions: GeneratedQuestion[],
-  meta: { examTitle: string; board: string; classGrade: string; subject: string; paperDate?: string },
+  meta: { examTitle: string; board: string; classGrade: string; subject: string; paperDate?: string; documentType?: "test" | "assignment" },
   format: "pdf" | "docx",
   mode: "student" | "answers" | "teacher" | "standalone_answer_key",
   template: ExportTemplate,   // v10: which visual template to render
   logoBase64?: string | null,
-  institute?: InstituteDetails,   // v14: institute-paper meta (only used by "colorful")
+  institute?: InstituteDetails,   // v14: institute-paper meta
   templateTier?: "standard" | "premium",
+  watermark?: { watermarkText?: string; watermarkLogo?: boolean },
 ) {
   // v14: trim helper — send null (not empty string) so the backend uses its
   // own fallbacks ("______" / exam title) instead of rendering blanks.
   const clean = (s?: string) => (s && s.trim() ? s.trim() : null);
+  const docType = normalizeDocumentType(meta.documentType);
 
   const payload = {
     examTitle: meta.examTitle,
@@ -857,6 +873,8 @@ async function downloadFile(
     board: meta.board,
     classGrade: meta.classGrade,
     subject: meta.subject,
+    documentType: docType,
+    document_type: docType,
     questions,
     includeAnswers: mode !== "student",
     includeExplanations: mode === "teacher" || mode === "standalone_answer_key",
@@ -864,11 +882,13 @@ async function downloadFile(
     template,   // v10: sent through to backend ExportRequest.template
     templateTier: templateTier || "standard",
     logoBase64: logoBase64 || null,
+    watermarkText: watermark?.watermarkText || null,
+    watermarkLogo: Boolean(watermark?.watermarkLogo && logoBase64),
 
     // v14: institute-paper meta.
     teacher_name: clean(institute?.teacherName),
     institute_name: clean(institute?.instituteName),
-    duration: clean(institute?.duration),
+    duration: docType === "assignment" ? null : clean(institute?.duration),
     topic: clean(institute?.topic),
     teacherName: clean(institute?.teacherName),
     instituteName: clean(institute?.instituteName),
@@ -891,7 +911,7 @@ async function downloadFile(
   const a = document.createElement("a");
   a.href = url;
   const suffix = mode === "standalone_answer_key" ? "AnswerKey" : mode;
-  a.download = `${meta.examTitle.replace(/\s+/g, "_")}_${suffix}.${format}`;
+  a.download = `${buildExportFilename({ documentType: docType, subject: meta.subject, title: meta.examTitle, suffix })}.${format}`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -904,9 +924,27 @@ interface GeneratedTestViewProps {
   result: GenerateTestResponse;
   onReset: () => void;
   logoBase64?: string | null;
+  documentType?: "test" | "assignment";
+  initialInstituteName?: string;
+  initialTeacherName?: string;
+  watermarkEnabled?: boolean;
+  watermarkText?: string;
+  watermarkLogo?: boolean;
 }
 
-const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewProps) => {
+const GeneratedTestView = ({
+  result,
+  onReset,
+  logoBase64: propLogoBase64,
+  documentType: propDocumentType,
+  initialInstituteName,
+  initialTeacherName,
+  watermarkEnabled: propWatermarkEnabled,
+  watermarkText: propWatermarkText,
+  watermarkLogo: propWatermarkLogo,
+}: GeneratedTestViewProps) => {
+  const docType = normalizeDocumentType(propDocumentType ?? result.meta?.documentType ?? result.meta?.document_type);
+  const isAssignment = docType === "assignment";
   const navigate = useNavigate();
   const { gateAction, showLoginModal, setShowLoginModal, saveTestDataForRestore } = useGuestAccess();
 
@@ -920,10 +958,17 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
   // v10: Selected export template — persists across format/mode choices
   const [selectedTemplate, setSelectedTemplate] = useState<ExportTemplate>("modern");
 
-  // v14: institute-paper details (only used by the "colorful" template)
+  const storedPrefs = loadBrandingPrefs();
+  const [brandingLogo, setBrandingLogo] = useState<string>(propLogoBase64 ?? storedPrefs.logoBase64 ?? "");
+  const [wmEnabled, setWmEnabled] = useState<boolean>(propWatermarkEnabled ?? storedPrefs.watermarkEnabled);
+  const [wmText, setWmText] = useState<string>(propWatermarkText ?? storedPrefs.watermarkText ?? "");
+  const [wmLogo, setWmLogo] = useState<boolean>(propWatermarkLogo ?? storedPrefs.watermarkLogo ?? true);
+  const activeLogo = brandingLogo || propLogoBase64 || null;
+
+  // v14: institute-paper details (now available across all templates for Assignments & Tests)
   const [institute, setInstitute] = useState<InstituteDetails>({
-    teacherName: "",
-    instituteName: "",
+    teacherName: initialTeacherName ?? storedPrefs.teacherName ?? "",
+    instituteName: initialInstituteName ?? storedPrefs.instituteName ?? "",
     duration: "",
     topic: "",
   });
@@ -1241,9 +1286,10 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
 
   // ── Checking Link: the saved test as a TestRef (needs the questions in the DB → save first) ──
   const testRef = {
-    id: result.testId, title: result.examTitle || "Test Paper", subject: result.meta?.subject || null,
+    id: result.testId, title: result.examTitle || (isAssignment ? "Assignment" : "Test Paper"), subject: result.meta?.subject || null,
     class_grade: result.meta?.classGrade || null, board: result.meta?.board || "CBSE", paper_date: paperDate,
     total_marks: activeQuestions.reduce((n, q) => n + (Number(q.marks) || 0), 0) || null,
+    document_type: docType,
   };
   const ensureSavedForLink = async () => {
     if (saveStatus === "saved") return testRef;
@@ -1255,13 +1301,31 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
     setIsExporting(true);
     setShowDownloadMenu(false);
     try {
-      await downloadFile(activeQuestions, {
-        examTitle: result.examTitle,
-        board: result.meta?.board || "CBSE",
-        classGrade: result.meta?.classGrade || "Class 10",
-        subject: result.meta?.subject || "Science",
-        paperDate: paperDate,
-      }, format, mode, selectedTemplate, logoBase64, institute);   // v14: + institute details
+      const wm = resolveActiveWatermark({
+        watermarkEnabled: wmEnabled,
+        watermarkText: wmText,
+        watermarkLogo: wmLogo,
+        logoBase64: activeLogo || "",
+        instituteName: institute.instituteName,
+      });
+      await downloadFile(
+        activeQuestions,
+        {
+          examTitle: result.examTitle,
+          board: result.meta?.board || "CBSE",
+          classGrade: result.meta?.classGrade || "Class 10",
+          subject: result.meta?.subject || "Science",
+          paperDate: paperDate,
+          documentType: docType,
+        },
+        format,
+        mode,
+        selectedTemplate,
+        activeLogo,
+        institute,
+        undefined,
+        { watermarkText: wm.watermarkText, watermarkLogo: wm.watermarkLogo },
+      );
       toast.success("Download started!");
     } catch (err) {
       console.error("Export failed:", err);
@@ -1303,9 +1367,14 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
         >
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
+              <h2 className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2 flex-wrap">
                 <Zap size={20} className="text-yellow-500 flex-shrink-0" />
                 <span className="truncate">{result.examTitle}</span>
+                {isAssignment && (
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    Assignment
+                  </span>
+                )}
               </h2>
 
               {/* Editable Date */}
@@ -1337,7 +1406,9 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
 
               <p className="text-sm text-gray-500 mt-1">
                 {/* OR alternatives are an internal choice: they add neither a question nor marks. */}
-                {activeQuestions.filter((q) => !(q as any).isOr).length} questions · {activeQuestions.filter((q) => !(q as any).isOr).reduce((s, q) => s + q.marks, 0)} marks · Generated in {result.generationTime}s
+                {activeQuestions.filter((q) => !(q as any).isOr).length} questions
+                {!isAssignment && ` · ${activeQuestions.filter((q) => !(q as any).isOr).reduce((s, q) => s + q.marks, 0)} marks`}
+                {` · Generated in ${result.generationTime}s`}
               </p>
               <div className="flex gap-3 mt-2 text-xs">
                 <span className="text-emerald-600 font-bold">{approvedCount} approved</span>
@@ -1449,7 +1520,7 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -5, scale: 0.95 }}
                       transition={{ duration: 0.15 }}
-                      className="absolute left-0 right-0 sm:left-auto sm:right-0 top-full mt-2 bg-white rounded-xl shadow-lg border border-gray-200 py-2 z-50 sm:w-64 max-w-[calc(100vw-2rem)]"
+                      className="absolute left-0 right-0 sm:left-auto sm:right-0 top-full mt-2 bg-white rounded-xl shadow-lg border border-gray-200 py-2 z-50 sm:w-80 max-w-[calc(100vw-2rem)] max-h-[80vh] overflow-y-auto"
                     >
                       {/* v10: Template picker — persists across format/mode choices below */}
                       <div className="px-3 pb-2.5 mb-1 border-b border-gray-100">
@@ -1474,48 +1545,68 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
                         </div>
                       </div>
 
-                      {/* v14: Institute-paper details — for institute layout */}
-                      {isInstituteTemplate && (
-                        <div className="px-3 pb-2.5 mb-1 border-b border-gray-100 space-y-1.5">
-                          <div className="text-[10px] font-bold text-gray-400 uppercase pt-1">
-                            Institute Details
-                          </div>
-                          <input
-                            type="text"
-                            value={institute.teacherName}
-                            onChange={(e) => setInstitute((p) => ({ ...p, teacherName: e.target.value }))}
-                            placeholder="Teacher name (e.g. Murli Sir)"
-                            className="w-full text-[11px] px-2.5 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none focus:ring-1 focus:ring-indigo-300 focus:bg-white transition-colors"
-                          />
-                          <input
-                            type="text"
-                            value={institute.instituteName}
-                            onChange={(e) => setInstitute((p) => ({ ...p, instituteName: e.target.value }))}
-                            placeholder="Institute name"
-                            className="w-full text-[11px] px-2.5 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none focus:ring-1 focus:ring-indigo-300 focus:bg-white transition-colors"
-                          />
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <input
-                              type="text"
-                              value={institute.duration}
-                              onChange={(e) => setInstitute((p) => ({ ...p, duration: e.target.value }))}
-                              placeholder="Time (1 hr 30 min)"
-                              className="w-full text-[11px] px-2.5 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none focus:ring-1 focus:ring-indigo-300 focus:bg-white transition-colors"
-                            />
+                      {/* Branding, Institute/Teacher Identity & Watermark (works across all templates) */}
+                      <div className="px-3 pb-2.5 mb-1 border-b border-gray-100 space-y-2">
+                        <PaperBrandingControls
+                          compact
+                          instanceId="export-menu"
+                          showIdentityFields={isInstituteTemplate || isAssignment}
+                          instituteName={institute.instituteName || ""}
+                          onInstituteNameChange={(val) => {
+                            setInstitute((p) => ({ ...p, instituteName: val }));
+                            saveBrandingPrefs({ instituteName: val });
+                          }}
+                          teacherName={institute.teacherName || ""}
+                          onTeacherNameChange={(val) => {
+                            setInstitute((p) => ({ ...p, teacherName: val }));
+                            saveBrandingPrefs({ teacherName: val });
+                          }}
+                          logoBase64={brandingLogo}
+                          onLogoChange={(b64) => {
+                            setBrandingLogo(b64);
+                            saveBrandingPrefs({ logoBase64: b64 });
+                          }}
+                          watermarkEnabled={wmEnabled}
+                          onWatermarkEnabledChange={(en) => {
+                            setWmEnabled(en);
+                            saveBrandingPrefs({ watermarkEnabled: en });
+                          }}
+                          watermarkText={wmText}
+                          onWatermarkTextChange={(txt) => {
+                            setWmText(txt);
+                            saveBrandingPrefs({ watermarkText: txt });
+                          }}
+                          watermarkLogo={wmLogo}
+                          onWatermarkLogoChange={(en) => {
+                            setWmLogo(en);
+                            saveBrandingPrefs({ watermarkLogo: en });
+                          }}
+                        />
+                        {(isInstituteTemplate || isAssignment) && (
+                          <div className={`grid ${isAssignment ? "grid-cols-1" : "grid-cols-2"} gap-1.5`}>
+                            {!isAssignment && (
+                              <input
+                                type="text"
+                                value={institute.duration}
+                                onChange={(e) => setInstitute((p) => ({ ...p, duration: e.target.value }))}
+                                placeholder="Time (1 hr 30 min)"
+                                className="w-full text-[11px] px-2.5 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none focus:ring-1 focus:ring-indigo-300 focus:bg-white transition-colors"
+                              />
+                            )}
                             <input
                               type="text"
                               value={institute.topic}
                               onChange={(e) => setInstitute((p) => ({ ...p, topic: e.target.value }))}
-                              placeholder="Topic (optional)"
+                              placeholder="Topic / Chapter (optional)"
                               className="w-full text-[11px] px-2.5 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none focus:ring-1 focus:ring-indigo-300 focus:bg-white transition-colors"
                             />
                           </div>
-                        </div>
-                      )}
+                        )}
+                      </div>
 
                       <div className="px-3 py-1 text-[10px] font-bold text-gray-400 uppercase">PDF</div>
                       <button onClick={() => handleDownload("pdf", "student")} className="w-full px-4 py-2.5 text-xs text-left hover:bg-gray-50 active:bg-gray-100 flex items-center gap-2 transition-colors min-h-[40px]">
-                        <FileText size={14} className="text-red-500 flex-shrink-0" /> Student Copy
+                        <FileText size={14} className="text-red-500 flex-shrink-0" /> {isAssignment ? "Assignment PDF" : "Student Copy"}
                       </button>
                       <button onClick={() => handleDownload("pdf", "answers")} className="w-full px-4 py-2.5 text-xs text-left hover:bg-gray-50 active:bg-gray-100 flex items-center gap-2 transition-colors min-h-[40px]">
                         <FileText size={14} className="text-orange-500 flex-shrink-0" /> With Answer Key
@@ -1524,12 +1615,12 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
                         <FileText size={14} className="text-emerald-500 flex-shrink-0" /> Teacher Copy (+ explanations)
                       </button>
                       <button onClick={() => handleDownload("pdf", "standalone_answer_key")} className="w-full px-4 py-2.5 text-xs text-left hover:bg-gray-50 active:bg-gray-100 flex items-center gap-2 transition-colors min-h-[40px]">
-                        <FileText size={14} className="text-indigo-600 flex-shrink-0" /> Separate Answer Key PDF
+                        <FileText size={14} className="text-indigo-600 flex-shrink-0" /> {isAssignment ? "Solutions / Answer Key PDF" : "Separate Answer Key PDF"}
                       </button>
                       <div className="border-t border-gray-100 my-1" />
                       <div className="px-3 py-1 text-[10px] font-bold text-gray-400 uppercase">DOCX</div>
                       <button onClick={() => handleDownload("docx", "student")} className="w-full px-4 py-2.5 text-xs text-left hover:bg-gray-50 active:bg-gray-100 flex items-center gap-2 transition-colors min-h-[40px]">
-                        <FileDown size={14} className="text-blue-500 flex-shrink-0" /> Student Copy
+                        <FileDown size={14} className="text-blue-500 flex-shrink-0" /> {isAssignment ? "Assignment DOCX" : "Student Copy"}
                       </button>
                       <button onClick={() => handleDownload("docx", "answers")} className="w-full px-4 py-2.5 text-xs text-left hover:bg-gray-50 active:bg-gray-100 flex items-center gap-2 transition-colors min-h-[40px]">
                         <FileDown size={14} className="text-orange-500 flex-shrink-0" /> With Answer Key
@@ -1538,7 +1629,7 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
                         <FileDown size={14} className="text-emerald-500 flex-shrink-0" /> Teacher Copy (+ explanations)
                       </button>
                       <button onClick={() => handleDownload("docx", "standalone_answer_key")} className="w-full px-4 py-2.5 text-xs text-left hover:bg-gray-50 active:bg-gray-100 flex items-center gap-2 transition-colors min-h-[40px]">
-                        <FileDown size={14} className="text-indigo-600 flex-shrink-0" /> Separate Answer Key DOCX
+                        <FileDown size={14} className="text-indigo-600 flex-shrink-0" /> {isAssignment ? "Solutions / Answer Key DOCX" : "Separate Answer Key DOCX"}
                       </button>
                     </motion.div>
                   )}
@@ -1574,20 +1665,50 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
           )}
         </motion.div>
 
-        {/* ── Questions ───────────────────────────────────────────────── */}
+        {/* ── Questions (Assignments match exact PDF/DOCX grouping & continuous 1..N numbering) ── */}
         <div className="space-y-4 pb-32">
-          {questions.map((q, idx) => (
-            <QuestionCard
-              key={q.id}
-              question={q}
-              index={idx}
-              showAnswer={showAnswers}
-              onStatusChange={handleStatusChange}
-              onEdit={handleEdit}
-              onSaveEdit={handleSaveEdit}
-              onAcceptFix={handleAcceptFix}
-            />
-          ))}
+          {isAssignment ? (
+            (() => {
+              const organized = organizeAssignmentQuestions(questions);
+              return organized.groups.map((grp) => (
+                <div key={grp.format} className="space-y-3">
+                  {organized.showSubheadings && (
+                    <div className="px-2 pt-2">
+                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-gray-500">
+                        {grp.label}
+                      </h3>
+                    </div>
+                  )}
+                  {grp.items.map(({ question: q, displayNumber }) => (
+                    <QuestionCard
+                      key={q.id}
+                      question={q}
+                      index={displayNumber - 1}
+                      showAnswer={showAnswers}
+                      isAssignment
+                      onStatusChange={handleStatusChange}
+                      onEdit={handleEdit}
+                      onSaveEdit={handleSaveEdit}
+                      onAcceptFix={handleAcceptFix}
+                    />
+                  ))}
+                </div>
+              ));
+            })()
+          ) : (
+            questions.map((q, idx) => (
+              <QuestionCard
+                key={q.id}
+                question={q}
+                index={idx}
+                showAnswer={showAnswers}
+                onStatusChange={handleStatusChange}
+                onEdit={handleEdit}
+                onSaveEdit={handleSaveEdit}
+                onAcceptFix={handleAcceptFix}
+              />
+            ))
+          )}
         </div>
 
         {/* ── Contest Modal ───────────────────────────────────────────── */}
@@ -1601,7 +1722,7 @@ const GeneratedTestView = ({ result, onReset, logoBase64 }: GeneratedTestViewPro
               subject={result.meta?.subject || "Science"}
               classGrade={result.meta?.classGrade || "Class 10"}
               board={result.meta?.board || "CBSE"}
-              logoBase64={logoBase64}
+              logoBase64={activeLogo}
             />
           )}
         </AnimatePresence>

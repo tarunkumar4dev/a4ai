@@ -116,9 +116,17 @@ export interface GenerateTestRequest {
   simpleData?: SimpleRowData[];
   
   // Settings
+  documentType?: "test" | "assignment";
+  instituteName?: string;
   language?: "English" | "Hindi";
   outputFormat?: OutputFormat;
   watermark?: boolean;
+  watermarkText?: string;
+  watermarkLogo?: boolean;
+  logoBase64?: string;
+  questionTypes?: string[];
+  questionTypeCounts?: Record<string, number>;
+  idempotencyKey?: string;
   shuffleQuestions?: boolean;
   
   // Optional
