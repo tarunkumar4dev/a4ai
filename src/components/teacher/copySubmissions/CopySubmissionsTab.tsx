@@ -290,7 +290,7 @@ export default function CopySubmissionsTab({ assignment, onEditAssignment }: {
       <div className="flex flex-wrap gap-1">
         {a.is_late && <Chip tone="amber">Late</Chip>}
         {isDup(a) && <Chip tone="red">Duplicate</Chip>}
-        {markedByBackupModel(a.sheet) && a.sheet?.model_version && <Chip tone="red">AI: {a.sheet.model_version}</Chip>}
+        {markedByBackupModel(a.sheet) && <Chip tone="red">Please verify</Chip>}
         {(a.sheet?.needs_review_reasons || []).map(x => <Chip key={x} tone="violet">{REVIEW_LABEL[x] || x}</Chip>)}
       </div>
     );
