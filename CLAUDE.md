@@ -740,6 +740,22 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - Known after student marks: `tests/e2e/student.spec.ts` "school portal is for access codes…" expects `/signup` but the
   portal links `/signup?role=student` (stale on main too). Marks message is English only (attendance one too).
 
+- [x] English grammar book in the Test Builder (11 Dec, branch `ingestion` in RAG, uncommitted). "A New Method
+  English Grammar" (Class IX–X ONLY, Assam; scanned, Hindi-medium) → RAG `scripts/grammar_extract.py` (Gemini reads
+  page images, PYQ ingestion keys only) → reviewed JSON `data/grammar/new_method_english_grammar/ch_NN.json` →
+  `scripts/grammar_load.py --apply` (DATABASE_URL, one transaction, `--rehearse` = rollback run). One row per exercise
+  item, subject `English`, chapter `Grammar: <topic>`, source ncert, language NULL, stored once per class 9 and 10
+  (default `--classes 9,10`), pair_id `grammar-<sha1>` (re-run updates in place, never deletes). APPLIED on live:
+  19 chapters (Ch 14 p214–233 + Ch 16 p260–269 from their `.partial.json`, typos fixed IN the partial files) →
+  2,048 questions per class in 9 and 10. 12 Dec: the rest (Ch 14 p230–241, Ch 16 p270–281, Ch 20–23) read page by
+  page by Claude (no API key; sources + builder in `data/grammar/new_method_english_grammar/manual/`) → ALL 23
+  chapters live, 3,343 questions per class in 9 and 10, all with answers. Same day: a Gemini check of the 186 pages
+  with no exercise found no missed exercise but 5 skipped word lists (verb forms, group verbs, synonyms, antonyms) →
+  +387 → 3,730 per class in 9 and 10.
+  Copies first loaded for 11 + 12 (mistake) are HIDDEN: quality_status 'junk',
+  quality_flags.grammar_book_classes "9,10" (4,096 rows). No frontend change (Class 9/10 already list English).
+  'duplicate' needs duplicate_of (table check) — hide with 'junk'. Runbook: RAG `docs/grammar-ingestion.md`.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.
