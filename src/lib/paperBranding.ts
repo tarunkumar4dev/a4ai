@@ -12,6 +12,17 @@ export const ALLOWED_WATERMARK_IMAGE_TYPES = [
 export const BRANDING_STORAGE_KEY = "a4ai.paperBranding.v1";
 export const LEGACY_BUILDER_BRANDING_KEY = "a4ai.testBuilder.logo";
 
+export type PdfFontOption = "arial" | "times_new_roman";
+
+export const PDF_FONT_OPTIONS: readonly { id: PdfFontOption; label: string }[] = [
+  { id: "arial", label: "CBSE Style (Arial)" },
+  { id: "times_new_roman", label: "Times New Roman" },
+] as const;
+
+export function normalizePdfFont(raw?: string | null): PdfFontOption {
+  return String(raw || "").trim().toLowerCase() === "times_new_roman" ? "times_new_roman" : "arial";
+}
+
 export interface PaperBrandingState {
   logoBase64: string;
   watermarkEnabled: boolean;
@@ -19,6 +30,8 @@ export interface PaperBrandingState {
   watermarkLogo: boolean;
   instituteName: string;
   teacherName: string;
+  compactLayout: boolean;
+  pdfFont: PdfFontOption;
 }
 
 const DEFAULT_BRANDING: PaperBrandingState = {
@@ -28,6 +41,8 @@ const DEFAULT_BRANDING: PaperBrandingState = {
   watermarkLogo: true,
   instituteName: "",
   teacherName: "",
+  compactLayout: false,
+  pdfFont: "arial",
 };
 
 export function clampWatermarkText(text: string): { value: string; truncated: boolean } {
@@ -65,6 +80,8 @@ export function loadBrandingPrefs(): PaperBrandingState {
         watermarkLogo: parsed.watermarkLogo !== undefined ? Boolean(parsed.watermarkLogo) : true,
         instituteName: typeof parsed.instituteName === "string" ? parsed.instituteName.slice(0, 120) : "",
         teacherName: typeof parsed.teacherName === "string" ? parsed.teacherName.slice(0, 80) : "",
+        compactLayout: Boolean(parsed.compactLayout),
+        pdfFont: normalizePdfFont(parsed.pdfFont),
       };
     }
     const legacy = window.localStorage.getItem(LEGACY_BUILDER_BRANDING_KEY);
@@ -77,6 +94,8 @@ export function loadBrandingPrefs(): PaperBrandingState {
         watermarkLogo: parsed.watermarkLogo !== undefined ? Boolean(parsed.watermarkLogo) : true,
         instituteName: typeof parsed.instituteName === "string" ? parsed.instituteName.slice(0, 120) : "",
         teacherName: "",
+        compactLayout: false,
+        pdfFont: "arial",
       };
     }
   } catch {
@@ -93,6 +112,8 @@ export function saveBrandingPrefs(patch: Partial<PaperBrandingState>): PaperBran
   next.watermarkText = clampWatermarkText(next.watermarkText).value;
   next.instituteName = String(next.instituteName || "").slice(0, 120);
   next.teacherName = String(next.teacherName || "").slice(0, 80);
+  next.compactLayout = Boolean(next.compactLayout);
+  next.pdfFont = normalizePdfFont(next.pdfFont);
 
   if (typeof window !== "undefined") {
     try {

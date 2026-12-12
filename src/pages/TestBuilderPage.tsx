@@ -108,11 +108,13 @@ import {
 } from "@/lib/ncert/builderQuery";
 import { CheckingLinkButton } from "@/components/teacher/copySubmissions/CheckingLink";
 import PaperBrandingControls from "@/components/PaperBrandingControls";
+import PdfCustomisationControls from "@/components/PdfCustomisationControls";
 import {
   fetchTeacherBrandingProfile,
   loadBrandingPrefs,
   resolveActiveWatermark,
   saveBrandingPrefs,
+  type PdfFontOption,
 } from "@/lib/paperBranding";
 import { buildExportFilename, type DocumentType } from "@/lib/documentContract";
 import {
@@ -1125,6 +1127,8 @@ export default function TestBuilderPage() {
   const [watermarkOn, setWatermarkOn] = useState(initialBranding.watermarkEnabled);
   const [watermarkText, setWatermarkText] = useState(initialBranding.watermarkText);
   const [watermarkLogo, setWatermarkLogo] = useState(initialBranding.watermarkLogo);
+  const [compactLayout, setCompactLayout] = useState<boolean>(initialBranding.compactLayout);
+  const [pdfFont, setPdfFont] = useState<PdfFontOption>(initialBranding.pdfFont);
 
   useEffect(() => {
     let active = true;
@@ -1698,6 +1702,10 @@ export default function TestBuilderPage() {
         topic: topic || chapterName || testQuestions[0]?.chapter || undefined,
         paperDate: new Date().toLocaleDateString("en-GB"),
         questions: buildQuestionsPayload(false),
+        compactLayout,
+        compact_layout: compactLayout,
+        pdfFont,
+        pdf_font: pdfFont,
         ...bp,
       };
 
@@ -1739,6 +1747,8 @@ export default function TestBuilderPage() {
               logoBase64: bp.logoBase64,
               watermarkText: bp.watermarkText,
               watermarkLogo: bp.watermarkLogo,
+              compactLayout,
+              pdfFont,
             },
             testQuestions.map((q, idx) => ({
               position: idx + 1,
@@ -1794,6 +1804,10 @@ export default function TestBuilderPage() {
         topic: topic || chapterName || testQuestions[0]?.chapter || undefined,
         paperDate: new Date().toLocaleDateString("en-GB"),
         questions: buildQuestionsPayload(true),
+        compactLayout,
+        compact_layout: compactLayout,
+        pdfFont,
+        pdf_font: pdfFont,
         ...bp,
       };
 
@@ -1835,6 +1849,8 @@ export default function TestBuilderPage() {
               logoBase64: bp.logoBase64,
               watermarkText: bp.watermarkText,
               watermarkLogo: bp.watermarkLogo,
+              compactLayout,
+              pdfFont,
             },
             testQuestions.map((q, idx) => ({
               position: idx + 1,
@@ -2277,6 +2293,21 @@ export default function TestBuilderPage() {
                   </div>
                 </div>
               </div>
+
+              {/* PDF Layout & Font Settings */}
+              <PdfCustomisationControls
+                instanceId="builder"
+                compactLayout={compactLayout}
+                onCompactLayoutChange={(val) => {
+                  setCompactLayout(val);
+                  saveBrandingPrefs({ compactLayout: val });
+                }}
+                pdfFont={pdfFont}
+                onPdfFontChange={(val) => {
+                  setPdfFont(val);
+                  saveBrandingPrefs({ pdfFont: val });
+                }}
+              />
 
               {/* Shared Branding: logo + watermark */}
               <div className="pt-3 border-t border-gray-100">

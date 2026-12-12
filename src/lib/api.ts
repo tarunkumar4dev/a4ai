@@ -389,6 +389,10 @@ export const api = {
     teacherName?: string | null;
     instituteName?: string | null;
     templateTier?: "standard" | "premium";
+    compactLayout?: boolean;
+    compact_layout?: boolean;
+    pdfFont?: "arial" | "times_new_roman";
+    pdf_font?: "arial" | "times_new_roman";
   }): Promise<Blob> {
     const url = backendUrl("/api/v1/test-generator/export");
     const res = await fetch(url, {
@@ -433,6 +437,10 @@ export const api = {
     teacherName?: string | null;
     instituteName?: string | null;
     templateTier?: "standard" | "premium";
+    compactLayout?: boolean;
+    compact_layout?: boolean;
+    pdfFont?: "arial" | "times_new_roman";
+    pdf_font?: "arial" | "times_new_roman";
   }): Promise<Blob> {
     const url = backendUrl("/api/v1/test-generator/export-answer-key");
     const res = await fetch(url, {

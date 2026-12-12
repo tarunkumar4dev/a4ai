@@ -39,12 +39,18 @@ import { backendUrl } from "@/lib/apiBase";
 import { acceptFix, afterTeacherEdit, applyVerdicts, paperShortfall, summarizeVerification } from "@/lib/paperQuality";
 import type { QuestionVerification } from "@/lib/paperQuality";
 import PaperBrandingControls from "./PaperBrandingControls";
+import PdfCustomisationControls from "./PdfCustomisationControls";
 import {
   buildExportFilename,
   normalizeDocumentType,
   organizeAssignmentQuestions,
 } from "@/lib/documentContract";
-import { loadBrandingPrefs, resolveActiveWatermark, saveBrandingPrefs } from "@/lib/paperBranding";
+import {
+  loadBrandingPrefs,
+  resolveActiveWatermark,
+  saveBrandingPrefs,
+  type PdfFontOption,
+} from "@/lib/paperBranding";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -861,11 +867,14 @@ async function downloadFile(
   institute?: InstituteDetails,   // v14: institute-paper meta
   templateTier?: "standard" | "premium",
   watermark?: { watermarkText?: string; watermarkLogo?: boolean },
+  pdfOptions?: { compactLayout?: boolean; pdfFont?: PdfFontOption },
 ) {
   // v14: trim helper — send null (not empty string) so the backend uses its
   // own fallbacks ("______" / exam title) instead of rendering blanks.
   const clean = (s?: string) => (s && s.trim() ? s.trim() : null);
   const docType = normalizeDocumentType(meta.documentType);
+  const compactLayout = Boolean(pdfOptions?.compactLayout);
+  const pdfFont: PdfFontOption = pdfOptions?.pdfFont || "arial";
 
   const payload = {
     examTitle: meta.examTitle,
@@ -884,6 +893,10 @@ async function downloadFile(
     logoBase64: logoBase64 || null,
     watermarkText: watermark?.watermarkText || null,
     watermarkLogo: Boolean(watermark?.watermarkLogo && logoBase64),
+    compactLayout,
+    compact_layout: compactLayout,
+    pdfFont,
+    pdf_font: pdfFont,
 
     // v14: institute-paper meta.
     teacher_name: clean(institute?.teacherName),
@@ -963,6 +976,8 @@ const GeneratedTestView = ({
   const [wmEnabled, setWmEnabled] = useState<boolean>(propWatermarkEnabled ?? storedPrefs.watermarkEnabled);
   const [wmText, setWmText] = useState<string>(propWatermarkText ?? storedPrefs.watermarkText ?? "");
   const [wmLogo, setWmLogo] = useState<boolean>(propWatermarkLogo ?? storedPrefs.watermarkLogo ?? true);
+  const [compactLayout, setCompactLayout] = useState<boolean>(storedPrefs.compactLayout);
+  const [pdfFont, setPdfFont] = useState<PdfFontOption>(storedPrefs.pdfFont);
   const activeLogo = brandingLogo || propLogoBase64 || null;
 
   // v14: institute-paper details (now available across all templates for Assignments & Tests)
@@ -1325,6 +1340,7 @@ const GeneratedTestView = ({
         institute,
         undefined,
         { watermarkText: wm.watermarkText, watermarkLogo: wm.watermarkLogo },
+        { compactLayout, pdfFont },
       );
       toast.success("Download started!");
     } catch (err) {
@@ -1543,6 +1559,24 @@ const GeneratedTestView = ({
                             </button>
                           ))}
                         </div>
+                      </div>
+
+                      {/* PDF Layout & Font Settings */}
+                      <div className="px-3 py-2 mb-1 border-b border-gray-100">
+                        <PdfCustomisationControls
+                          compact
+                          instanceId="export-menu"
+                          compactLayout={compactLayout}
+                          onCompactLayoutChange={(val) => {
+                            setCompactLayout(val);
+                            saveBrandingPrefs({ compactLayout: val });
+                          }}
+                          pdfFont={pdfFont}
+                          onPdfFontChange={(val) => {
+                            setPdfFont(val);
+                            saveBrandingPrefs({ pdfFont: val });
+                          }}
+                        />
                       </div>
 
                       {/* Branding, Institute/Teacher Identity & Watermark (works across all templates) */}
