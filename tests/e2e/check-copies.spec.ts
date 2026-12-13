@@ -8,6 +8,7 @@
 // A PDF over the 15 MB bucket limit is compressed in the browser (real pdf.js + jsPDF) before it is uploaded.
 import { test, expect, type Page, type Route } from "@playwright/test";
 
+if (process.env.PW_CHROMIUM_PATH) test.use({ launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH } });
 test.use({ viewport: { width: 1366, height: 900 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 });
 
 const MOCK = "http://mock.supabase.local";
@@ -546,3 +547,46 @@ test("a PDF over 15 MB is compressed in the browser before upload", async ({ pag
   const saved = db.writes("check_sheets", "PATCH").map(c => c.body).filter(b => b.pages);
   expect(saved.at(-1)).toMatchObject({ status: "uploaded", pages: [expect.stringMatching(/\.pdf$/)] });
 });
+
+for (const width of [1366, 375]) {
+  test(`math scheme renders saved questions and answers after reload at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const db = readyDb();
+    db.session.source = "test";
+    db.session.test_id = "test-maths";
+    db.session.subject = "Mathematics";
+    db.session.rubric = { ...RUBRIC, questions: [{
+      ...RUBRIC.questions[0],
+      question_text: String.raw`If $\alpha$, $\beta$ are the zeroes of polynomial $p(x) = 6x^2 - 5x - 3$, then find the value of $\frac{1}{\alpha} + \frac{1}{\beta}$.`,
+      points: [{ id: "p1", text: "Answer", expected: String.raw`$-\frac{5}{3}$`, marks: 5 }],
+    }] };
+    await openCheck(page, db);
+    for (const pass of [1, 2]) {
+      if (pass === 2) {
+        await page.reload();
+        const open = page.getByRole("button", { name: /^Biology unit test/ });
+        await open.or(page.getByRole("heading", { name: "Marking scheme" })).first().waitFor();
+        if (await open.isVisible()) await open.click();
+      }
+      const row = page.getByRole("listitem").filter({ hasText: "zeroes of polynomial" });
+      await expect(row.locator(".katex")).toHaveCount(4);
+      await expect(row.locator(".mfrac")).toHaveCount(2);
+      await expect(row.locator(".katex-html").first()).toHaveText("α");
+      await expect(row.locator(".katex-html").nth(1)).toHaveText("β");
+      await expect(row).not.toHaveText(/.*\$.*$/);
+      await page.evaluate(() => document.fonts.ready);
+      expect(await row.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        return el.scrollWidth <= el.clientWidth && Array.from(el.querySelectorAll(".mfrac")).every(f => {
+          const box = f.getBoundingClientRect();
+          return box.height > 0 && box.top >= bounds.top && box.bottom <= bounds.bottom
+            && box.left >= bounds.left && box.right <= bounds.right;
+        });
+      })).toBe(true);
+      await page.getByRole("button", { name: "Show marking points" }).click();
+      const details = page.locator("#marking-scheme-details");
+      await expect(details.locator(".mfrac")).toHaveCount(3);
+      await expect(details.locator("li .mfrac")).toBeVisible();
+    }
+  });
+}

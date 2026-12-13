@@ -17,7 +17,7 @@
 //   - Clean authentication flow with getUser()
 // ──────────────────────────────────────────────────────────────────────
 
-import { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect } from "react";
 import AddManualQuestionModal, { ManualQuestion } from "./AddManualQuestionModal";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -266,7 +266,7 @@ const AnswerTableView = ({ table }: { table: AnswerTable }) => {
                     ${isLedger && i === 3 ? "border-r-2 border-gray-300" : ""}
                   `}
                 >
-                  {h}
+                  <MathText text={h} />
                 </th>
               ))}
             </tr>
@@ -299,7 +299,7 @@ const AnswerTableView = ({ table }: { table: AnswerTable }) => {
                         ${cell && (cell.startsWith("  To ") || cell.startsWith("To ")) ? "pl-8" : ""}
                       `}
                     >
-                      {cell}
+                      <MathText text={cell} />
                     </td>
                   ))}
                 </tr>
@@ -318,7 +318,7 @@ const AnswerTableView = ({ table }: { table: AnswerTable }) => {
                       ${isLedger && i === 3 ? "border-r-2 border-gray-300" : ""}
                     `}
                   >
-                    {cell}
+                    <MathText text={cell} />
                   </td>
                 ))}
               </tr>
@@ -355,7 +355,7 @@ const QuestionTableView = ({ table }: { table: QuestionTable }) => {
       {/* Optional caption above table */}
       {table.caption && (
         <p className="text-xs italic text-gray-500 mb-2 text-center">
-          {table.caption}
+          <MathText text={table.caption} />
         </p>
       )}
 
@@ -373,7 +373,7 @@ const QuestionTableView = ({ table }: { table: QuestionTable }) => {
                     ${i === 0 ? "text-left" : "text-right"}
                   `}
                 >
-                  {h}
+                  <MathText text={h} />
                 </th>
               ))}
             </tr>
@@ -392,7 +392,7 @@ const QuestionTableView = ({ table }: { table: QuestionTable }) => {
                       ${cellIdx === 0 ? "text-left font-medium" : "text-right font-mono"}
                     `}
                   >
-                    {cell}
+                    <MathText text={cell} />
                   </td>
                 ))}
               </tr>
@@ -423,7 +423,7 @@ const VerdictPanel = ({ question, onAcceptFix }: { question: QuestionWithStatus;
     return (
       <div className="mx-5 mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
         <span className="font-bold">Review this question.</span>{" "}
-        {v.issue || "The checker could not confirm the answer key."}
+        <MathText text={v.issue || "The checker could not confirm the answer key."} />
       </div>
     );
   }
@@ -439,7 +439,7 @@ const VerdictPanel = ({ question, onAcceptFix }: { question: QuestionWithStatus;
     <div className="mx-5 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900">
       <div className="min-w-0">
         <p><span className="font-bold">Suggested key:</span> <MathText text={v.suggestedAnswer || ""} /></p>
-        {v.issue && <p className="mt-0.5 text-sky-800">{v.issue}</p>}
+        {v.issue && <p className="mt-0.5 text-sky-800"><MathText text={v.issue} /></p>}
       </div>
       <button
         type="button"
@@ -452,7 +452,7 @@ const VerdictPanel = ({ question, onAcceptFix }: { question: QuestionWithStatus;
   );
 };
 
-const QuestionCard = ({
+export const QuestionCard = ({
   question, index, showAnswer, isAssignment = false, onStatusChange, onEdit, onSaveEdit, onAcceptFix,
 }: {
   question: QuestionWithStatus;
@@ -767,8 +767,8 @@ const QuestionCard = ({
                   <div className="flex items-start gap-1.5 flex-1">
                     <span className="font-bold text-purple-600 shrink-0">•</span>
                     <span>
-                      <span className="font-semibold">{ms.step}</span>
-                      {ms.description && <span className="text-purple-700">: {ms.description}</span>}
+                      <span className="font-semibold"><MathText text={ms.step} /></span>
+                      {ms.description && <span className="text-purple-700">: <MathText text={ms.description} /></span>}
                     </span>
                   </div>
                   {!isAssignment && (
@@ -792,7 +792,7 @@ const QuestionCard = ({
             </p>
             <ul className="list-disc list-inside space-y-0.5 text-amber-800">
               {commonMistakes.map((cm: string, cmI: number) => (
-                <li key={cmI}>{cm}</li>
+                <li key={cmI}><MathText text={cm} /></li>
               ))}
             </ul>
           </div>
@@ -807,7 +807,7 @@ const QuestionCard = ({
             </p>
             <ul className="list-disc list-inside space-y-0.5 text-teal-800">
               {acceptableAlternatives.map((alt: string, altI: number) => (
-                <li key={altI}>{alt}</li>
+                <li key={altI}><MathText text={alt} /></li>
               ))}
             </ul>
           </div>

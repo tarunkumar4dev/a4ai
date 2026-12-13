@@ -38,8 +38,7 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import "katex/dist/katex.min.css";
-import { InlineMath, BlockMath } from "react-katex";
+import MathText from "@/components/MathText";
 import { supabase } from "@/lib/supabaseClient";
 import { isoDate } from "@/lib/localDate";
 import { generateTestPaperPdf, generateAnswerKeyPdf } from "@/utils/testPdfExporter";
@@ -387,29 +386,7 @@ function useIsMobile(breakpoint = MOBILE_BREAKPOINT): boolean {
 
 // ── Safe LaTeX Math Renderer ────────────────────────────────────
 function renderMathText(text: string): React.ReactNode {
-  if (!text) return null;
-  const parts = text.split(/(\$\$[\s\S]+?\$\$|\$[^$]+?\$)/g);
-  return (
-    <>
-      {parts.map((part, i) => {
-        try {
-          if (part.startsWith("$$") && part.endsWith("$$")) {
-            return <BlockMath key={i} math={part.slice(2, -2)} />;
-          }
-          if (part.startsWith("$") && part.endsWith("$")) {
-            return <InlineMath key={i} math={part.slice(1, -1)} />;
-          }
-        } catch {
-          return (
-            <span key={i} className="font-mono text-xs">
-              {part}
-            </span>
-          );
-        }
-        return <span key={i}>{part}</span>;
-      })}
-    </>
-  );
+  return <MathText text={text} />;
 }
 
 // ── Question Table View ─────────────────────────────────────────
