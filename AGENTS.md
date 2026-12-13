@@ -756,6 +756,10 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   quality_flags.grammar_book_classes "9,10" (4,096 rows). No frontend change (Class 9/10 already list English).
   'duplicate' needs duplicate_of (table check) — hide with 'junk'. Runbook: RAG `docs/grammar-ingestion.md`.
 
+- [x] Check Copies roster (13 Dec, bugs): StudentPicker reads student_batches with students!inner like
+  InstituteTeacherPanel and merges legacy main/lab students by ID. Read-only teacher-scoped SQL verified
+  2 students in 10 maths (0 direct), 9 unique across 8 batches. Frontend deployment pending.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

@@ -26,7 +26,9 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
   onClose: () => void;
 }) {
   const scope = useMyScope();
-  const [batchId, setBatchId] = useState<string>(session.batch_id || "");
+  const [selectedId, setBatchId] = useState(session.batch_id || "");
+  // A saved class may no longer be assigned. Query the same option the select displays.
+  const batchId = scope.batches.find(b => b.id === selectedId)?.id ?? scope.batches[0]?.id ?? "";
   const [students, setStudents] = useState<Student[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -36,11 +38,6 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
 
   const already = useMemo(() => new Set(existing.map(s => s.student_id).filter(Boolean) as string[]), [existing]);
 
-  // default class: the check's class, else the only/first one
-  useEffect(() => {
-    if (!batchId && scope.batches.length) setBatchId(scope.batches[0].id);
-  }, [scope.batches, batchId]);
-
   useEffect(() => {
     if (!batchId) return;
     let cancelled = false;
@@ -49,16 +46,27 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
     setSaveError(null);
     setQuery("");
     setPicked(new Set());
-    // Match get_class_roster (34). The empty embed tests membership without
-    // duplicating students or dropping legacy main/lab rows without a link.
-    supabase.from("students").select("id, name, roll_no, student_batches()")
-      .eq("student_batches.batch_id", batchId)
-      .or(`batch_id.eq.${batchId},lab_batch_id.eq.${batchId},student_batches.not.is.null`)
-      .not("is_active", "is", false)
-      .then(({ data, error }) => {
+    // Same membership join as InstituteTeacherPanel. Attendance also includes
+    // legacy main/lab students whose student_batches link is missing (34).
+    Promise.all([
+      supabase.from("student_batches")
+        .select("student_id, students!inner(name, roll_no)")
+        .eq("batch_id", batchId).not("students.is_active", "is", false),
+      supabase.from("students").select("id, name, roll_no")
+        .or(`batch_id.eq.${batchId},lab_batch_id.eq.${batchId}`)
+        .not("is_active", "is", false),
+    ])
+      .then(([members, direct]) => {
         if (cancelled) return;
+        const error = members.error || direct.error;
         if (error) { setLoadError(humanError(error)); setStudents([]); return; }
-        const list = ((data || []) as Student[]).sort(byRoll);
+        const byId = new Map<string, Student>();
+        for (const row of members.data ?? []) {
+          const student = Array.isArray(row.students) ? row.students[0] : row.students;
+          if (student) byId.set(row.student_id, { id: row.student_id, ...student });
+        }
+        for (const student of direct.data ?? []) byId.set(student.id, student);
+        const list = [...byId.values()].sort(byRoll);
         setStudents(list);
         setPicked(preselectAll ? new Set(list.filter(s => !already.has(s.id)).map(s => s.id)) : new Set());
       });

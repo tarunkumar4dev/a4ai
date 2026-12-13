@@ -11,7 +11,7 @@ vi.mock("@/lib/supabaseClient", async () => {
   }) };
 });
 vi.mock("@/hooks/useMyScope", () => ({
-  useMyScope: () => ({ batches: [{ id: "science", name: "Science" }, { id: "lab", name: "Lab" }] }),
+  useMyScope: () => ({ batches: [{ id: "maths", name: "10 maths" }, { id: "lab", name: "Lab" }] }),
 }));
 
 const root = createRoot(document.createElement("div"));
@@ -31,22 +31,29 @@ it("requests the attendance roster, adds only new students and clears filters on
       added.push(...rows.map((row: CheckSheet) => row.student_id));
       return Response.json(rows);
     }
-    requests.push(searchParams);
-    return Response.json(requests.length === 1 ? [
-      { id: "main", name: "Riya", roll_no: "10" },
-      { id: "extra", name: "Aman", roll_no: "2" },
-    ] : [{ id: "lab-only", name: "Neha", roll_no: null }]);
+    if (pathname.endsWith("/student_batches")) {
+      requests.push(searchParams);
+      return Response.json(searchParams.get("batch_id") === "eq.maths" ? [
+        { student_id: "first", students: { name: "Riya", roll_no: "10" } },
+        { student_id: "extra", students: { name: "Aman", roll_no: "2" } },
+      ] : [{ student_id: "both", students: { name: "Neha", roll_no: null } }]);
+    }
+    // Both 10 maths students have their main batch elsewhere. The lab has
+    // one mirrored membership and one legacy student with no membership row.
+    return Response.json(searchParams.get("or") === "(batch_id.eq.lab,lab_batch_id.eq.lab)" ? [
+      { id: "both", name: "Neha", roll_no: null },
+      { id: "legacy", name: "Raj", roll_no: "1" },
+    ] : []);
   });
   await act(async () => root.render(React.createElement(StudentPicker, {
-    session: { id: "test", batch_id: "science" } as CheckSession,
-    existing: [{ student_id: "main" } as CheckSheet],
+    session: { id: "test", batch_id: "old-class" } as CheckSession,
+    existing: [{ student_id: "first" } as CheckSheet],
     preselectAll: true, onAdded: vi.fn(), onClose: vi.fn(),
   })));
-  const params = requests[0];
-  expect(params.get("select")).toContain("student_batches()");
-  expect(params.get("student_batches.batch_id")).toBe("eq.science");
-  expect(params.get("or")).toBe("(batch_id.eq.science,lab_batch_id.eq.science,student_batches.not.is.null)");
-  expect(params.get("is_active")).toBe("not.is.false");
+  expect(document.querySelector("select")!.value).toBe("maths");
+  expect(requests[0].get("select")).toContain("students!inner(name,roll_no)");
+  expect(requests[0].get("batch_id")).toBe("eq.maths");
+  expect(requests[0].get("students.is_active")).toBe("not.is.false");
   const boxes = document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
   expect([...boxes].map(b => [b.checked, b.disabled])).toEqual([[true, false], [true, true]]);
   await act(async () => document.querySelector<HTMLButtonElement>(".ck-dock button")!.click());
@@ -63,7 +70,9 @@ it("requests the attendance roster, adds only new students and clears filters on
     select.value = "lab";
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  expect(requests[1].get("student_batches.batch_id")).toBe("eq.lab");
+  expect(requests[1].get("batch_id")).toBe("eq.lab");
+  expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+  expect(document.body.textContent).toContain("Raj");
   expect(search.value).toBe("");
   expect(document.body.textContent).toContain("Neha");
   expect(document.body.textContent).not.toContain("Aman");
