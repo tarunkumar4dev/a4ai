@@ -1,3 +1,4 @@
+import MathText from "../MathText";
 /**
  * AiGradeBreakdown — question-wise AI marks with the marking points behind them.
  * Shared by the standalone Smart Assignment Checker and the teacher's Assignments tab (portal submissions).
@@ -114,7 +115,7 @@ function ReliabilityDetail({ r, sc, maxMarks }: { r?: Reliability; sc?: SecondCh
           <p>Second AI examiner: {sc.marks}/{maxMarks}. Marks were not changed — your call.</p>
           {sc.points.map(p => (
             <p key={p.id} className="text-gray-600 dark:text-gray-400">
-              {p.id}: first {VERDICT_STYLE[p.first]?.label ?? p.first}, second {VERDICT_STYLE[p.second]?.label ?? p.second}{p.reason ? ` — ${p.reason}` : ""}
+              {p.id}: first {VERDICT_STYLE[p.first]?.label ?? p.first}, second {VERDICT_STYLE[p.second]?.label ?? p.second}{p.reason && <> — <MathText text={p.reason} /></>}
             </p>
           ))}
         </div>
@@ -270,7 +271,7 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
         {!isNotAttempted && (q.reliability
           ? <ReliabilityChip r={q.reliability} />
           : <span className={`w-2 h-2 rounded-full shrink-0 ${confDot}`} title={`Confidence: ${q.confidence}`} />)}
-        <span className="order-last basis-full text-sm leading-5 text-gray-700 dark:text-gray-400 xl:order-none xl:basis-auto xl:truncate xl:flex-1">{q.feedback}</span>
+        <span className="order-last basis-full text-sm leading-5 text-gray-700 dark:text-gray-400 xl:order-none xl:basis-auto xl:truncate xl:flex-1"><MathText text={q.feedback} /></span>
         <div className="flex flex-wrap gap-1 shrink-0">
           {q.needs_review && q.counted !== false && <span className="text-xs bg-orange-100 dark:bg-orange-900/40 text-orange-700 px-2 py-0.5 rounded" title={(q.review_reasons || []).join(" · ")}>Review</span>}
           {q.counted === false && <span className="text-xs bg-gray-100 dark:bg-gray-800 text-gray-500 px-2 py-0.5 rounded">not counted (OR)</span>}
@@ -303,7 +304,7 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
             <p className="text-xs text-blue-700 dark:text-blue-300 sm:ml-10">Teacher's note: {q.teacher_note}</p>
           )}
           {q.needs_review && q.review_reasons && q.review_reasons.length > 0 && (
-            <p className="text-xs text-orange-600 dark:text-orange-300 sm:ml-10">Review: {q.review_reasons.join(" · ")}</p>
+            <p className="text-xs text-orange-600 dark:text-orange-300 sm:ml-10">Review: <MathText text={q.review_reasons.join(" · ")} /></p>
           )}
           {!q.has_subparts && !isNotAttempted && (
             <div className="sm:ml-10"><ReliabilityDetail r={q.reliability} sc={q.second_check} maxMarks={q.max_marks} /></div>
@@ -330,7 +331,7 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
                       {uncounted && <span className="text-[10px] text-gray-400 dark:text-gray-500">not counted (OR)</span>}
                       {!uncounted && <ReliabilityChip r={sp.reliability} />}
                     </div>
-                    <p className="text-xs text-gray-600 dark:text-gray-400">{sp.feedback}</p>
+                    <p className="text-xs text-gray-600 dark:text-gray-400"><MathText text={sp.feedback} /></p>
                     {!uncounted && sp.second_check && !sp.second_check.agree && (
                       <div className="mt-1"><ReliabilityDetail sc={sp.second_check} maxMarks={sp.max_marks} /></div>
                     )}
@@ -351,19 +352,19 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
               {q.student_answer_summary && (
                 <div>
                   <span className="text-gray-400 text-xs uppercase tracking-wide">Student wrote:</span>
-                  <p className="text-gray-700 dark:text-gray-300 mt-0.5 bg-gray-50 dark:bg-gray-800 rounded px-3 py-2">{q.student_answer_summary}</p>
+                  <p className="text-gray-700 dark:text-gray-300 mt-0.5 bg-gray-50 dark:bg-gray-800 rounded px-3 py-2"><MathText text={q.student_answer_summary} /></p>
                 </div>
               )}
               {q.points && q.points.length > 0 ? <PointList points={q.points} /> : (
                 <>
                   {q.key_concepts_found.length > 0 && (
                     <p className="text-xs text-emerald-600 dark:text-emerald-400">
-                      <Check size={12} className="inline -mt-0.5" /> Found: {q.key_concepts_found.join(", ")}
+                      <Check size={12} className="inline -mt-0.5" /> Found: <MathText text={q.key_concepts_found.join(", ")} />
                     </p>
                   )}
                   {q.key_concepts_missed.length > 0 && (
                     <p className="text-xs text-red-500 dark:text-red-400">
-                      <X size={12} className="inline -mt-0.5" /> Missed: {q.key_concepts_missed.join(", ")}
+                      <X size={12} className="inline -mt-0.5" /> Missed: <MathText text={q.key_concepts_missed.join(", ")} />
                     </p>
                   )}
                 </>
@@ -392,14 +393,14 @@ export function PointList({ points }: { points: PointGrade[] }) {
         return (
           <div key={p.id} className="text-xs border border-gray-100 dark:border-gray-800 rounded-lg px-3 py-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-semibold text-gray-700 dark:text-gray-300">{p.text || p.id}</span>
+              <span className="font-semibold text-gray-700 dark:text-gray-300"><MathText text={p.text || p.id} /></span>
               <span className={`px-1.5 py-0.5 rounded font-bold ${v.cls}`}>{v.label} · {p.marks_awarded}/{p.max_marks}</span>
             </div>
-            {p.expected && <p className="text-gray-400 mt-1">Key: {p.expected}</p>}
+            {p.expected && <p className="text-gray-400 mt-1">Key: <MathText text={p.expected} /></p>}
             {p.evidence
-              ? <p className="text-gray-600 dark:text-gray-400 mt-0.5">Student: "{p.evidence}"</p>
+              ? <p className="text-gray-600 dark:text-gray-400 mt-0.5">Student: "<MathText text={p.evidence} />"</p>
               : <p className="text-gray-400 mt-0.5 italic">Student: nothing written for this point</p>}
-            {p.reason && <p className="text-gray-500 mt-0.5">{p.reason}</p>}
+            {p.reason && <p className="text-gray-500 mt-0.5"><MathText text={p.reason} /></p>}
           </div>
         );
       })}
@@ -466,7 +467,7 @@ export function QuestionAdvice({ qNo, subIds, solutions, advice }: {
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-bold uppercase tracking-wide text-gray-500">Step-wise analysis{subIds?.length ? ` · ${k}` : ""}</span>
               {et && <span className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-300">{ERROR_LABEL[et] || et}</span>}
-              {a.concept && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">{a.concept}</span>}
+              {a.concept && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300"><MathText text={a.concept} /></span>}
             </div>
             {!!a.steps?.length && (
               <ol className="mt-1.5 space-y-1">
@@ -474,8 +475,8 @@ export function QuestionAdvice({ qNo, subIds, solutions, advice }: {
                   <li key={i} className="flex items-start gap-2 text-xs leading-5">
                     <span className={`w-3 shrink-0 text-center font-bold ${STEP_CLS[s.status]}`} aria-label={STEP_LABEL[s.status]}>{STEP_ICON[s.status]}</span>
                     <span className="min-w-0 text-gray-800 dark:text-gray-200">
-                      <span className="font-medium">{s.step}</span>
-                      {s.note && <span className="text-gray-500 dark:text-gray-400"> — {s.note}</span>}
+                      <span className="font-medium"><MathText text={s.step} /></span>
+                      {s.note && <span className="text-gray-500 dark:text-gray-400"> — <MathText text={s.note} /></span>}
                     </span>
                   </li>
                 ))}
@@ -493,7 +494,7 @@ export function QuestionAdvice({ qNo, subIds, solutions, advice }: {
               <BookOpen size={11} className="shrink-0" aria-hidden="true" />
               Model answer{subIds?.length ? ` · ${k}` : ""}
             </p>
-            <p className="mt-1 whitespace-pre-line text-xs leading-5 text-gray-700 dark:text-gray-300">{sol.solution}</p>
+            <p className="mt-1 whitespace-pre-line text-xs leading-5 text-gray-700 dark:text-gray-300"><MathText text={sol.solution} /></p>
           </div>
         );
       })}
@@ -511,13 +512,13 @@ export function QuestionAdvice({ qNo, subIds, solutions, advice }: {
                 {adv.fixes.map((f, i) => (
                   <li key={i} className="flex items-start gap-1.5 text-xs leading-5 text-gray-700 dark:text-gray-300">
                     <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
-                    {f}
+                    <MathText text={f} />
                   </li>
                 ))}
               </ul>
             )}
             {adv.encouragement && (
-              <p className="mt-1.5 text-xs italic leading-5 text-emerald-700 dark:text-emerald-400">{adv.encouragement}</p>
+              <p className="mt-1.5 text-xs italic leading-5 text-emerald-700 dark:text-emerald-400"><MathText text={adv.encouragement} /></p>
             )}
           </div>
         );
