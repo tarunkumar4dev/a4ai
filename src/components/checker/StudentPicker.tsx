@@ -46,9 +46,15 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
     let cancelled = false;
     setStudents(null);
     setLoadError(null);
-    supabase.from("students").select("id, name, roll_no")
-      .or(`batch_id.eq.${batchId},lab_batch_id.eq.${batchId}`)
-      .eq("is_active", true)
+    setSaveError(null);
+    setQuery("");
+    setPicked(new Set());
+    // Match get_class_roster (34). The empty embed tests membership without
+    // duplicating students or dropping legacy main/lab rows without a link.
+    supabase.from("students").select("id, name, roll_no, student_batches()")
+      .eq("student_batches.batch_id", batchId)
+      .or(`batch_id.eq.${batchId},lab_batch_id.eq.${batchId},student_batches.not.is.null`)
+      .not("is_active", "is", false)
       .then(({ data, error }) => {
         if (cancelled) return;
         if (error) { setLoadError(humanError(error)); setStudents([]); return; }
@@ -126,7 +132,7 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
         <div className="space-y-3 border-b border-gray-200/80 bg-white/70 p-4">
           <div>
             <label htmlFor="student-picker-batch" className="text-[13px] font-semibold text-gray-800">Class / section</label>
-            <select value={batchId} onChange={e => setBatchId(e.target.value)} disabled={scope.loading}
+            <select value={batchId} onChange={e => setBatchId(e.target.value)} disabled={scope.loading || saving}
               id="student-picker-batch" className="ck-input mt-1.5">
               {scope.batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
