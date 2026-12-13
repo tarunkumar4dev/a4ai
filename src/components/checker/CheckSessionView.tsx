@@ -1,3 +1,4 @@
+import MathText from "../MathText";
 // src/components/checker/CheckSessionView.tsx
 // Step 2 of "Check Copies" (phone-first): the class list. Add / tap a student → photograph the copy page by
 // page → "Done & next" queues the AI check on the server (check_jobs, migration 46) and opens the next student.
@@ -615,8 +616,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             {schemeQuestions.slice(0, SCHEME_PREVIEW).map(q => (
               <li key={q.q_no} className="flex items-start gap-2.5">
                 <span className={`ck-tick mt-px h-5 w-5 ${q.scheme_source === "estimated" ? "ck-tick--warn" : ""}`}><Check size={12} strokeWidth={3} aria-hidden="true" /></span>
-                <span className="line-clamp-2 min-w-0 flex-1 text-[13.5px] leading-5 text-gray-700">
-                  <b className="font-bold text-gray-900">Q{q.q_no}</b> {q.question_text}
+                <span className="min-w-0 flex-1 break-words text-[13.5px] leading-6 text-gray-700">
+                  <b className="font-bold text-gray-900">Q{q.q_no}</b> <MathText text={q.question_text} />
                 </span>
                 <span className="shrink-0 text-xs font-semibold tabular-nums leading-5 text-gray-500">{q.marks} m</span>
               </li>
@@ -1169,11 +1170,12 @@ function SchemeList({ session }: { session: CheckSession }) {
               {q.scheme_source === "estimated" && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">estimated</span>}
               {q.or_group && <span className="rounded-full bg-gray-200 px-1.5 py-0.5 text-[10px] font-bold text-gray-700">OR</span>}
             </div>
+            <p className="mt-1 break-words text-sm leading-6"><MathText text={q.question_text} /></p>
             <ul className="mt-1.5 space-y-1">
               {pts.map(p => (
                 <li key={p.id} className="flex gap-2 text-xs leading-5 text-gray-700">
                   <span className="w-6 shrink-0 font-extrabold tabular-nums text-gray-900">{p.marks}</span>
-                  <span className="min-w-0">{p.sub && <b>{p.sub}: </b>}{p.expected || p.text}</span>
+                  <span className="min-w-0">{p.sub && <b>{p.sub}: </b>}<MathText text={p.expected || p.text} /></span>
                 </li>
               ))}
             </ul>
@@ -1470,7 +1472,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                 {r.teacher_total != null && (
                   <p className="mt-2 text-xs leading-5 text-gray-600">Includes question marks changed before marks were locked (the AI gave {r.total_marks_awarded}).</p>
                 )}
-                {r.overall_remarks && <p className="mt-3 text-[13px] leading-5 text-gray-700">{r.overall_remarks}</p>}
+                {r.overall_remarks && <p className="mt-3 text-[13px] leading-5 text-gray-700"><MathText text={r.overall_remarks} /></p>}
                 {(r.needs_review_count || 0) > 0 && (
                   <p className="mt-3 flex items-start gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold leading-5 text-amber-800 ring-1 ring-inset ring-amber-200">
                     <Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> The AI was unsure about {r.needs_review_count} answer{r.needs_review_count === 1 ? "" : "s"} (marked below). Have a look — add grace marks or check the copy again if needed.

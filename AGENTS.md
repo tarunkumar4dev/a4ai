@@ -760,6 +760,10 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   InstituteTeacherPanel and merges legacy main/lab students by ID. Read-only teacher-scoped SQL verified
   2 students in 10 maths (0 direct), 9 unique across 8 batches. Frontend deployment pending.
 
+- [x] Check Copies maths (13 Dec, bugs): marking scheme preview, details and grade feedback use shared
+  MathText with KaTeX for inline and display LaTeX. Polynomial and marking point regression tests added.
+  803 tests and production build passed. Live browser check and frontend deployment pending.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

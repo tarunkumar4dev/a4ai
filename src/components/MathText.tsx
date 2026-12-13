@@ -1,6 +1,4 @@
-// src/components/MathText.tsx
-// KaTeX-based LaTeX renderer — handles $...$ inline math perfectly
-import { useMemo } from "react";
+import React, { useMemo } from "react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 
@@ -9,53 +7,41 @@ interface MathTextProps {
   className?: string;
 }
 
-// Text shown as-is (KaTeX failed, or plain text): always escaped, never parsed as HTML.
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// Match display delimiters first. Keep escaped dollars inside math and avoid
+// treating prices like "$5 and $10" as an inline expression.
+const mathPattern = /\\\$|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?!\$)((?:\\(?![([]).|[^$\\\n])+?)(?:(?<!\s)\$(?!\d)|\$(?=\s|[.,;:!?)]|$))/g;
 
-const MathText = ({ text, className = "" }: MathTextProps) => {
-  const rendered = useMemo(() => {
-    if (!text) return "";
-
-    try {
-      // Split on $...$ patterns (inline math)
-      const parts = text.split(/(\$[^$]+\$)/g);
-
-      return parts
-        .map((part) => {
-          // Check if this part is a LaTeX expression (wrapped in $...$)
-          if (part.startsWith("$") && part.endsWith("$") && part.length > 2) {
-            const latex = part.slice(1, -1); // Remove $ delimiters
-            try {
-              return katex.renderToString(latex, {
-                throwOnError: false,
-                displayMode: false,
-                trust: true,
-                strict: false,
-              });
-            } catch {
-              // If KaTeX fails, show the source as plain text
-              return esc(latex);
-            }
-          }
-          // Regular text — escape HTML
-          return part
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;")
-            .replace(/\n/g, "<br/>");
-        })
-        .join("");
-    } catch {
-      return esc(text);
+function renderText(text: string) {
+  const nodes: React.ReactNode[] = [];
+  let start = 0;
+  for (const match of text.matchAll(mathPattern)) {
+    const [source, block, bracket, paren, inline] = match;
+    const index = match.index!;
+    nodes.push(text.slice(start, index));
+    start = index + source.length;
+    if (source === "\\$") {
+      nodes.push("$");
+      continue;
     }
-  }, [text]);
+    const displayMode = block !== undefined || bracket !== undefined;
+    try {
+      const html = katex.renderToString(block ?? bracket ?? paren ?? inline, {
+        displayMode, trust: false, throwOnError: true, strict: "ignore",
+      });
+      nodes.push(
+        <span key={index} className={displayMode ? "block overflow-x-auto" : undefined}
+          dangerouslySetInnerHTML={{ __html: html }} />,
+      );
+    } catch {
+      // Preserve an unsupported expression as plain text. Other formulas still render.
+      nodes.push(source);
+    }
+  }
+  nodes.push(text.slice(start));
+  return nodes;
+}
 
-  return (
-    <span
-      className={className}
-      dangerouslySetInnerHTML={{ __html: rendered }}
-    />
-  );
-};
-
-export default MathText;
+export default function MathText({ text, className = "" }: MathTextProps) {
+  const rendered = useMemo(() => renderText(String(text ?? "")), [text]);
+  return <span className={className} style={{ whiteSpace: "pre-line" }}>{rendered}</span>;
+}
