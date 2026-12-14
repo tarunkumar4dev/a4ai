@@ -460,6 +460,69 @@ export const api = {
   },
 
   /**
+   * High-performance PDF preview (paper or answer key).
+   * POST /api/v1/test-generator/preview
+   */
+  async previewPdf(
+    payload: {
+      mode?: "paper" | "answer_key";
+      examTitle: string;
+      paperDate?: string;
+      board: string;
+      classGrade: string;
+      subject: string;
+      questions: any[];
+      includeAnswers?: boolean;
+      includeExplanations?: boolean;
+      format?: "pdf";
+      template?: string;
+      logoBase64?: string | null;
+      watermarkText?: string | null;
+      watermarkLogo?: boolean;
+      documentType?: "test" | "assignment";
+      document_type?: "test" | "assignment";
+      teacher_name?: string | null;
+      institute_name?: string | null;
+      duration?: string | null;
+      topic?: string | null;
+      compactLayout?: boolean;
+      compact_layout?: boolean;
+      pdfFont?: "arial" | "times_new_roman";
+      pdf_font?: "arial" | "times_new_roman";
+    },
+    opts?: { signal?: AbortSignal; authToken?: string | null },
+  ): Promise<{ blob: Blob; bytes: Uint8Array; cacheStatus: string; durationMs: number }> {
+    const url = backendUrl("/api/v1/test-generator/preview");
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (opts?.authToken) {
+      headers["Authorization"] = `Bearer ${opts.authToken}`;
+    }
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...payload, format: "pdf" }),
+      signal: opts?.signal,
+    });
+    if (!res.ok) {
+      let detail = res.status === 503 ? "Preview server is busy. Please retry." : "Preview failed";
+      try {
+        const errBody = await res.json();
+        detail = errBody.detail || detail;
+      } catch {}
+      throw new ApiError(res.status, detail);
+    }
+    const buf = await res.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const blob = new Blob([bytes], { type: "application/pdf" });
+    return {
+      blob,
+      bytes,
+      cacheStatus: res.headers.get("X-Preview-Cache") || "MISS",
+      durationMs: Number(res.headers.get("X-Preview-Ms") || "0"),
+    };
+  },
+
+  /**
    * Health checks.
    */
   async healthDetail(): Promise<HealthResponse> {

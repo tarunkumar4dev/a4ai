@@ -16,6 +16,8 @@ import React, {
   useCallback,
   useMemo,
   useRef,
+  lazy,
+  Suspense,
 } from "react";
 import {
   DndContext,
@@ -69,7 +71,10 @@ import {
   Shield,
   Loader2,
   ArrowUpDown,
+  Eye,
 } from "lucide-react";
+
+const LazyPaperPreviewModal = lazy(() => import("@/components/preview/PaperPreviewModal"));
 import { getBackendApiBase } from "@/lib/apiBase";
 import { contentHash } from "@/lib/ncert/contentHash";
 import { parseOptions } from "@/lib/ncert/optionLabel";
@@ -1129,6 +1134,7 @@ export default function TestBuilderPage() {
   const [watermarkLogo, setWatermarkLogo] = useState(initialBranding.watermarkLogo);
   const [compactLayout, setCompactLayout] = useState<boolean>(initialBranding.compactLayout);
   const [pdfFont, setPdfFont] = useState<PdfFontOption>(initialBranding.pdfFont);
+  const [showPaperPreview, setShowPaperPreview] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -1608,6 +1614,7 @@ export default function TestBuilderPage() {
         paper_date: isoDate(),   // `date` column, DateStyle MDY: "25/10/2026" was rejected
         cbse_pattern: false,
         request_payload: {
+          source: "ncert_builder",
           document_type: documentType,
           institute_name: instituteName || undefined,
           teacher_name: teacherName || undefined,
@@ -2591,6 +2598,13 @@ export default function TestBuilderPage() {
                 {/* Export Control Deck */}
                 {testQuestions.length > 0 && (
                   <div className="p-4 border-t border-gray-100 bg-[#FAFAFC] space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowPaperPreview(true)}
+                      className="w-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-semibold py-2.5 px-3 rounded-xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Preview Paper
+                    </button>
                     <div>
                       <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">
                         {isAssignment ? "Download Assignment" : "Download Test Paper"}
@@ -2763,6 +2777,13 @@ export default function TestBuilderPage() {
                   {testQuestions.length > 0 && (
                     <div className="bg-white rounded-2xl border border-gray-200/80 p-4 space-y-3 shadow-sm">
                       <button
+                        type="button"
+                        onClick={() => setShowPaperPreview(true)}
+                        className="w-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-semibold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center gap-2"
+                      >
+                        <Eye className="w-4 h-4" /> Preview Paper
+                      </button>
+                      <button
                         onClick={() => handleExport("pdf")}
                         disabled={exporting}
                         className="w-full bg-gray-900 hover:bg-black text-white font-semibold py-3 px-4 rounded-xl text-xs shadow-sm flex items-center justify-center gap-2"
@@ -2834,6 +2855,43 @@ export default function TestBuilderPage() {
             </div>
           ) : null}
         </DragOverlay>
+
+        {showPaperPreview && (
+          <Suspense fallback={null}>
+            <LazyPaperPreviewModal
+              isOpen={showPaperPreview}
+              onClose={() => setShowPaperPreview(false)}
+              paper={{
+                id: savedPaper?.id || `builder-${classGrade}-${subject}`,
+                examTitle: examTitle || `${subject} Class ${classGrade} ${isAssignment ? "Assignment" : "Test"}`,
+                board: "CBSE",
+                classGrade: `Class ${classGrade}`,
+                subject,
+                paperDate: new Date().toLocaleDateString("en-GB"),
+                documentType,
+                template: templateTier === "premium" ? `${colorTheme}_premium` : colorTheme,
+                teacherName: teacherName || null,
+                instituteName: instituteName || null,
+                duration: isAssignment ? null : (duration || null),
+                topic: topic || chapterName || testQuestions[0]?.chapter || null,
+                logoBase64: brandingPayload().logoBase64,
+                watermarkText: brandingPayload().watermarkText,
+                watermarkLogo: brandingPayload().watermarkLogo,
+                compactLayout,
+                pdfFont,
+                questions: buildQuestionsPayload(false),
+              }}
+              onCompactLayoutChange={(val) => {
+                setCompactLayout(val);
+                saveBrandingPrefs({ compactLayout: val });
+              }}
+              onPdfFontChange={(val) => {
+                setPdfFont(val);
+                saveBrandingPrefs({ pdfFont: val });
+              }}
+            />
+          </Suspense>
+        )}
       </div>
     </DndContext>
   );

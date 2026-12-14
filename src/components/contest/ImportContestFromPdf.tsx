@@ -334,6 +334,7 @@ export default function ImportContestFromPdf() {
       class_grade: asClassLabel(classGrade), subject, status: "saved",
       total_questions: items.length, total_marks: totalMarks, created_at: new Date().toISOString(),
       paper_date: isoDate(), cbse_pattern: false,
+      request_payload: { source: "contest_pdf", document_type: "test" },
     });
     if (testErr) {
       console.error("[test history] tests insert failed:", testErr);

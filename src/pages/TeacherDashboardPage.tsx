@@ -9,18 +9,12 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
 import { supabase } from "@/lib/supabaseClient";
 import ProctorSectionView, { useProctorCheck } from "@/components/attendance/ProctorSectionView";
-import { downloadTestDocument, fetchQuestionsForTest, type TestQuestionData } from "@/utils/testPdfExporter";
+import { downloadTestDocument } from "@/utils/testPdfExporter";
 import { toast } from "sonner";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import {
-  AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { api, ApiError } from "@/lib/api";
-import { type TestLinkInfo, testLinks } from "@/lib/uploadLink/testLink";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
 import { isAssignmentDocument } from "@/lib/documentContract";
-import { saveDraft } from "@/lib/testGenDraft";
 import { effectiveHomeRoute, PROCTOR_UI_ENABLED } from "@/config/features";
+import { getTeacherSidebarNavItems } from "@/lib/teacherNav";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
 
 // Each tab is its own chunk: opening the dashboard downloads only what the
@@ -33,9 +27,7 @@ const TeacherCalendarTab = lazy(() => import("@/components/teacher/TeacherCalend
 const TeacherStudentsTab = lazy(() => import("@/components/teacher/TeacherStudentsTab"));
 const TeacherAnalyticsTab = lazy(() => import("@/components/teacher/TeacherAnalyticsTab"));
 const AgentWorkspace = lazy(() => import("@/components/agent/AgentWorkspace"));
-const CheckingLinkModal = lazy(() =>
-  import("@/components/teacher/copySubmissions/CheckingLink").then((m) => ({ default: m.CheckingLinkModal })),
-);
+const MyTestsView = lazy(() => import("@/components/teacher/MyTestsView"));
 const TabFallback = () => (
   <div className="flex justify-center py-16">
     <div className="h-8 w-8 rounded-full border-4 border-slate-200 border-t-slate-500 animate-spin" />
@@ -412,12 +404,14 @@ function SearchBar({
 
   const staticSuggestions: Suggestion[] = [
     { type: "nav", label: "Dashboard", sub: "Overview & stats", Icon: Icons.Grid, action: () => { navigate("/dashboard"); onNavChange("dashboard"); } },
+    { type: "nav", label: "My Tests", sub: "All generated, NCERT & checked tests", Icon: Icons.History, action: () => onNavChange("tests") },
+    { type: "nav", label: "Attendance", sub: "Daily class attendance", Icon: Icons.Clock, action: () => onNavChange("attendance") },
     { type: "nav", label: "Students", sub: "Manage your class", Icon: Icons.Users, action: () => onNavChange("students") },
-    { type: "nav", label: "Modules", sub: "Manage your modules", Icon: Icons.FolderOpen, action: () => onNavChange("modules") },
-    { type: "nav", label: "Test History", sub: "All your tests", Icon: Icons.History, action: () => onNavChange("tests") },
     { type: "nav", label: "Analytics", sub: "Performance graphs", Icon: Icons.Chart, action: () => onNavChange("analytics") },
+    { type: "nav", label: "Modules", sub: "Manage your modules", Icon: Icons.FolderOpen, action: () => onNavChange("modules") },
     { type: "nav", label: "AI Tools", sub: "Teaching utilities", Icon: Icons.Brain, action: () => onNavChange("ai-tools") },
     { type: "tool", label: "AI Paper Checker", sub: "Grade answer sheets & tests", Icon: Icons.Sparkles, action: () => navigate("/dashboard/test-generator?tab=check") },
+    { type: "tool", label: "PDF to Contest", sub: "Turn question PDF into live contest", Icon: Icons.FileText, action: () => navigate("/dashboard/test-generator?tab=contest-pdf") },
     { type: "tool", label: "Community Quiz", sub: "From YouTube video", Icon: Icons.Youtube, action: () => navigate("/teacher/community-quiz/new") },
     { type: "tool", label: "Create Test", sub: "Test generator", Icon: Icons.Zap, action: () => navigate("/dashboard/test-generator") },
     { type: "tool", label: "Host Contest", sub: "Live competition", Icon: Icons.Trophy, action: () => navigate("/contests") },
@@ -628,805 +622,6 @@ function SidebarHelpWidget() {
   );
 }
 
-/* ------------------- TEST HISTORY COMPONENT ------------------- */
-function TestHistory({
-  onCreateNew,
-  tests,
-  loading,
-  user,
-  onDeleted,
-  onDuplicated,
-}: {
-  onCreateNew: () => void;
-  tests: SavedTest[];
-  loading: boolean;
-  user: any;
-  onDeleted: (testId: string) => void;
-  onDuplicated?: (cloned: SavedTest) => void;
-}) {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "saved" | "draft">("all");
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [downloadingType, setDownloadingType] = useState<"paper" | "key" | "docx" | null>(null);
-  const navigateTo = useNavigate();
-
-  // Preview Modal State
-  const [previewTest, setPreviewTest] = useState<SavedTest | null>(null);
-  const [previewQuestions, setPreviewQuestions] = useState<TestQuestionData[]>([]);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewTab, setPreviewTab] = useState<"paper" | "key">("paper");
-
-  // "📸 Checking Link" (upload link for students' copies) per saved test
-  const [linkTest, setLinkTest] = useState<SavedTest | null>(null);
-  const [links, setLinks] = useState<Record<string, TestLinkInfo[]>>({});
-  const savedIds = tests.filter(t => t.status === "saved").map(t => t.id).join(",");
-  useEffect(() => {
-    if (!savedIds) return;
-    testLinks(savedIds.split(",")).then(setLinks).catch(() => setLinks({}));
-  }, [savedIds]);
-
-  // Delete asks twice: step 1 "Delete this test?", step 2 "Are you sure? permanent". No undo on the server.
-  const [deleteTest, setDeleteTest] = useState<SavedTest | null>(null);
-  const [deleteStep, setDeleteStep] = useState<1 | 2>(1);
-  const [deleting, setDeleting] = useState(false);
-
-  const askDelete = (t: SavedTest) => {
-    setDeleteStep(1);
-    setDeleteTest(t);
-  };
-
-  const closeDelete = () => {
-    if (deleting) return;
-    setDeleteTest(null);
-    setDeleteStep(1);
-  };
-
-  const removeLocally = (testId: string) => {
-    onDeleted(testId);
-    setLinks(m => { const { [testId]: _gone, ...rest } = m; return rest; });
-    if (previewTest?.id === testId) setPreviewTest(null);
-  };
-
-  const confirmDelete = async () => {
-    const t = deleteTest;
-    if (!t || deleting) return;
-    setDeleting(true);
-    try {
-      await api.deleteTest(t.id);
-      removeLocally(t.id);
-      toast.success(`"${t.exam_title || "Untitled Test Paper"}" deleted.`);
-      setDeleteTest(null);
-      setDeleteStep(1);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404 && err.detail === "Test not found") {
-        // already gone (deleted in another tab): drop the stale row
-        removeLocally(t.id);
-        toast.info("This test was already deleted.");
-        setDeleteTest(null);
-        setDeleteStep(1);
-      } else if (err instanceof ApiError && err.status === 409) {
-        toast.error(err.detail);   // shared as a quiz / copy check still needs it — the server says which
-        setDeleteTest(null);
-        setDeleteStep(1);
-      } else if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
-        // route missing: the backend with DELETE /test/{id} isn't deployed yet
-        console.error("[a4ai] delete test: endpoint missing", err.status, err.detail);
-        toast.error("Delete isn't available yet. Please try again later.");
-      } else {
-        console.error("[a4ai] delete test:", err);
-        toast.error(err instanceof ApiError && err.status < 500 && err.detail
-          ? err.detail
-          : "Delete failed. Check your connection and try again.");
-      }
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const formatDate = (dateStr: string) => {
-    if (!dateStr) return "Recent";
-    const d = new Date(dateStr);
-    return isNaN(d.getTime()) ? dateStr : d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-  };
-
-  const statusColor = (status: string) => {
-    if (status === "saved")
-      return "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700/60";
-    if (status === "draft")
-      return "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-700/60";
-    return "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800/60 dark:text-slate-400";
-  };
-
-  const handleDownload = async (
-    t: SavedTest,
-    format: "pdf" | "docx",
-    isAnswerKey: boolean
-  ) => {
-    setDownloadingId(t.id);
-    setDownloadingType(isAnswerKey ? "key" : format === "docx" ? "docx" : "paper");
-    const rp = (t.request_payload && typeof t.request_payload === "object" ? t.request_payload : {}) as Record<string, any>;
-    const docType = isAssignmentDocument(t) ? "assignment" : "test";
-    try {
-      await downloadTestDocument({
-        test: {
-          id: t.id,
-          exam_title: t.exam_title,
-          board: t.board,
-          class_grade: t.class_grade,
-          subject: t.subject,
-          status: t.status,
-          total_questions: t.total_questions,
-          total_marks: t.total_marks,
-          created_at: t.created_at,
-          document_type: docType,
-          institute_name: rp.institute_name || rp.instituteName || undefined,
-          teacher_name: rp.teacher_name || rp.teacherName || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Teacher",
-        },
-        format,
-        isAnswerKey,
-        teacherId: user?.id,
-      });
-    } catch (err) {
-      console.error("Download failed:", err);
-      toast.error("Failed to download document. Please try again.");
-    } finally {
-      setDownloadingId(null);
-      setDownloadingType(null);
-    }
-  };
-
-  const handleDuplicate = async (t: SavedTest) => {
-    if (!user?.id) {
-      toast.error("Please log in to duplicate.");
-      return;
-    }
-    const isAsg = isAssignmentDocument(t);
-    const copyTitle = `${t.exam_title || (isAsg ? "Untitled Assignment" : "Untitled Test Paper")} (Copy)`;
-    try {
-      const qs = await fetchQuestionsForTest(t.id, user.id);
-      const newId = crypto.randomUUID();
-      const rp = {
-        ...(t.request_payload && typeof t.request_payload === "object" ? t.request_payload : {}),
-        document_type: isAsg ? "assignment" : "test",
-      };
-      const newRow = {
-        id: newId,
-        teacher_id: user.id,
-        exam_title: copyTitle,
-        board: t.board || "CBSE",
-        class_grade: t.class_grade,
-        subject: t.subject,
-        status: t.status === "draft" ? "draft" : "saved",
-        total_questions: qs.length || t.total_questions || 0,
-        total_marks: t.total_marks || 0,
-        request_payload: rp,
-      };
-      const { error: insErr } = await supabase.from("tests").insert(newRow);
-      if (insErr) throw insErr;
-      if (qs.length > 0) {
-        const qRows = qs.map((q: any, idx: number) => ({
-          test_id: newId,
-          text: q.text || q.question_text || "",
-          options: Array.isArray(q.options) ? q.options : [],
-          correct_answer: q.correct_answer || q.correctAnswer || "",
-          explanation: q.explanation || "",
-          marks: q.marks || 1,
-          difficulty: q.difficulty || "medium",
-          chapter: q.chapter || "",
-          topic: q.topic || "",
-          format: q.format || "mcq",
-          position: q.position || idx + 1,
-          image_url: q.image_url || undefined,
-        }));
-        await supabase.from("questions").insert(qRows);
-      }
-      onDuplicated?.({
-        id: newId,
-        exam_title: copyTitle,
-        board: t.board,
-        class_grade: t.class_grade,
-        subject: t.subject,
-        status: newRow.status,
-        total_questions: newRow.total_questions,
-        total_marks: newRow.total_marks,
-        created_at: new Date().toISOString(),
-        document_type: rp.document_type,
-        request_payload: rp,
-      });
-      toast.success(`Duplicated as "${copyTitle}"`);
-    } catch (err) {
-      console.error("Duplicate failed:", err);
-      toast.error("Couldn't duplicate this paper.");
-    }
-  };
-
-  const handleReopenInGenerator = async (t: SavedTest) => {
-    if (!user?.id) {
-      handleOpenPreview(t);
-      return;
-    }
-    try {
-      const qs = await fetchQuestionsForTest(t.id, user.id);
-      const isAsg = isAssignmentDocument(t);
-      const rp = (t.request_payload && typeof t.request_payload === "object" ? t.request_payload : {}) as Record<string, any>;
-      const grouped = new Map<string, { topic: string; quantity: number; marks: number; difficulty: string; format: string }>();
-      for (const q of qs) {
-        const fmtRaw = String((q as any).format || "mcq").toLowerCase();
-        const uiFmt = fmtRaw === "short_answer" ? "Short" : fmtRaw === "long_answer" ? "Long" : fmtRaw === "assertion_reason" ? "Assertion-Reason" : fmtRaw === "case_based" ? "Case-Study" : "MCQ";
-        const ch = (q as any).chapter || t.subject || "General";
-        const key = `${ch}::${uiFmt}`;
-        const prev = grouped.get(key);
-        if (prev) prev.quantity += 1;
-        else grouped.set(key, { topic: ch, quantity: 1, marks: Number(q.marks) || 1, difficulty: "Medium", format: uiFmt });
-      }
-      const simpleData = grouped.size > 0
-        ? Array.from(grouped.values()).map((g, i) => ({
-            id: `reopen-${i + 1}`,
-            topic: g.topic,
-            quantity: Math.min(20, g.quantity),
-            marks: Math.min(10, Math.max(1, g.marks)),
-            difficulty: "Medium" as const,
-            format: g.format,
-          }))
-        : [{ id: "reopen-1", topic: "", quantity: 5, marks: 1, difficulty: "Medium" as const, format: "MCQ" }];
-
-      saveDraft(user.id, {
-        examTitle: t.exam_title || "",
-        board: t.board || "CBSE",
-        classGrade: String(t.class_grade || "").startsWith("Class") ? t.class_grade : `Class ${t.class_grade}`,
-        subject: t.subject || "Science",
-        documentType: isAsg ? "assignment" : "test",
-        instituteName: rp.institute_name || rp.instituteName || "",
-        teacherName: rp.teacher_name || rp.teacherName || "",
-        simpleData,
-      });
-      navigateTo("/dashboard/test-generator?tab=ai");
-    } catch {
-      handleOpenPreview(t);
-    }
-  };
-
-  const handleOpenPreview = async (t: SavedTest) => {
-    setPreviewTest(t);
-    setPreviewLoading(true);
-    setPreviewTab("paper");
-    try {
-      const qs = await fetchQuestionsForTest(t.id, user?.id);
-      setPreviewQuestions(qs);
-    } catch (err) {
-      console.error("Preview load error:", err);
-      setPreviewQuestions([]);
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
-
-  // Filter tests by status & search query
-  const filteredTests = useMemo(() => {
-    return tests.filter((t) => {
-      if (statusFilter === "saved" && t.status !== "saved") return false;
-      if (statusFilter === "draft" && t.status !== "draft") return false;
-
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase().trim();
-      return (
-        (t.exam_title || "").toLowerCase().includes(q) ||
-        (t.subject || "").toLowerCase().includes(q) ||
-        (t.class_grade || "").toLowerCase().includes(q) ||
-        (t.board || "").toLowerCase().includes(q)
-      );
-    });
-  }, [tests, statusFilter, searchQuery]);
-
-  const savedCount = useMemo(() => tests.filter((t) => t.status === "saved").length, [tests]);
-  const draftCount = useMemo(() => tests.filter((t) => t.status === "draft").length, [tests]);
-
-  return (
-    <div className="space-y-6 sm:space-y-8">
-      <div className="glass-panel rounded-[32px] sm:rounded-[48px] p-5 sm:p-8 lg:p-12">
-        {/* Top Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-6 mb-6 sm:mb-8">
-          <div>
-            <div className="flex items-center gap-3">
-              <h2 className="text-2xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tight">
-                Test History
-              </h2>
-              <span className="px-3 py-1 rounded-full text-xs font-black bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                {tests.length} Total
-              </span>
-            </div>
-            <p className="text-sm text-slate-500 font-medium mt-1">
-              Access, preview, and download your generated question papers and answer keys anytime.
-            </p>
-          </div>
-          <GlossyButton label="Create Test" icon={Icons.Zap} small onClick={onCreateNew} primary />
-        </div>
-
-        {/* Search & Filter Bar */}
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 mb-6 p-2 rounded-[22px] bg-slate-50/80 dark:bg-slate-900/50 border border-black/5 dark:border-white/5">
-          {/* Search Input */}
-          <div className="relative flex-1 min-w-[220px]">
-            <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-              <Icons.Search />
-            </div>
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by test title, subject, or class..."
-              className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 transition-all shadow-sm"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery("")}
-                className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
-              >
-                <Icons.X />
-              </button>
-            )}
-          </div>
-
-          {/* Filter Chips */}
-          <div className="flex items-center gap-1.5 p-1 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold shadow-sm overflow-x-auto">
-            <button
-              onClick={() => setStatusFilter("all")}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${statusFilter === "all"
-                  ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-sm"
-                  : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                }`}
-            >
-              All Tests ({tests.length})
-            </button>
-            <button
-              onClick={() => setStatusFilter("saved")}
-              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all whitespace-nowrap ${statusFilter === "saved"
-                  ? "bg-emerald-600 text-white shadow-sm"
-                  : "text-slate-500 hover:text-emerald-600 dark:hover:text-emerald-400"
-                }`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${statusFilter === "saved" ? "bg-white" : "bg-emerald-500"}`} />
-              PDF Ready ({savedCount})
-            </button>
-            <button
-              onClick={() => setStatusFilter("draft")}
-              className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${statusFilter === "draft"
-                  ? "bg-amber-600 text-white shadow-sm"
-                  : "text-slate-500 hover:text-amber-600 dark:hover:text-amber-400"
-                }`}
-            >
-              Drafts ({draftCount})
-            </button>
-          </div>
-        </div>
-
-        {/* Tests List */}
-        {loading ? (
-          <div className="space-y-4">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="h-24 bg-black/5 dark:bg-white/5 rounded-[24px]" />
-            ))}
-          </div>
-        ) : filteredTests.length === 0 ? (
-          <div className="text-center py-16">
-            <div className="w-16 h-16 inset-pill border-none text-slate-400 rounded-[24px] flex items-center justify-center mx-auto mb-4">
-              <Icons.FileText />
-            </div>
-            <p className="text-slate-500 font-bold text-lg">
-              {tests.length === 0 ? "No tests yet" : "No matching tests found"}
-            </p>
-            <p className="text-slate-400 text-sm font-medium mt-1">
-              {tests.length === 0
-                ? "Generate or build your first test paper to download PDFs and answer keys."
-                : "Try clearing your search query or switching filters."}
-            </p>
-            {tests.length === 0 ? (
-              <div className="mt-6 flex justify-center">
-                <GlossyButton label="Create First Test" icon={Icons.Zap} small onClick={onCreateNew} isStartupsStyle />
-              </div>
-            ) : (
-              <button
-                onClick={() => { setSearchQuery(""); setStatusFilter("all"); }}
-                className="mt-4 px-4 py-2 text-xs font-bold text-indigo-600 hover:underline"
-              >
-                Clear all filters
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-3 sm:space-y-4">
-            {filteredTests.map((t) => (
-              <div
-                key={t.id}
-                data-testid="test-row"
-                className="flex flex-col gap-4 p-4 sm:p-6 rounded-[24px] sm:rounded-[32px] bg-white/50 dark:bg-slate-800/40 border border-black/5 dark:border-white/10 hover:bg-white/90 dark:hover:bg-slate-800/70 transition-all group gap-4 shadow-sm hover:shadow-md"
-              >
-                {/* Left: Test Info */}
-                <div className="flex items-start sm:items-center gap-3 sm:gap-5 min-w-0">
-                  <div
-                    className="p-3 sm:p-4 rounded-[18px] sm:rounded-[24px] inset-pill border-none text-slate-800 dark:text-white shadow-inner shrink-0"
-                    style={{ color: "var(--theme-start)" }}
-                  >
-                    <Icons.FileText />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <h4 title={t.exam_title || (isAssignmentDocument(t) ? "Untitled Assignment" : "Untitled Test Paper")} className="font-extrabold text-slate-900 dark:text-white text-base sm:text-lg transition-colors break-words min-w-0">
-                        {t.exam_title || (isAssignmentDocument(t) ? "Untitled Assignment" : "Untitled Test Paper")}
-                      </h4>
-                      {isAssignmentDocument(t) && (
-                        <span
-                          data-testid="assignment-badge"
-                          className="inline-flex items-center text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-300/80 dark:border-teal-700/60"
-                        >
-                          Assignment
-                        </span>
-                      )}
-                      {t.status === "saved" ? (
-                        <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-700/60 shadow-xs">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          PDF Saved & Ready
-                        </span>
-                      ) : (
-                        <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-extrabold uppercase tracking-wider border ${statusColor(t.status)}`}>
-                          {t.status}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium">
-                      Class {t.class_grade} · {t.subject} · {t.board} · {formatDate(t.created_at)}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Right: Badges & Action Buttons */}
-                <div className="flex items-center gap-2 sm:gap-3 flex-wrap pt-3 border-t border-slate-100 dark:border-slate-700/50">
-                  {t.total_questions > 0 && (
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 inset-pill border-none px-3 py-1.5 rounded-[16px]">
-                      {isAssignmentDocument(t) ? `${t.total_questions}Q` : `${t.total_questions}Q · ${t.total_marks}M`}
-                    </span>
-                  )}
-
-                  {/* Preview Button */}
-                  <button
-                    onClick={() => handleOpenPreview(t)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer shadow-xs"
-                    title="Preview Test Questions"
-                  >
-                    <span className="text-sm">👁️</span>
-                    <span>Preview</span>
-                  </button>
-
-                  {/* Paper PDF Button */}
-                  <button
-                    onClick={() => handleDownload(t, "pdf", false)}
-                    disabled={downloadingId === t.id}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 hover:border-indigo-300 transition-all shadow-xs disabled:opacity-50 cursor-pointer"
-                    title="Download Question Paper PDF"
-                  >
-                    {downloadingId === t.id && downloadingType === "paper" ? (
-                      <div className="w-3.5 h-3.5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <span className="text-sm">📄</span>
-                    )}
-                    <span>Paper PDF</span>
-                  </button>
-
-                  {/* Answer Key Button */}
-                  <button
-                    onClick={() => handleDownload(t, "pdf", true)}
-                    disabled={downloadingId === t.id}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 hover:border-emerald-300 transition-all shadow-xs disabled:opacity-50 cursor-pointer"
-                    title="Download Official Answer Key & Solutions PDF"
-                  >
-                    {downloadingId === t.id && downloadingType === "key" ? (
-                      <div className="w-3.5 h-3.5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <span className="text-sm">🔑</span>
-                    )}
-                    <span>Answer Key</span>
-                  </button>
-
-                  {/* Word (DOCX) Button */}
-                  <button
-                    onClick={() => handleDownload(t, "docx", false)}
-                    disabled={downloadingId === t.id}
-                    className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-all shadow-xs disabled:opacity-50 cursor-pointer"
-                    title="Download in Word (DOCX) format"
-                  >
-                    {downloadingId === t.id && downloadingType === "docx" ? (
-                      <div className="w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <span className="text-xs">📝</span>
-                    )}
-                    <span>DOCX</span>
-                  </button>
-
-                  {/* Check students' copies of this test (rubric comes from the saved answers) */}
-                  <button
-                    onClick={() => navigateTo(`/dashboard/test-generator?tab=check&test=${t.id}`)}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-gray-900 text-white border border-gray-900 hover:bg-gray-800 transition-all shadow-xs cursor-pointer"
-                    title="Photograph students' answer copies and check them with AI"
-                  >
-                    <span className="text-sm">✅</span>
-                    <span>Check copies</span>
-                  </button>
-
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button type="button" aria-label="More actions" data-testid="test-more"
-                        className="flex items-center justify-center min-w-[40px] px-3 py-2 rounded-xl text-sm font-black bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer">⋯</button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => handleReopenInGenerator(t)}>
-                        ✏️ Reopen in Generator
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => handleDuplicate(t)}>
-                        📄 Duplicate / Clone
-                      </DropdownMenuItem>
-                      {t.status === "saved" && (
-                        <DropdownMenuItem onSelect={() => setLinkTest(t)}>
-                          📸 {links[t.id]?.length ? "Checking Link ✓" : "Checking Link"}
-                        </DropdownMenuItem>
-                      )}
-                      <DropdownMenuItem data-testid="test-delete" onSelect={() => askDelete(t)}
-                        className="text-red-600 focus:text-red-700 focus:bg-red-50 dark:text-red-400 dark:focus:bg-red-950/50">
-                        🗑️ Delete test
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {linkTest && (
-        <Suspense fallback={null}><CheckingLinkModal open={!!linkTest} onOpenChange={o => { if (!o) setLinkTest(null); }}
-          test={{ id: linkTest.id, title: linkTest.exam_title || (isAssignmentDocument(linkTest) ? "Assignment" : "Test Paper"), subject: linkTest.subject, class_grade: linkTest.class_grade,
-                  board: linkTest.board, total_marks: linkTest.total_marks, document_type: isAssignmentDocument(linkTest) ? "assignment" : "test" }}
-          links={links[linkTest.id] || []}
-          onLinked={l => setLinks(m => ({ ...m, [linkTest.id]: [l, ...(m[linkTest.id] || []).filter(x => x.assignmentId !== l.assignmentId)] }))} /></Suspense>
-      )}
-
-      {/* ================= DELETE (asks twice) ================= */}
-      <AlertDialog open={!!deleteTest} onOpenChange={o => { if (!o) closeDelete(); }}>
-        <AlertDialogContent data-testid="delete-test-dialog" className="rounded-2xl">
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {deleteStep === 1 ? "Delete this test?" : "Are you sure?"}
-            </AlertDialogTitle>
-            <AlertDialogDescription className="break-words">
-              {deleteStep === 1 ? (
-                <>“{deleteTest?.exam_title || "Untitled Test Paper"}” will be removed from your Test History.</>
-              ) : (
-                <>
-                  “{deleteTest?.exam_title || "Untitled Test Paper"}”
-                  {deleteTest?.total_questions ? ` and all its ${deleteTest.total_questions} questions` : " and all its questions"}
-                  {" "}will be <b>permanently deleted</b>. This cannot be undone.
-                </>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            {/* plain buttons, not AlertDialogAction/Cancel (those always close): step 1 must open step 2 */}
-            <button type="button" onClick={closeDelete} disabled={deleting}
-              className="min-h-[44px] px-5 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50">
-              {deleteStep === 1 ? "Cancel" : "No, keep it"}
-            </button>
-            {deleteStep === 1 ? (
-              <button type="button" data-testid="delete-test-next" onClick={() => setDeleteStep(2)}
-                className="min-h-[44px] px-5 rounded-xl text-sm font-bold text-white bg-red-600 hover:bg-red-700">
-                Delete
-              </button>
-            ) : (
-              <button type="button" data-testid="delete-test-confirm" onClick={confirmDelete} disabled={deleting}
-                className="min-h-[44px] px-5 rounded-xl text-sm font-bold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 inline-flex items-center justify-center gap-2">
-                {deleting && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
-                {deleting ? "Deleting…" : "Yes, delete permanently"}
-              </button>
-            )}
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* ================= PREVIEW MODAL ================= */}
-      {previewTest && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm">
-            <div
-              className="bg-white dark:bg-slate-900 rounded-[28px] sm:rounded-[36px] w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl border border-black/10 dark:border-white/10 overflow-hidden"
-            >
-              {/* Modal Header */}
-              <div className="p-5 sm:p-6 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-50/50 dark:bg-slate-900/50">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white truncate">
-                      {previewTest.exam_title || "Test Paper Preview"}
-                    </h3>
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-                      Class {previewTest.class_grade}
-                    </span>
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      {previewTest.subject}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Board: {previewTest.board} · Date: {formatDate(previewTest.created_at)}
-                    {!isAssignmentDocument(previewTest) && ` · Max Marks: ${previewTest.total_marks}M`}
-                  </p>
-                </div>
-
-                {/* Modal Header Action Buttons */}
-                <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-                  <button
-                    onClick={() => handleDownload(previewTest, "pdf", false)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all"
-                  >
-                    <span>📄</span>
-                    <span>Paper PDF</span>
-                  </button>
-                  <button
-                    onClick={() => handleDownload(previewTest, "pdf", true)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-all"
-                  >
-                    <span>🔑</span>
-                    <span>Answer Key</span>
-                  </button>
-                  <button
-                    onClick={() => setPreviewTest(null)}
-                    className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ml-1"
-                  >
-                    <Icons.X />
-                  </button>
-                </div>
-              </div>
-
-              {/* View Tabs */}
-              <div className="flex border-b border-slate-100 dark:border-slate-800 px-6 bg-white dark:bg-slate-900">
-                <button
-                  onClick={() => setPreviewTab("paper")}
-                  className={`py-3 px-4 text-xs sm:text-sm font-bold border-b-2 transition-all ${previewTab === "paper"
-                      ? "border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400"
-                      : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                    }`}
-                >
-                  📄 Question Paper ({previewQuestions.length}Q)
-                </button>
-                <button
-                  onClick={() => setPreviewTab("key")}
-                  className={`py-3 px-4 text-xs sm:text-sm font-bold border-b-2 transition-all ${previewTab === "key"
-                      ? "border-emerald-600 text-emerald-600 dark:border-emerald-400 dark:text-emerald-400"
-                      : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                    }`}
-                >
-                  🔑 Answer Key & Step-by-Step Solutions
-                </button>
-              </div>
-
-              {/* Scrollable Questions Content */}
-              <div className="p-5 sm:p-6 overflow-y-auto space-y-4 flex-1">
-                {previewLoading ? (
-                  <div className="space-y-4">
-                    {[1, 2, 3].map((i) => (
-                      <div key={i} className="h-28 bg-slate-100 dark:bg-slate-800 rounded-2xl" />
-                    ))}
-                  </div>
-                ) : previewQuestions.length === 0 ? (
-                  <div className="text-center py-12">
-                    <p className="text-slate-500 font-bold">No individual question rows found for this record.</p>
-                    <p className="text-slate-400 text-xs mt-1">You can still generate and download the complete PDF using the buttons above.</p>
-                  </div>
-                ) : (
-                  previewQuestions.map((q, idx) => {
-                    const qMarks = q.marks || 1;
-                    const options = Array.isArray(q.options)
-                      ? q.options
-                      : typeof q.options === "string"
-                        ? JSON.parse(q.options || "[]")
-                        : [];
-
-                    return (
-                      <div
-                        key={idx}
-                        className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 space-y-3"
-                      >
-                        {/* Question Header */}
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="w-7 h-7 rounded-lg bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-black text-xs flex items-center justify-center">
-                              Q{idx + 1}
-                            </span>
-                            {q.format && (
-                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
-                                {q.format}
-                              </span>
-                            )}
-                            {q.difficulty && (
-                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-slate-200/60 dark:bg-slate-700/60 text-slate-600 dark:text-slate-400">
-                                {q.difficulty}
-                              </span>
-                            )}
-                          </div>
-                          {!isAssignmentDocument(previewTest) && (
-                            <span className="text-xs font-black text-indigo-600 dark:text-indigo-400">
-                              [{qMarks} Mark{qMarks > 1 ? "s" : ""}]
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Question Text */}
-                        <p className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white leading-relaxed">
-                          {q.text || q.question_text || q.questionText}
-                        </p>
-
-                        {/* Options if MCQ */}
-                        {options.length > 0 && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                            {options.map((opt: string, optIdx: number) => {
-                              const letters = ["A", "B", "C", "D", "E"];
-                              const letter = letters[optIdx] || String(optIdx + 1);
-                              const isCorrect = previewTab === "key" && (
-                                q.correct_answer === opt ||
-                                q.correct_answer === letter ||
-                                q.correctAnswer === opt
-                              );
-
-                              return (
-                                <div
-                                  key={optIdx}
-                                  className={`p-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2 ${isCorrect
-                                      ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 text-emerald-900 dark:text-emerald-200 font-bold"
-                                      : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
-                                    }`}
-                                >
-                                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${isCorrect
-                                      ? "bg-emerald-600 text-white"
-                                      : "bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
-                                    }`}>
-                                    {letter}
-                                  </span>
-                                  <span>{opt}</span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {/* Answer Key Details */}
-                        {previewTab === "key" && (
-                          <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2">
-                            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs sm:text-sm">
-                              <span className="font-extrabold text-emerald-800 dark:text-emerald-300">
-                                Correct Answer:{" "}
-                              </span>
-                              <span className="font-medium text-emerald-900 dark:text-emerald-200">
-                                {q.correct_answer || q.correctAnswer || "Refer to explanation"}
-                              </span>
-                            </div>
-                            {(q.explanation || q.solution) && (
-                              <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/50 text-xs sm:text-sm text-blue-900 dark:text-blue-200">
-                                <span className="font-extrabold block mb-0.5 text-blue-800 dark:text-blue-300">
-                                  Step-by-Step Explanation:
-                                </span>
-                                <span className="font-normal leading-relaxed">
-                                  {q.explanation || q.solution}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-    </div>
-  );
-}
-
 /* ------------------- MODULES TAB COMPONENT ------------------- */
 const ModulesPageComponent = lazy(() => import("../pages/ModulesPage"));
 // A render error inside Modules (e.g. unexpected AI output) must not blank the whole dashboard.
@@ -1568,6 +763,7 @@ export default function TeacherDashboardPage() {
   const [allTests, setAllTests] = useState<SavedTest[]>([]);
   const [testsLoading, setTestsLoading] = useState(true);
   const [assignmentsSubTab, setAssignmentsSubTab] = useState<'assignments' | 'worksheet'>('assignments');
+  const [selectedBatchForStudents, setSelectedBatchForStudents] = useState<string | null>(null);
   const [downloadingRecentId, setDownloadingRecentId] = useState<string | null>(null);
 
 
@@ -1652,21 +848,25 @@ export default function TeacherDashboardPage() {
     }
   };
 
-  const navItems = [
-    { id: "dashboard", Icon: Icons.Grid, label: t("Dashboard"), color: "text-blue-500" },
-    { id: "calendar", Icon: Icons.Calendar, label: t("Calendar"), color: "text-indigo-500" },
-    { id: "assignments", Icon: Icons.FileText, label: t("Assignments"), color: "text-sky-500" },
-    { id: "attendance", Icon: Icons.Clock, label: t("Attendance & Marks"), color: "text-violet-500" },
-    { id: "students", Icon: Icons.Users, label: t("Students"), color: "text-orange-500" },
-    ...(isProctor && PROCTOR_UI_ENABLED ? [{ id: "section", Icon: Icons.Grid, label: "My Section", color: "text-teal-500" }] : []),
-    { id: "modules", Icon: Icons.FolderOpen, label: t("Modules"), color: "text-purple-500" },
-    { id: "tests", Icon: Icons.History, label: t("Test History"), color: "text-rose-500" },
-    { id: "analytics", Icon: Icons.Chart, label: t("Analytics"), color: "text-emerald-500" },
-    { id: "ai-tools", Icon: Icons.Sparkles, label: t("AI Tools"), color: "text-amber-500" },
-    ...(access && access.primary_role !== "none" ? [{ id: "agent", Icon: Icons.Sparkles, label: "a4ai Agent", color: "text-violet-500" }] : []),
-  ];
+  const NAV_ICON_BY_ID: Record<string, React.ComponentType> = {
+    dashboard: Icons.Grid,
+    tests: Icons.History,
+    attendance: Icons.Clock,
+    students: Icons.Users,
+    analytics: Icons.Chart,
+    assignments: Icons.FileText,
+    modules: Icons.FolderOpen,
+    calendar: Icons.Calendar,
+    section: Icons.Grid,
+    "ai-tools": Icons.Sparkles,
+    agent: Icons.Sparkles,
+  };
 
-  const finalNavItems = navItems;
+  const finalNavItems = getTeacherSidebarNavItems({
+    isProctor,
+    proctorUiEnabled: PROCTOR_UI_ENABLED,
+    hasAgentAccess: Boolean(access && access.primary_role !== "none"),
+  }).map((item) => ({ ...item, label: t(item.label), Icon: NAV_ICON_BY_ID[item.id] || Icons.Grid }));
 
   return (
     <div
@@ -2036,7 +1236,14 @@ export default function TeacherDashboardPage() {
             {activeTab === "dashboard" && (
               <div className="space-y-6 sm:space-y-8">
                 <div>
-                  <InstituteTeacherPanel userId={user?.id} userEmail={user?.email} />
+                  <InstituteTeacherPanel
+                    userId={user?.id}
+                    userEmail={user?.email}
+                    onSelectBatch={(batchId) => {
+                      setSelectedBatchForStudents(batchId);
+                      setActiveTab("students");
+                    }}
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5 sm:gap-8">
@@ -2114,8 +1321,8 @@ export default function TeacherDashboardPage() {
                         </div>
                       </button>
                       <GlossyButton
-                        label="Test History"
-                        subLabel="View past papers"
+                        label="My Tests"
+                        subLabel="Papers, NCERT builder & check runs"
                         icon={Icons.History}
                         fullWidth
                         onClick={() => setActiveTab("tests")}
@@ -2432,10 +1639,15 @@ export default function TeacherDashboardPage() {
             {/* ===== STUDENTS TAB ===== */}
             {activeTab === "students" && (
               <div className="space-y-6 sm:space-y-8">
-                <InstituteTeacherPanel userId={user?.id} userEmail={user?.email} />
+                <InstituteTeacherPanel
+                  userId={user?.id}
+                  userEmail={user?.email}
+                  onSelectBatch={(batchId) => setSelectedBatchForStudents(batchId)}
+                />
                 <TeacherStudentsTab
                   userId={user?.id}
                   userEmail={user?.email}
+                  initialBatchId={selectedBatchForStudents}
                   onNavigateTab={(tab) => setActiveTab(tab)}
                 />
               </div>
@@ -2458,15 +1670,13 @@ export default function TeacherDashboardPage() {
               </div>
             )}
 
-            {/* ===== TEST HISTORY TAB ===== */}
+            {/* ===== MY TESTS TAB ===== */}
             {activeTab === "tests" && (
-              <TestHistory
-                onCreateNew={() => navigate("/dashboard/test-generator")}
-                tests={allTests}
-                loading={testsLoading}
+              <MyTestsView
                 user={user}
-                onDeleted={(id) => setAllTests((prev) => prev.filter((t) => t.id !== id))}
-                onDuplicated={(cloned) => setAllTests((prev) => [cloned, ...prev])}
+                onCreateNew={() => navigate("/dashboard/test-generator")}
+                onRecordDeleted={(id) => setAllTests((prev) => prev.filter((t) => t.id !== id))}
+                onRecordCreated={(cloned) => setAllTests((prev) => [cloned as SavedTest, ...prev])}
               />
             )}
 
@@ -2580,6 +1790,18 @@ export default function TeacherDashboardPage() {
                       badgeClass: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20",
                       btnLabel: "Browse PYQs",
                       highlights: ["CBSE past 10 years", "Chapter-wise breakdown", "Marking scheme included"],
+                      highlight: false,
+                    },
+                    {
+                      Icon: Icons.FileText,
+                      title: "PDF to Contest",
+                      tagline: "Convert any question PDF into a quiz",
+                      desc: "Upload an exam or worksheet PDF. AI extracts clean MCQs & solutions so students can play it as a timed live contest.",
+                      action: () => navigate("/dashboard/test-generator?tab=contest-pdf"),
+                      badge: "IMPORT PDF",
+                      badgeClass: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20",
+                      btnLabel: "PDF to Contest",
+                      highlights: ["Reads printed & digital PDFs", "Review & edit before hosting", "Saves paper to My Tests"],
                       highlight: false,
                     },
                   ].map((tool, i) => {

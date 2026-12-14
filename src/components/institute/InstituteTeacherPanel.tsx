@@ -35,7 +35,15 @@ type BatchInfo = {
   isProctor?: boolean;
 };
 
-export default function InstituteTeacherPanel({ userId, userEmail }: { userId?: string; userEmail?: string }) {
+export default function InstituteTeacherPanel({
+  userId,
+  userEmail,
+  onSelectBatch,
+}: {
+  userId?: string;
+  userEmail?: string;
+  onSelectBatch?: (batchId: string) => void;
+}) {
   const navigate = useNavigate();
   const [loading, setLoading]       = useState(true);
   const [institute, setInstitute]   = useState<InstituteInfo | null>(null);
@@ -43,6 +51,7 @@ export default function InstituteTeacherPanel({ userId, userEmail }: { userId?: 
   const [batches, setBatches]       = useState<BatchInfo[]>([]);
   const [totalStudents, setTotalStudents] = useState(0);
   const [logoUrl, setLogoUrl]       = useState<string | null>(null);
+  const [visibleBatchLimit, setVisibleBatchLimit] = useState(12);
 
   // Institute + "My Batches" come from useMyScope (teaching + proctor sections). Never teacher_batches.
   const scope = useMyScope();
@@ -106,15 +115,10 @@ export default function InstituteTeacherPanel({ userId, userEmail }: { userId?: 
 
       if (batchRows && batchRows.length > 0) {
         const batchIds = batchRows.map(b => b.id);
-        // Student counts + the subject I teach in each batch. The batch name alone ("ECE 1") doesn't say
-        // which subject it is for me, and a teacher can hold several subjects in the same class.
-        const [{ data: stuCounts }, { data: taRows }] = await Promise.all([
-          // every member of my batches (student_batches, migration 33: main + lab + extra batches)
-          supabase
-            .from("student_batches")
-            .select("student_id, batch_id, students!inner(is_active)")
-            .eq("students.is_active", true)
-            .in("batch_id", batchIds),
+        // Student counts + the subject I teach in each batch.
+        // Prefer grouped server RPC (1 row per batch) instead of downloading all student_batches rows.
+        const [countsRpcRes, { data: taRows }] = await Promise.all([
+          supabase.rpc("get_batch_student_counts", { p_batch_ids: batchIds }),
           userId
             ? supabase
                 .from("teaching_assignments")
@@ -126,9 +130,25 @@ export default function InstituteTeacherPanel({ userId, userEmail }: { userId?: 
         ]);
 
         const countMap: Record<string, number> = {};
-        stuCounts?.forEach(s => {
-          if (s.batch_id) countMap[s.batch_id] = (countMap[s.batch_id] || 0) + 1;
-        });
+        let distinctTotal = 0;
+
+        if (!countsRpcRes.error && Array.isArray(countsRpcRes.data)) {
+          countsRpcRes.data.forEach((row: any) => {
+            if (row?.batch_id) countMap[row.batch_id] = Number(row.student_count || 0);
+            if (row?.distinct_students != null) distinctTotal = Number(row.distinct_students || 0);
+          });
+        } else {
+          // Graceful fallback until migration 40 runs
+          const { data: stuCounts } = await supabase
+            .from("student_batches")
+            .select("student_id, batch_id, students!inner(is_active)")
+            .eq("students.is_active", true)
+            .in("batch_id", batchIds);
+          stuCounts?.forEach(s => {
+            if (s.batch_id) countMap[s.batch_id] = (countMap[s.batch_id] || 0) + 1;
+          });
+          distinctTotal = new Set((stuCounts || []).map((s: any) => s.student_id)).size;
+        }
 
         const subjMap: Record<string, string[]> = {};
         (taRows || []).forEach((r: any) => {
@@ -146,7 +166,7 @@ export default function InstituteTeacherPanel({ userId, userEmail }: { userId?: 
           subjects: subjMap[b.id] || [],
         }));
         setBatches(enriched);
-        setTotalStudents(new Set((stuCounts || []).map((s: any) => s.student_id)).size); // a student in 2 of my batches counts once
+        setTotalStudents(distinctTotal);
       }
 
       // 6. Logo: the <img> just tries the public URL and hides itself if there is none —
@@ -272,33 +292,97 @@ export default function InstituteTeacherPanel({ userId, userEmail }: { userId?: 
             <p style={{ margin: "4px 0 0", fontSize: "0.75rem" }}>Your admin will assign you to batches</p>
           </div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {batches.map(b => (
-              <div key={b.id} className="flex items-center justify-between p-2.5 sm:p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-white/5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-[#FFF5F2] dark:bg-orange-500/10 flex items-center justify-center text-[#FF7043] text-sm shrink-0">📚</div>
-                  <div className="min-w-0">
-                    <p className="m-0 text-[13px] font-bold text-slate-800 dark:text-white">{b.name}</p>
-                    <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                      {b.class_level && <span className="text-[11px] text-slate-400 font-medium">Class {b.class_level}</span>}
-                      {(b.subjects || []).map(s => (
-                        <span key={s} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
-                          📖 {s}
-                        </span>
-                      ))}
-                      {b.isProctor && PROCTOR_UI_ENABLED && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300">
-                          Class teacher
+          <div className="space-y-3">
+            <div
+              data-testid="teacher-batch-grid"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4"
+            >
+              {batches.slice(0, visibleBatchLimit).map((b) => {
+                const clickable = typeof onSelectBatch === "function";
+                return (
+                  <div
+                    key={b.id}
+                    data-testid="teacher-batch-card"
+                    role={clickable ? "button" : undefined}
+                    tabIndex={clickable ? 0 : undefined}
+                    onClick={clickable ? () => onSelectBatch(b.id) : undefined}
+                    onKeyDown={
+                      clickable
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectBatch(b.id);
+                            }
+                          }
+                        : undefined
+                    }
+                    className={`min-h-[126px] flex flex-col justify-between p-4 bg-slate-50/90 dark:bg-slate-800/60 rounded-2xl border border-slate-200/70 dark:border-white/10 transition-all ${
+                      clickable
+                        ? "cursor-pointer hover:bg-white dark:hover:bg-slate-800 hover:border-orange-300 dark:hover:border-orange-500/40 hover:shadow-sm"
+                        : ""
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-[#FFF5F2] dark:bg-orange-500/10 flex items-center justify-center text-[#FF7043] text-sm shrink-0">
+                          📚
+                        </div>
+                        <div className="min-w-0">
+                          <p className="m-0 text-sm font-bold text-slate-800 dark:text-white truncate" title={b.name}>
+                            {b.name}
+                          </p>
+                          <p className="m-0 text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
+                            {b.class_level ? `Class ${b.class_level}` : "Batch"}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 bg-slate-200/75 dark:bg-slate-700/70 px-2.5 py-0.5 rounded-full shrink-0">
+                        {b.student_count ?? 0} student{(b.student_count ?? 0) !== 1 ? "s" : ""}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-3 mt-2 border-t border-slate-200/60 dark:border-white/5">
+                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                        {(b.subjects || []).slice(0, 2).map((s) => (
+                          <span
+                            key={s}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300 truncate max-w-[120px]"
+                          >
+                            {s}
+                          </span>
+                        ))}
+                        {(b.subjects || []).length > 2 && (
+                          <span className="text-[10px] font-bold text-slate-400">
+                            +{(b.subjects || []).length - 2}
+                          </span>
+                        )}
+                        {b.isProctor && PROCTOR_UI_ENABLED && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300">
+                            Class teacher
+                          </span>
+                        )}
+                      </div>
+                      {clickable && (
+                        <span className="text-[11px] font-bold text-[#F4511E] dark:text-orange-400 shrink-0">
+                          Open →
                         </span>
                       )}
                     </div>
                   </div>
-                </div>
-                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-700/60 px-2.5 py-0.5 rounded-full shrink-0">
-                  {b.student_count} student{b.student_count !== 1 ? "s" : ""}
-                </span>
+                );
+              })}
+            </div>
+            {batches.length > visibleBatchLimit && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setVisibleBatchLimit((v) => v + 12)}
+                  className="px-4 py-1.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 transition-colors"
+                >
+                  Show more batches ({batches.length - visibleBatchLimit} remaining)
+                </button>
               </div>
-            ))}
+            )}
           </div>
         )}
       </div>
