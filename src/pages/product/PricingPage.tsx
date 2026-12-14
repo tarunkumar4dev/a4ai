@@ -242,14 +242,16 @@ const plans: Record<AudienceKey, PlanCard[]> = {
   institute: [
     {
       name: "Starter",
-      price: { monthly: "₹999", yearly: "₹9,999" },
+      price: { monthly: "₹1,499", yearly: "₹14,990" },
       priceNote: { monthly: "/ month", yearly: "/ year" },
-      description: "Everything a small coaching center needs to go digital.",
+      description: "Tests, contests & AI copy checking — all in one. Without copy checking: ₹999/month.",
       studentLimit: "Up to 100 students",
-      teacherLimit: "Up to 3 teachers",
-      perStudent: "~₹10/student",
+      teacherLimit: "Up to 5 teachers",
+      perStudent: "~₹10/copy",
       features: [
-        "Test papers & assignments/modules",
+        "100 test papers & assignments/month",
+        "150 AI copy checks/month (simple + advanced)",
+        "50 online live quizzes / contests",
         "Share tests as contest link (no camera)",
         "Brand logo on test papers",
         "Teacher & student attendance",
@@ -263,34 +265,37 @@ const plans: Record<AudienceKey, PlanCard[]> = {
     },
     {
       name: "Plus",
-      price: { monthly: "₹1,999", yearly: "₹19,999" },
+      price: { monthly: "₹2,499", yearly: "₹24,990" },
       priceNote: { monthly: "/ month", yearly: "/ year" },
-      description: "Analytics, report cards & batch management included.",
+      description: "More copies, analytics & report cards for busy batches.",
       studentLimit: "Up to 200 students",
-      teacherLimit: "Up to 8 teachers",
-      perStudent: "~₹10/student",
+      teacherLimit: "Up to 10 teachers",
+      perStudent: "~₹8/copy",
       features: [
         "Everything in Starter",
+        "250 test papers & assignments/month",
+        "300 AI copy checks/month",
         "Instant report card generation",
         "Performance analytics & tracking",
         "Batch-wise test management",
         "Calendar — schedule classes & events",
-        "Contest with link sharing",
         "Priority email support",
       ],
       popular: true,
     },
     {
       name: "Pro",
-      price: { monthly: "₹2,999", yearly: "₹29,999" },
+      price: { monthly: "₹3,499", yearly: "₹34,990" },
       priceNote: { monthly: "/ month", yearly: "/ year" },
-      description: "Full-featured. AI answer checking. Phone support.",
+      description: "Full-featured. Advanced AI checking, proctoring, phone support.",
       studentLimit: "Up to 500 students",
-      teacherLimit: "Up to 15 teachers",
-      perStudent: "~₹6/student",
+      teacherLimit: "Up to 20 teachers",
+      perStudent: "~₹7/copy",
       features: [
         "Everything in Plus",
-        "AI answer sheet checker",
+        "500 test papers & assignments/month",
+        "500 AI copy checks/month",
+        "Advanced AI check (reasoning + feedback)",
         "Proctored contests with camera",
         "Department-wise tracking",
         "Module/PPT creator from PDF",
@@ -387,9 +392,9 @@ interface SummaryRow {
 }
 
 const summaryRows: SummaryRow[] = [
-  { plan: "Starter", students: "Up to 100", teachers: "Up to 3", monthly: "₹999", yearly: "₹9,999", perStudent: "~₹10", section: "institute", action: "get-started" },
-  { plan: "Plus", students: "Up to 200", teachers: "Up to 8", monthly: "₹1,999", yearly: "₹19,999", perStudent: "~₹10", section: "institute", highlight: true, action: "popular" },
-  { plan: "Pro", students: "Up to 500", teachers: "Up to 15", monthly: "₹2,999", yearly: "₹29,999", perStudent: "~₹6", section: "institute", action: "get-started" },
+  { plan: "Starter", students: "Up to 100", teachers: "Up to 5", monthly: "₹1,499", yearly: "₹14,990", perStudent: "~₹10/copy", section: "institute", action: "get-started" },
+  { plan: "Plus", students: "Up to 200", teachers: "Up to 10", monthly: "₹2,499", yearly: "₹24,990", perStudent: "~₹8/copy", section: "institute", highlight: true, action: "popular" },
+  { plan: "Pro", students: "Up to 500", teachers: "Up to 20", monthly: "₹3,499", yearly: "₹34,990", perStudent: "~₹7/copy", section: "institute", action: "get-started" },
   { plan: "College Starter", students: "Up to 1,000", teachers: "Unlimited", monthly: "₹4,999", yearly: "₹49,999", perStudent: "~₹5", section: "college", action: "contact" },
   { plan: "College Plus", students: "Up to 2,000", teachers: "Unlimited", monthly: "₹9,999", yearly: "₹79,999", perStudent: "~₹5", section: "college", highlight: true, action: "popular" },
   { plan: "Enterprise", students: "2,000+", teachers: "Unlimited", monthly: "Custom", yearly: "Custom", perStudent: "Custom", section: "college", action: "sales" },
@@ -583,11 +588,11 @@ export default function PricingPage() {
                   </div>
                 )}
 
-                {/* Per-student pill (institutes & colleges) */}
+                {/* Per-student / per-copy pill (institutes & colleges) */}
                 {plan.perStudent && !isSales && (
                   <div className="per-student-pill mt-1.5">
                     <UserCheck size={10} />
-                    {plan.perStudent}/month
+                    {plan.perStudent}/mo
                   </div>
                 )}
 
