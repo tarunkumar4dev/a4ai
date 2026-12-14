@@ -85,6 +85,7 @@ interface TeacherStudentsTabProps {
   userId?: string;
   userEmail?: string;
   onNavigateTab?: (tab: string) => void;
+  initialBatchId?: string | null;
 }
 
 /* ─── Component ──────────────────────────────────────────────────────────── */
@@ -92,6 +93,7 @@ export default function TeacherStudentsTab({
   userId,
   userEmail,
   onNavigateTab,
+  initialBatchId,
 }: TeacherStudentsTabProps) {
   const navigate = useNavigate();
 
@@ -106,7 +108,10 @@ export default function TeacherStudentsTab({
 
   // Filters & Controls
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedBatchId, setSelectedBatchId] = useState<string>("all");
+  const [selectedBatchId, setSelectedBatchId] = useState<string>(initialBatchId || "all");
+  useEffect(() => {
+    if (initialBatchId) setSelectedBatchId(initialBatchId);
+  }, [initialBatchId]);
   const [attendanceFilter, setAttendanceFilter] = useState<"all" | "good" | "warning">("all");
   const [sortBy, setSortBy] = useState<"name-asc" | "name-desc" | "roll-asc" | "roll-desc" | "att-desc" | "att-asc">("name-asc");
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");

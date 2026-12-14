@@ -9,6 +9,8 @@ import {
   organizeAssignmentQuestions,
 } from "@/lib/documentContract";
 
+import { normalizePdfFont, type PdfFontOption } from "@/lib/paperBranding";
+
 export interface TestQuestionData {
   id?: string;
   test_id?: string;
@@ -60,6 +62,14 @@ export interface TestPaperMeta {
   logoBase64?: string | null;
   watermarkText?: string | null;
   watermarkLogo?: boolean;
+  compact_layout?: boolean;
+  compactLayout?: boolean;
+  pdf_font?: PdfFontOption | string;
+  pdfFont?: PdfFontOption | string;
+}
+
+function resolveJsPdfFont(meta: TestPaperMeta): "helvetica" | "times" {
+  return normalizePdfFont(meta.pdfFont ?? meta.pdf_font) === "times_new_roman" ? "times" : "helvetica";
 }
 
 /**
@@ -114,7 +124,7 @@ function resolveMetaDocType(meta: TestPaperMeta): "test" | "assignment" {
   );
 }
 
-function drawJsPdfWatermarks(doc: any, meta: TestPaperMeta, pageWidth: number, pageHeight: number) {
+function drawJsPdfWatermarks(doc: any, meta: TestPaperMeta, pageWidth: number, pageHeight: number, jsFont: "helvetica" | "times" = "helvetica") {
   const totalPages = typeof doc.getNumberOfPages === "function" ? doc.getNumberOfPages() : 1;
   const wmText = String(meta.watermarkText || "").trim().slice(0, 60);
   const hasLogoWm = Boolean(meta.watermarkLogo && meta.logoBase64);
@@ -145,7 +155,7 @@ function drawJsPdfWatermarks(doc: any, meta: TestPaperMeta, pageWidth: number, p
         }
       }
       if (wmText) {
-        doc.setFont("helvetica", "bold");
+        doc.setFont(jsFont, "bold");
         doc.setFontSize(34);
         doc.setTextColor(148, 163, 184);
         doc.text(wmText, pageWidth / 2, pageHeight / 2 + 12, { align: "center", angle: 35 });
@@ -163,6 +173,7 @@ function renderJsPdfQuestionTable(
   contentWidth: number,
   curY: number,
   pageHeight: number,
+  jsFont: "helvetica" | "times" = "helvetica",
 ): number {
   if (!rawTable || typeof rawTable !== "object") return curY;
   const headers: string[] = Array.isArray(rawTable.headers) ? rawTable.headers.map(String) : [];
@@ -170,19 +181,20 @@ function renderJsPdfQuestionTable(
   const colCount = Math.max(headers.length, rows[0]?.length || 0);
   if (colCount === 0) return curY;
 
-  const colW = (contentWidth - 16) / colCount;
+  const colW = (contentWidth - (contentWidth < 120 ? 10 : 16)) / colCount;
+  const xOffset = contentWidth < 120 ? 8 : 12;
   const drawRow = (cells: string[], bold: boolean) => {
     if (curY > pageHeight - 24) {
       doc.addPage();
       curY = 20;
     }
-    doc.setFont("helvetica", bold ? "bold" : "normal");
-    doc.setFontSize(8.5);
+    doc.setFont(jsFont, bold ? "bold" : "normal");
+    doc.setFontSize(contentWidth < 120 ? 7.5 : 8.5);
     doc.setTextColor(30, 41, 59);
     cells.forEach((cell, idx) => {
-      const x = marginX + 12 + idx * colW;
+      const x = marginX + xOffset + idx * colW;
       doc.rect(x, curY - 4, colW, 6.5, "S");
-      doc.text(cleanTextForPdf(String(cell)).slice(0, 28), x + 1.5, curY);
+      doc.text(cleanTextForPdf(String(cell)).slice(0, contentWidth < 120 ? 18 : 28), x + 1.5, curY);
     });
     curY += 6.5;
   };
@@ -206,9 +218,13 @@ export async function generateTestPaperPdf(
 
   const pageWidth = 210;
   const pageHeight = 297;
-  const marginX = 16;
+  const isCompact = Boolean(meta.compactLayout ?? meta.compact_layout);
+  const jsFont = resolveJsPdfFont(meta);
+  const marginX = isCompact ? 11 : 16;
   const contentWidth = pageWidth - marginX * 2;
-  let curY = 16;
+  const colGutter = isCompact ? 6 : 0;
+  const colWidth = isCompact ? (contentWidth - colGutter) / 2 : contentWidth;
+  let curY = isCompact ? 12 : 16;
 
   const docType = resolveMetaDocType(meta);
   const organized = docType === "assignment" ? organizeAssignmentQuestions(questions) : null;
@@ -238,7 +254,7 @@ export async function generateTestPaperPdf(
 
     let headerOffset = curY + 7;
     if (cleanInst) {
-      doc.setFont("helvetica", "bold");
+      doc.setFont(jsFont, "bold");
       doc.setFontSize(13);
       doc.setTextColor(15, 23, 42);
       const instLines = doc.splitTextToSize(cleanInst.toUpperCase(), contentWidth - 36);
@@ -246,14 +262,14 @@ export async function generateTestPaperPdf(
       headerOffset += instLines.length * 5.2;
     }
 
-    doc.setFont("helvetica", "bold");
+    doc.setFont(jsFont, "bold");
     doc.setFontSize(13);
     doc.setTextColor(30, 58, 138);
     doc.text("ASSIGNMENT", pageWidth / 2, headerOffset, { align: "center" });
     headerOffset += 5.5;
 
     if (showSubtitle) {
-      doc.setFont("helvetica", "bold");
+      doc.setFont(jsFont, "bold");
       doc.setFontSize(10.5);
       doc.setTextColor(30, 41, 59);
       const subLines = doc.splitTextToSize(cleanTextForPdf(cleanTitle), contentWidth - 16);
@@ -267,7 +283,7 @@ export async function generateTestPaperPdf(
     doc.line(marginX, headerOffset, marginX + contentWidth, headerOffset);
     headerOffset += 5.5;
 
-    doc.setFont("helvetica", "normal");
+    doc.setFont(jsFont, "normal");
     doc.setFontSize(9);
     doc.setTextColor(51, 65, 85);
     const cleanClass = String(meta.class_grade || "10").replace(/^Class\s+/i, "").trim() || "10";
@@ -292,103 +308,9 @@ export async function generateTestPaperPdf(
     doc.setDrawColor(30, 41, 59);
     doc.setLineWidth(0.5);
     doc.rect(marginX, curY, contentWidth, headerOffset - curY);
-    curY = headerOffset + 8;
-
-    const groups = organized?.groups || [];
-    for (const grp of groups) {
-      if (cfg.showTypeSubheadings) {
-        if (curY > pageHeight - 40) {
-          doc.addPage();
-          curY = 20;
-        }
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(10.5);
-        doc.setTextColor(30, 41, 59);
-        doc.text(grp.label, marginX, curY);
-        curY += 6;
-      }
-
-      for (const { question: q, displayNumber: qNum } of grp.items) {
-        const subParts: any[] = Array.isArray((q as any).sub_parts)
-          ? (q as any).sub_parts
-          : Array.isArray((q as any).subParts)
-          ? (q as any).subParts
-          : [];
-        const minSpace = subParts.length > 0 ? 52 : 34;
-        if (curY > pageHeight - minSpace) {
-          doc.addPage();
-          curY = 20;
-        }
-
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(10);
-        doc.setTextColor(15, 23, 42);
-        doc.text(`Q${qNum}.`, marginX, curY);
-
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(9.5);
-        doc.setTextColor(30, 41, 59);
-        const rawText = cleanTextForPdf(q.text || q.question_text || q.questionText || "Question text not available.");
-        const qLines = doc.splitTextToSize(rawText, contentWidth - 14);
-        doc.text(qLines, marginX + 10, curY);
-        curY += qLines.length * 4.8 + 2;
-
-        if ((q as any).question_table) {
-          curY = renderJsPdfQuestionTable(doc, (q as any).question_table, marginX, contentWidth, curY, pageHeight);
-        }
-
-        const options = parseQuestionOptions(q.options);
-        if (options.length > 0) {
-          doc.setFontSize(9);
-          doc.setTextColor(51, 65, 85);
-          const labels = ["(a)", "(b)", "(c)", "(d)", "(e)"];
-          const maxOptLen = Math.max(...options.map((o) => o.length));
-          if (maxOptLen < 45 && options.length === 4) {
-            for (let oIdx = 0; oIdx < 4; oIdx += 2) {
-              if (curY > pageHeight - 25) { doc.addPage(); curY = 20; }
-              const opt1 = `${labels[oIdx]} ${cleanTextForPdf(options[oIdx])}`;
-              const opt2 = `${labels[oIdx + 1]} ${cleanTextForPdf(options[oIdx + 1])}`;
-              doc.text(doc.splitTextToSize(opt1, contentWidth / 2 - 8), marginX + 12, curY);
-              doc.text(doc.splitTextToSize(opt2, contentWidth / 2 - 8), marginX + contentWidth / 2 + 4, curY);
-              curY += 5;
-            }
-          } else {
-            options.forEach((opt, oIdx) => {
-              if (curY > pageHeight - 25) { doc.addPage(); curY = 20; }
-              const optText = `${labels[oIdx] || `(${oIdx + 1})`} ${cleanTextForPdf(opt)}`;
-              const optLines = doc.splitTextToSize(optText, contentWidth - 16);
-              doc.text(optLines, marginX + 12, curY);
-              curY += optLines.length * 4.5;
-            });
-          }
-        }
-
-        if (subParts.length > 0) {
-          subParts.forEach((sp, spIdx) => {
-            if (curY > pageHeight - 25) { doc.addPage(); curY = 20; }
-            const lbl = sp.label || `(${["i", "ii", "iii", "iv", "v"][spIdx] || spIdx + 1})`;
-            const spText = `${lbl} ${cleanTextForPdf(sp.text || "")}`;
-            const spLines = doc.splitTextToSize(spText, contentWidth - 16);
-            doc.setFontSize(9);
-            doc.setTextColor(30, 41, 59);
-            doc.text(spLines, marginX + 12, curY);
-            curY += spLines.length * 4.5 + 1;
-            const spOpts = parseQuestionOptions(sp.options);
-            if (spOpts.length > 0) {
-              spOpts.forEach((o, oi) => {
-                if (curY > pageHeight - 22) { doc.addPage(); curY = 20; }
-                doc.text(doc.splitTextToSize(`(${["a", "b", "c", "d"][oi] || oi + 1}) ${cleanTextForPdf(o)}`, contentWidth - 22), marginX + 18, curY);
-                curY += 4.3;
-              });
-            }
-          });
-        }
-
-        curY += 5;
-      }
-    }
+    curY = headerOffset + (isCompact ? 6 : 8);
   } else {
-    // ── Original Test Mode layout (unchanged) ──
+    // ── Original Test Mode header ──
     doc.setDrawColor(30, 41, 59);
     doc.setLineWidth(0.6);
     doc.rect(marginX, curY, contentWidth, 34);
@@ -401,7 +323,7 @@ export async function generateTestPaperPdf(
       } catch {}
     }
 
-    doc.setFont("helvetica", "bold");
+    doc.setFont(jsFont, "bold");
     doc.setFontSize(14);
     doc.setTextColor(15, 23, 42);
     const instName = meta.institute_name || "CENTRAL BOARD OF SECONDARY EDUCATION";
@@ -416,7 +338,7 @@ export async function generateTestPaperPdf(
     doc.line(marginX, curY + 18, marginX + contentWidth, curY + 18);
 
     doc.setFontSize(9);
-    doc.setFont("helvetica", "normal");
+    doc.setFont(jsFont, "normal");
     doc.setTextColor(51, 65, 85);
 
     const classText = `Class: ${meta.class_grade || "10"}`;
@@ -434,7 +356,7 @@ export async function generateTestPaperPdf(
     doc.text(`Teacher: ${meta.teacher_name || "Faculty In-Charge"}`, marginX + 110, curY + 30);
     doc.text("CBSE Pattern", marginX + contentWidth - 4, curY + 30, { align: "right" });
 
-    curY += 40;
+    curY += 38;
 
     // General Instructions
     doc.setFillColor(248, 250, 252);
@@ -442,93 +364,177 @@ export async function generateTestPaperPdf(
     doc.setDrawColor(226, 232, 240);
     doc.rect(marginX, curY, contentWidth, 14, "S");
 
-    doc.setFont("helvetica", "bold");
+    doc.setFont(jsFont, "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(30, 41, 59);
     doc.text("General Instructions:", marginX + 3, curY + 4.5);
 
-    doc.setFont("helvetica", "normal");
+    doc.setFont(jsFont, "normal");
     doc.setFontSize(8);
     doc.setTextColor(71, 85, 105);
     doc.text("1. All questions are compulsory. Read the questions carefully before attempting.", marginX + 3, curY + 8.5);
     doc.text("2. Marks allotted to each question are indicated against it. Adhere strictly to the word limits.", marginX + 3, curY + 12);
 
-    curY += 20;
+    curY += isCompact ? 18 : 22;
+  }
 
-    questions.forEach((q, idx) => {
-      const qNum = idx + 1;
-      const qMarks = q.marks || 1;
-      const marksLabel = `[${qMarks} Mark${qMarks > 1 ? "s" : ""}]`;
+  let currentCol = 0;
+  let colStartX = marginX;
+  let colTopY = curY;
+  const pageColTopY: Record<number, number> = { 1: curY };
 
-      if (curY > pageHeight - 35) {
-        doc.addPage();
-        curY = 20;
-      }
+  const advanceColumnOrPage = (neededMm: number) => {
+    const limitY = pageHeight - 16;
+    if (curY + neededMm <= limitY) return;
+    if (isCompact && currentCol === 0) {
+      currentCol = 1;
+      colStartX = marginX + colWidth + colGutter;
+      curY = colTopY;
+      return;
+    }
+    doc.addPage();
+    colTopY = isCompact ? 14 : 20;
+    pageColTopY[doc.getNumberOfPages()] = colTopY;
+    currentCol = 0;
+    colStartX = marginX;
+    curY = colTopY;
+  };
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(10);
-      doc.setTextColor(15, 23, 42);
-      doc.text(`Q${qNum}.`, marginX, curY);
+  const lineH = isCompact ? 4.2 : 4.8;
+  const stemOffset = isCompact ? 8 : 10;
+  const optIndent = isCompact ? 9 : 12;
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9);
+  const drawQuestionBlock = (q: TestQuestionData, qNum: number, showMarks: boolean) => {
+    const subParts: any[] = Array.isArray((q as any).sub_parts)
+      ? (q as any).sub_parts
+      : Array.isArray((q as any).subParts)
+      ? (q as any).subParts
+      : [];
+    const qMarks = q.marks || 1;
+    const marksLabel = `[${qMarks} Mark${qMarks > 1 ? "s" : ""}]`;
+    const rawText = cleanTextForPdf(q.text || q.question_text || q.questionText || "Question text not available.");
+    doc.setFont(jsFont, "normal");
+    doc.setFontSize(isCompact ? 9 : 9.5);
+    const stemRightReserve = showMarks ? (isCompact ? 18 : 25) : (isCompact ? 10 : 14);
+    const qLines = doc.splitTextToSize(rawText, colWidth - stemRightReserve);
+    const options = parseQuestionOptions(q.options);
+
+    let estH = qLines.length * lineH + 4;
+    if ((q as any).question_table?.rows?.length) {
+      estH += ((q as any).question_table.rows.length + 1) * 6.5 + 4;
+    }
+    if (options.length > 0) estH += options.length * 4.5;
+    if (subParts.length > 0) estH += subParts.length * 10;
+    advanceColumnOrPage(Math.min(estH, pageHeight - colTopY - 18));
+
+    doc.setFont(jsFont, "bold");
+    doc.setFontSize(isCompact ? 9.5 : 10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Q${qNum}.`, colStartX, curY);
+
+    if (showMarks) {
+      doc.setFont(jsFont, "bold");
+      doc.setFontSize(isCompact ? 8 : 9);
       doc.setTextColor(79, 70, 229);
-      doc.text(marksLabel, marginX + contentWidth, curY, { align: "right" });
+      doc.text(marksLabel, colStartX + colWidth, curY, { align: "right" });
+    }
 
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      doc.setTextColor(30, 41, 59);
+    doc.setFont(jsFont, "normal");
+    doc.setFontSize(isCompact ? 9 : 9.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text(qLines, colStartX + stemOffset, curY);
+    curY += qLines.length * lineH + 2;
 
-      const rawText = cleanTextForPdf(q.text || q.question_text || q.questionText || "Question text not available.");
-      const qLines = doc.splitTextToSize(rawText, contentWidth - 25);
-      doc.text(qLines, marginX + 10, curY);
+    if ((q as any).question_table) {
+      curY = renderJsPdfQuestionTable(doc, (q as any).question_table, colStartX, colWidth, curY, pageHeight, jsFont);
+    }
 
-      curY += qLines.length * 4.8 + 2;
+    if (options.length > 0) {
+      doc.setFont(jsFont, "normal");
+      doc.setFontSize(isCompact ? 8.5 : 9);
+      doc.setTextColor(51, 65, 85);
+      const labels = cfg.documentType === "assignment" ? ["(a)", "(b)", "(c)", "(d)", "(e)"] : ["(A)", "(B)", "(C)", "(D)", "(E)"];
+      const maxOptLen = Math.max(...options.map((o) => o.length));
+      if (!isCompact && maxOptLen < 45 && options.length === 4) {
+        for (let oIdx = 0; oIdx < 4; oIdx += 2) {
+          advanceColumnOrPage(6);
+          const opt1 = `${labels[oIdx]} ${cleanTextForPdf(options[oIdx])}`;
+          const opt2 = `${labels[oIdx + 1]} ${cleanTextForPdf(options[oIdx + 1])}`;
+          doc.text(doc.splitTextToSize(opt1, colWidth / 2 - 8), colStartX + optIndent, curY);
+          doc.text(doc.splitTextToSize(opt2, colWidth / 2 - 8), colStartX + colWidth / 2 + 4, curY);
+          curY += 5;
+        }
+      } else {
+        options.forEach((opt, oIdx) => {
+          const optText = `${labels[oIdx] || `(${oIdx + 1})`} ${cleanTextForPdf(opt)}`;
+          const optLines = doc.splitTextToSize(optText, colWidth - optIndent - 2);
+          advanceColumnOrPage(optLines.length * 4.3 + 1);
+          doc.text(optLines, colStartX + optIndent, curY);
+          curY += optLines.length * 4.3;
+        });
+      }
+    }
 
-      const options = parseQuestionOptions(q.options);
-      if (options.length > 0) {
-        doc.setFontSize(9);
-        doc.setTextColor(51, 65, 85);
-        const labels = ["(A)", "(B)", "(C)", "(D)", "(E)"];
-
-        const maxOptLen = Math.max(...options.map(o => o.length));
-        if (maxOptLen < 45 && options.length === 4) {
-          for (let oIdx = 0; oIdx < 4; oIdx += 2) {
-            if (curY > pageHeight - 25) {
-              doc.addPage();
-              curY = 20;
-            }
-            const opt1 = `${labels[oIdx]} ${cleanTextForPdf(options[oIdx])}`;
-            const opt2 = `${labels[oIdx + 1]} ${cleanTextForPdf(options[oIdx + 1])}`;
-            doc.text(doc.splitTextToSize(opt1, contentWidth / 2 - 8), marginX + 12, curY);
-            doc.text(doc.splitTextToSize(opt2, contentWidth / 2 - 8), marginX + contentWidth / 2 + 4, curY);
-            curY += 5;
-          }
-        } else {
-          options.forEach((opt, oIdx) => {
-            if (curY > pageHeight - 25) {
-              doc.addPage();
-              curY = 20;
-            }
-            const optText = `${labels[oIdx] || `(${oIdx + 1})`} ${cleanTextForPdf(opt)}`;
-            const optLines = doc.splitTextToSize(optText, contentWidth - 16);
-            doc.text(optLines, marginX + 12, curY);
-            curY += optLines.length * 4.5;
+    if (subParts.length > 0) {
+      subParts.forEach((sp, spIdx) => {
+        const lbl = sp.label || `(${["i", "ii", "iii", "iv", "v"][spIdx] || spIdx + 1})`;
+        const spText = `${lbl} ${cleanTextForPdf(sp.text || "")}`;
+        doc.setFont(jsFont, "normal");
+        doc.setFontSize(isCompact ? 8.5 : 9);
+        doc.setTextColor(30, 41, 59);
+        const spLines = doc.splitTextToSize(spText, colWidth - optIndent - 2);
+        advanceColumnOrPage(spLines.length * 4.3 + 2);
+        doc.text(spLines, colStartX + optIndent, curY);
+        curY += spLines.length * 4.3 + 1;
+        const spOpts = parseQuestionOptions(sp.options);
+        if (spOpts.length > 0) {
+          spOpts.forEach((o, oi) => {
+            const oLines = doc.splitTextToSize(`(${["a", "b", "c", "d"][oi] || oi + 1}) ${cleanTextForPdf(o)}`, colWidth - optIndent - 6);
+            advanceColumnOrPage(oLines.length * 4.1 + 1);
+            doc.text(oLines, colStartX + optIndent + 4, curY);
+            curY += oLines.length * 4.1;
           });
         }
-      }
+      });
+    }
 
-      curY += 5;
+    curY += isCompact ? 3.5 : 5;
+  };
+
+  if (cfg.documentType === "assignment") {
+    const groups = organized?.groups || [];
+    for (const grp of groups) {
+      if (cfg.showTypeSubheadings) {
+        advanceColumnOrPage(12);
+        doc.setFont(jsFont, "bold");
+        doc.setFontSize(isCompact ? 9.5 : 10.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(grp.label, colStartX, curY);
+        curY += 5.5;
+      }
+      for (const { question: q, displayNumber: qNum } of grp.items) {
+        drawQuestionBlock(q, qNum, false);
+      }
+    }
+  } else {
+    questions.forEach((q, idx) => {
+      drawQuestionBlock(q, idx + 1, true);
     });
   }
 
-  drawJsPdfWatermarks(doc, meta, pageWidth, pageHeight);
+  drawJsPdfWatermarks(doc, meta, pageWidth, pageHeight, jsFont);
 
-  // Footer for all pages
+  // Column divider & Footer for all pages
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
-    doc.setFont("helvetica", "normal");
+    if (isCompact) {
+      const dividerX = marginX + colWidth + colGutter / 2;
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.25);
+      doc.line(dividerX, pageColTopY[p] || 14, dividerX, pageHeight - 14);
+    }
+    doc.setFont(jsFont, "normal");
     doc.setFontSize(8);
     doc.setTextColor(148, 163, 184);
 
@@ -573,6 +579,7 @@ export async function generateAnswerKeyPdf(
   let curY = 18;
 
   const docType = resolveMetaDocType(meta);
+  const jsFont = resolveJsPdfFont(meta);
   const organized = docType === "assignment" ? organizeAssignmentQuestions(questions) : null;
   const cfg = getDocumentPresentationConfig(docType, organized ? organized.groups.length : 1);
   const orderedQuestions = organized ? organized.ordered : questions;
@@ -583,7 +590,7 @@ export async function generateAnswerKeyPdf(
   doc.setLineWidth(0.6);
   doc.rect(marginX, curY, contentWidth, 34, "S");
 
-  doc.setFont("helvetica", "bold");
+  doc.setFont(jsFont, "bold");
   doc.setFontSize(13);
   doc.setTextColor(20, 83, 45);
   doc.text(
@@ -609,7 +616,7 @@ export async function generateAnswerKeyPdf(
   doc.line(marginX, curY + 19, marginX + contentWidth, curY + 19);
 
   doc.setFontSize(9);
-  doc.setFont("helvetica", "normal");
+  doc.setFont(jsFont, "normal");
   doc.setTextColor(51, 65, 85);
   doc.text(
     cfg.showMarkingScheme
@@ -640,14 +647,14 @@ export async function generateAnswerKeyPdf(
       curY = 20;
     }
 
-    doc.setFont("helvetica", "bold");
+    doc.setFont(jsFont, "bold");
     doc.setFontSize(10);
     doc.setTextColor(15, 23, 42);
     doc.text(`Q${qNum}.`, marginX, curY);
 
     const qText = cleanTextForPdf(q.text || q.question_text || q.questionText || "");
     const qLines = doc.splitTextToSize(qText, contentWidth - 25);
-    doc.setFont("helvetica", "normal");
+    doc.setFont(jsFont, "normal");
     doc.setFontSize(9.5);
     doc.setTextColor(30, 41, 59);
     doc.text(qLines, marginX + 10, curY);
@@ -660,13 +667,13 @@ export async function generateAnswerKeyPdf(
     doc.setLineWidth(0.2);
     doc.rect(marginX + 10, curY, contentWidth - 10, 7, "S");
 
-    doc.setFont("helvetica", "bold");
+    doc.setFont(jsFont, "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(5, 150, 105);
     doc.text(`Correct Answer: ${cleanTextForPdf(correctAnswer)}`, marginX + 13, curY + 4.8);
 
     if (cfg.showMarkingScheme) {
-      doc.setFont("helvetica", "normal");
+      doc.setFont(jsFont, "normal");
       doc.setFontSize(8);
       doc.setTextColor(100, 116, 139);
       doc.text(`[Marks: ${qMarks}]`, marginX + contentWidth - 4, curY + 4.8, { align: "right" });
@@ -674,12 +681,12 @@ export async function generateAnswerKeyPdf(
 
     curY += 10;
 
-    doc.setFont("helvetica", "bold");
+    doc.setFont(jsFont, "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(71, 85, 105);
     doc.text("Explanation / Steps:", marginX + 10, curY);
 
-    doc.setFont("helvetica", "normal");
+    doc.setFont(jsFont, "normal");
     doc.setFontSize(8.5);
     doc.setTextColor(51, 65, 85);
     const expLines = doc.splitTextToSize(cleanTextForPdf(explanation), contentWidth - 20);
@@ -688,12 +695,12 @@ export async function generateAnswerKeyPdf(
     curY += expLines.length * 4.2 + 8;
   });
 
-  drawJsPdfWatermarks(doc, meta, pageWidth, pageHeight);
+  drawJsPdfWatermarks(doc, meta, pageWidth, pageHeight, jsFont);
 
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
-    doc.setFont("helvetica", "normal");
+    doc.setFont(jsFont, "normal");
     doc.setFontSize(8);
     doc.setTextColor(148, 163, 184);
 
@@ -775,6 +782,8 @@ async function backendExportBlob(test: TestPaperMeta, questions: TestQuestionDat
     ? `${apiBase}/v1/test-generator/export-answer-key`
     : `${apiBase}/v1/test-generator/export`;
   const docType = resolveMetaDocType(test);
+  const compactLayout = Boolean(test.compactLayout ?? test.compact_layout ?? false);
+  const pdfFont = normalizePdfFont(test.pdfFont ?? test.pdf_font);
   const payload = {
     examTitle: test.exam_title,
     board: test.board || "CBSE",
@@ -786,6 +795,10 @@ async function backendExportBlob(test: TestPaperMeta, questions: TestQuestionDat
     includeAnswers: isAnswerKey,
     includeExplanations: isAnswerKey,
     template: "modern",
+    compactLayout,
+    compact_layout: compactLayout,
+    pdfFont,
+    pdf_font: pdfFont,
     teacher_name: test.teacher_name || undefined,
     institute_name: test.institute_name || undefined,
     duration: docType === "assignment" ? undefined : (test.duration || "1.5 Hours"),
