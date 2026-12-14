@@ -17,7 +17,7 @@
 //   - Clean authentication flow with getUser()
 // ──────────────────────────────────────────────────────────────────────
 
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, lazy, Suspense } from "react";
 import AddManualQuestionModal, { ManualQuestion } from "./AddManualQuestionModal";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -26,6 +26,8 @@ import {
   Eye, EyeOff, BookOpen, Brain, Zap, Edit3, RotateCcw, Check,
   X, Download, FileText, Loader2, Save, Share2, Calendar, Plus,
 } from "lucide-react";
+
+const LazyPaperPreviewModal = lazy(() => import("./preview/PaperPreviewModal"));
 import MathText from "./MathText";
 import { api } from "@/lib/api";
 import type { GenerateTestResponse, GeneratedQuestion } from "@/lib/api";
@@ -39,12 +41,18 @@ import { backendUrl } from "@/lib/apiBase";
 import { acceptFix, afterTeacherEdit, applyVerdicts, paperShortfall, summarizeVerification } from "@/lib/paperQuality";
 import type { QuestionVerification } from "@/lib/paperQuality";
 import PaperBrandingControls from "./PaperBrandingControls";
+import PdfCustomisationControls from "./PdfCustomisationControls";
 import {
   buildExportFilename,
   normalizeDocumentType,
   organizeAssignmentQuestions,
 } from "@/lib/documentContract";
-import { loadBrandingPrefs, resolveActiveWatermark, saveBrandingPrefs } from "@/lib/paperBranding";
+import {
+  loadBrandingPrefs,
+  resolveActiveWatermark,
+  saveBrandingPrefs,
+  type PdfFontOption,
+} from "@/lib/paperBranding";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -861,11 +869,14 @@ async function downloadFile(
   institute?: InstituteDetails,   // v14: institute-paper meta
   templateTier?: "standard" | "premium",
   watermark?: { watermarkText?: string; watermarkLogo?: boolean },
+  pdfOptions?: { compactLayout?: boolean; pdfFont?: PdfFontOption },
 ) {
   // v14: trim helper — send null (not empty string) so the backend uses its
   // own fallbacks ("______" / exam title) instead of rendering blanks.
   const clean = (s?: string) => (s && s.trim() ? s.trim() : null);
   const docType = normalizeDocumentType(meta.documentType);
+  const compactLayout = Boolean(pdfOptions?.compactLayout);
+  const pdfFont: PdfFontOption = pdfOptions?.pdfFont || "arial";
 
   const payload = {
     examTitle: meta.examTitle,
@@ -884,6 +895,10 @@ async function downloadFile(
     logoBase64: logoBase64 || null,
     watermarkText: watermark?.watermarkText || null,
     watermarkLogo: Boolean(watermark?.watermarkLogo && logoBase64),
+    compactLayout,
+    compact_layout: compactLayout,
+    pdfFont,
+    pdf_font: pdfFont,
 
     // v14: institute-paper meta.
     teacher_name: clean(institute?.teacherName),
@@ -963,6 +978,9 @@ const GeneratedTestView = ({
   const [wmEnabled, setWmEnabled] = useState<boolean>(propWatermarkEnabled ?? storedPrefs.watermarkEnabled);
   const [wmText, setWmText] = useState<string>(propWatermarkText ?? storedPrefs.watermarkText ?? "");
   const [wmLogo, setWmLogo] = useState<boolean>(propWatermarkLogo ?? storedPrefs.watermarkLogo ?? true);
+  const [compactLayout, setCompactLayout] = useState<boolean>(storedPrefs.compactLayout);
+  const [pdfFont, setPdfFont] = useState<PdfFontOption>(storedPrefs.pdfFont);
+  const [showPdfPreview, setShowPdfPreview] = useState(false);
   const activeLogo = brandingLogo || propLogoBase64 || null;
 
   // v14: institute-paper details (now available across all templates for Assignments & Tests)
@@ -1325,6 +1343,7 @@ const GeneratedTestView = ({
         institute,
         undefined,
         { watermarkText: wm.watermarkText, watermarkLogo: wm.watermarkLogo },
+        { compactLayout, pdfFont },
       );
       toast.success("Download started!");
     } catch (err) {
@@ -1501,6 +1520,22 @@ const GeneratedTestView = ({
                 style={{ WebkitTapHighlightColor: "transparent", touchAction: "manipulation" }}
               />
 
+              {/* High-performance PDF Preview */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeQuestions.length === 0) {
+                    toast.warning("Please approve at least one question before previewing");
+                    return;
+                  }
+                  setShowPdfPreview(true);
+                }}
+                className={`${actionBtnBase} border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 active:bg-indigo-200`}
+                style={{ WebkitTapHighlightColor: "transparent", touchAction: "manipulation" }}
+              >
+                <Eye size={14} /> Preview PDF
+              </button>
+
               {/* Download Menu — spans full width on mobile */}
               <div className="relative col-span-2 lg:col-span-1">
                 <button
@@ -1543,6 +1578,24 @@ const GeneratedTestView = ({
                             </button>
                           ))}
                         </div>
+                      </div>
+
+                      {/* PDF Layout & Font Settings */}
+                      <div className="px-3 py-2 mb-1 border-b border-gray-100">
+                        <PdfCustomisationControls
+                          compact
+                          instanceId="export-menu"
+                          compactLayout={compactLayout}
+                          onCompactLayoutChange={(val) => {
+                            setCompactLayout(val);
+                            saveBrandingPrefs({ compactLayout: val });
+                          }}
+                          pdfFont={pdfFont}
+                          onPdfFontChange={(val) => {
+                            setPdfFont(val);
+                            saveBrandingPrefs({ pdfFont: val });
+                          }}
+                        />
                       </div>
 
                       {/* Branding, Institute/Teacher Identity & Watermark (works across all templates) */}
@@ -1815,6 +1868,56 @@ const GeneratedTestView = ({
           />
         )}
       </AnimatePresence>
+
+      {/* Lazy High-Performance Paper Preview */}
+      {showPdfPreview && (
+        <Suspense fallback={null}>
+          <LazyPaperPreviewModal
+            isOpen={showPdfPreview}
+            onClose={() => setShowPdfPreview(false)}
+            paper={{
+              id: result.testId,
+              examTitle: result.examTitle,
+              board: result.meta?.board || "CBSE",
+              classGrade: result.meta?.classGrade || "Class 10",
+              subject: result.meta?.subject || "Science",
+              paperDate,
+              documentType: docType,
+              template: selectedTemplate,
+              teacherName: institute.teacherName || null,
+              instituteName: institute.instituteName || null,
+              duration: docType === "assignment" ? null : (institute.duration || null),
+              topic: institute.topic || null,
+              logoBase64: activeLogo,
+              watermarkText: resolveActiveWatermark({
+                watermarkEnabled: wmEnabled,
+                watermarkText: wmText,
+                watermarkLogo: wmLogo,
+                logoBase64: activeLogo || "",
+                instituteName: institute.instituteName,
+              }).watermarkText,
+              watermarkLogo: resolveActiveWatermark({
+                watermarkEnabled: wmEnabled,
+                watermarkText: wmText,
+                watermarkLogo: wmLogo,
+                logoBase64: activeLogo || "",
+                instituteName: institute.instituteName,
+              }).watermarkLogo,
+              compactLayout,
+              pdfFont,
+              questions: activeQuestions,
+            }}
+            onCompactLayoutChange={(val) => {
+              setCompactLayout(val);
+              saveBrandingPrefs({ compactLayout: val });
+            }}
+            onPdfFontChange={(val) => {
+              setPdfFont(val);
+              saveBrandingPrefs({ pdfFont: val });
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
 };

@@ -20,8 +20,8 @@ const EVERYTHING: readonly InstituteResource[] = [
 
 /** What each dashboard mutation changes in the DB (incl. FK side effects), so only that is fetched again. */
 export const INVALIDATES = {
-  addBatch: ["batches", "subjects"],        // may also insert the batch's subject
-  deleteBatch: ["batches"],                 // soft delete (is_active=false); students keep batch_id
+  addBatch: ["batches", "subjects", "studentCounts"],        // may also insert the batch's subject
+  deleteBatch: ["batches", "studentCounts"],                 // soft delete (is_active=false); students keep batch_id
   addStudent: ["students", "studentCounts", "studentBatches"],     // the sync trigger (33) mirrors batch_id
   removeStudent: ["students", "studentCounts", "studentBatches"],  // memberships cascade
   bulkUpload: ["students", "studentCounts", "studentBatches"], // also creates access codes (embedded in the students query)
@@ -104,6 +104,33 @@ export async function fetchBatches(id: string) {
     .eq("institute_id", id).eq("is_active", true).order("created_at", { ascending: false });
   if (error) throw error;
   return data || [];
+}
+
+/** Lightweight top-N recent students for Overview card (avoids full 1000-row student fetch). */
+export async function fetchLatestStudents(id: string, limit = 6) {
+  const { data, error } = await supabase.from("students")
+    .select("id, name, roll_no, class_level, batch_id, batches!batch_id(name)")
+    .eq("institute_id", id).eq("is_active", true)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data || []).map((s: any) => ({ ...s, batch_name: s.batches?.name || "Unassigned" }));
+}
+
+/** Server-aggregated active student counts per batch; returns null if migration 40 RPC is absent. */
+export async function fetchBatchCountsSummary(batchIds: string[]): Promise<Record<string, number> | null> {
+  if (batchIds.length === 0) return {};
+  try {
+    const { data, error } = await supabase.rpc("get_batch_student_counts", { p_batch_ids: batchIds });
+    if (error || !Array.isArray(data)) return null;
+    const map: Record<string, number> = {};
+    data.forEach((row: any) => {
+      if (row?.batch_id) map[String(row.batch_id)] = Number(row.student_count || 0);
+    });
+    return map;
+  } catch {
+    return null;
+  }
 }
 
 /** PostgREST returns at most max_rows (1000 on Supabase) per request → read page by page until the count is reached. */

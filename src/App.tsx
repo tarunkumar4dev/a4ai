@@ -30,8 +30,8 @@ import { MotionConfig } from "framer-motion";
 const HODDashboardPage = lazy(() => import("@/pages/hod/HODDashboardPage")); // pulls xlsx; keep it out of the main bundle
 import ProtectedRoute from "@/components/ProtectedRoute";
 import NetworkBanner from "@/components/NetworkBanner";
-import AskA4aiLauncher from "@/components/agent/AskA4aiLauncher";
-import OfflineSyncManager from "@/components/OfflineSyncManager";
+const AskA4aiLauncher = lazy(() => import("@/components/agent/AskA4aiLauncher"));
+const OfflineSyncManager = lazy(() => import("@/components/OfflineSyncManager"));
 import RouteErrorBoundary from "@/components/routing/RouteErrorBoundary";
 import { countItems } from "@/lib/offline/secureQueue";
 
@@ -94,6 +94,7 @@ const QuizPage = lazy(() => import("./pages/Quiz"));
 const PracticeHome = lazy(() => import("./pages/practice/PracticeHome"));
 const PracticeSession = lazy(() => import("./pages/practice/PracticeSession"));
 const PYQAdminPage = lazy(() => import("./pages/admin/PYQAdminPage"));
+const AnswerKeyAdminPage = lazy(() => import("./pages/admin/AnswerKeyAdminPage"));
 
 /* ---------- Students / Notes / Settings ---------- */
 const StudentsPage = lazy(() => import("./pages/StudentsPage"));
@@ -321,11 +322,15 @@ const App = () => {
               <Toaster />
               <Sonner position="top-right" expand={false} richColors closeButton />
               <NetworkBanner />
-              <OfflineSyncManager />
+              <Suspense fallback={null}>
+                <OfflineSyncManager />
+              </Suspense>
 
               <div className="min-h-screen bg-white text-gray-900 dark:bg-gray-950 dark:text-gray-100 transition-colors">
                 <BrowserRouter>
-                  <AskA4aiLauncher />
+                  <Suspense fallback={null}>
+                    <AskA4aiLauncher />
+                  </Suspense>
                   <ScrollToTop />
                   <RouteErrorBoundary>
                   <Suspense fallback={<LoadingScreen />}>
@@ -476,6 +481,7 @@ const App = () => {
                       <Route path="/practice/zone" element={<Navigate to="/practice" replace />} />
                       <Route path="/practice/pyq-session" element={<Navigate to="/practice" replace />} />
                       <Route path="/admin/pyq" element={<RoleRoute allow={['admin']}><PYQAdminPage /></RoleRoute>} />
+                      <Route path="/admin/answer-keys" element={<RoleRoute allow={['admin']}><AnswerKeyAdminPage /></RoleRoute>} />
 
                       <Route path="/dashboard/practice" element={<Navigate to="/practice" replace />} />
                       <Route path="/practice/chemistry" element={<Navigate to="/practice?class=10&subject=Science" replace />} />
@@ -503,6 +509,7 @@ const App = () => {
                       <Route path="/contests/join" element={<Navigate to="/contests?join=1" replace />} />
                       <Route path="/contests/live/:contestId" element={<PrivateRoute><ContestLivePage /></PrivateRoute>} />
                       <Route path="/contests/leaderboard" element={<PrivateRoute><LeaderboardRoute /></PrivateRoute>} />
+                      <Route path="/leaderboard" element={<PrivateRoute><LeaderboardPage /></PrivateRoute>} />
                       <Route path="/contests/preview/:contestId" element={<PrivateRoute><ContestPreviewPage /></PrivateRoute>} />
                       <Route path="/contest/:shortCode" element={<PrivateRoute><ContestPage /></PrivateRoute>} />
                       <Route path="/mega-contest/:contestId" element={<PrivateRoute><MegaContestLivePage /></PrivateRoute>} />

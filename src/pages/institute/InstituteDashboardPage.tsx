@@ -23,7 +23,7 @@ import { customStyles, Icons } from "@/pages/institute/dashboardTheme";
 import { LazySection, SectionSkeleton } from "@/components/LazySection";
 import {
   instKey, resolveKey, invalidateInstitute, type InstituteMutation, resolveInstitute, fetchMeta, fetchTeachers,
-  fetchBatches, fetchStudents, fetchStudentCounts, fetchDepartments, fetchSections, fetchSubjects, fetchTeaching,
+  fetchBatches, fetchStudents, fetchLatestStudents, fetchBatchCountsSummary, fetchStudentCounts, fetchDepartments, fetchSections, fetchSubjects, fetchTeaching,
   fetchProctors, fetchBranding, fetchStudentBatches,
 } from "@/pages/institute/instituteQueries";
 import { membershipMap, studentMatchesFilter } from "@/lib/studentUpload/batchAssign";
@@ -205,20 +205,68 @@ export default function InstituteDashboardPage() {
   const metaQ = useQuery({ queryKey: k("meta"), queryFn: () => fetchMeta(instId!), ...live });
   const teachersQ = useQuery({ queryKey: k("teachers"), queryFn: () => fetchTeachers(instId!), ...live });
   const batchesQ = useQuery({ queryKey: k("batches"), queryFn: () => fetchBatches(instId!), ...live });
-  const studentsQ = useQuery({ queryKey: k("students"), queryFn: () => fetchStudents(instId!), ...live });
+  const batchIdsList = useMemo(() => (batchesQ.data || []).map((b: any) => b.id), [batchesQ.data]);
+  const batchCountsSummaryQ = useQuery({
+    queryKey: [...k("studentCounts"), "batch-summary", batchIdsList.join(",")],
+    queryFn: () => fetchBatchCountsSummary(batchIdsList),
+    enabled: !!instId && batchesQ.isSuccess,
+    refetchOnWindowFocus: true,
+  });
+  const latestStudentsQ = useQuery({
+    queryKey: [...k("students"), "latest"],
+    queryFn: () => fetchLatestStudents(instId!, 6),
+    enabled: !!instId,
+    refetchOnWindowFocus: true,
+  });
   const countsQ = useQuery({ queryKey: k("studentCounts"), queryFn: () => fetchStudentCounts(instId!), ...live });
   const deptsQ = useQuery({ queryKey: k("departments"), queryFn: () => fetchDepartments(instId!), ...live });
   const sectionsQ = useQuery({ queryKey: k("sections"), queryFn: () => fetchSections(instId!), ...live });
   const subjectsQ = useQuery({ queryKey: k("subjects"), queryFn: () => fetchSubjects(instId!), ...live });
   const teachingQ = useQuery({ queryKey: k("teaching"), queryFn: () => fetchTeaching(instId!), ...live });
   const proctorsQ = useQuery({ queryKey: k("proctors"), queryFn: () => fetchProctors(instId!), ...live });
-  const studentBatchesQ = useQuery({ queryKey: k("studentBatches"), queryFn: () => fetchStudentBatches(instId!), ...live });
   const brandingQ = useQuery({ queryKey: k("branding"), queryFn: () => fetchBranding(instId!), enabled: !!instId, staleTime: Infinity });
+
+  const [showAddBatch, setShowAddBatch] = useState(false);
+  const [showAddStudent, setShowAddStudent] = useState(false);
+  const [showAddDept, setShowAddDept] = useState(false);
+  const [showAddSection, setShowAddSection] = useState(false);
+  const [showBulkUpload, setShowBulkUpload] = useState(false);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(() => new Set());
+  const [assignStudentIds, setAssignStudentIds] = useState<string[] | null>(null);
+  const [editStudentId, setEditStudentId] = useState<string | null>(null);
+  const [batchMembersId, setBatchMembersId] = useState<string | null>(null);
+  const [visibleBatchCount, setVisibleBatchCount] = useState(18);
+  useEffect(() => {
+    setVisibleBatchCount(18);
+  }, [deptFilter, sectionFilter]);
+
+  const needFullRoster =
+    activeTab === "students" ||
+    activeTab === "classes" ||
+    activeTab === "departments" ||
+    showAddStudent ||
+    showBulkUpload ||
+    Boolean(batchMembersId || assignStudentIds || editStudentId) ||
+    (batchCountsSummaryQ.isFetched && batchCountsSummaryQ.data === null);
+
+  const studentsQ = useQuery({
+    queryKey: k("students"),
+    queryFn: () => fetchStudents(instId!),
+    enabled: !!instId && needFullRoster,
+    refetchOnWindowFocus: true,
+  });
+  const studentBatchesQ = useQuery({
+    queryKey: k("studentBatches"),
+    queryFn: () => fetchStudentBatches(instId!),
+    enabled: !!instId && needFullRoster,
+    refetchOnWindowFocus: true,
+  });
 
   const institute = (metaQ.data as Institute | undefined) ?? null;
   const teachers = (teachersQ.data as Teacher[] | undefined) ?? NO_TEACHERS;
   const batches = (batchesQ.data as Batch[] | undefined) ?? NO_BATCHES;
   const students = (studentsQ.data as Student[] | undefined) ?? NO_STUDENTS;
+  const latestStudents = (latestStudentsQ.data as Student[] | undefined) ?? NO_STUDENTS;
   // student → batch ids (student_batches, migration 33; falls back to batch_id + lab_batch_id until it is run)
   const memberships = useMemo(() => membershipMap(studentBatchesQ.data, students), [studentBatchesQ.data, students]);
   const multiBatchReady = studentBatchesQ.data != null;
@@ -241,22 +289,12 @@ export default function InstituteDashboardPage() {
     return { proctorOfSection: bySection, sectionsOfProctor: byMember };
   }, [proctorsQ.data]);
 
-  const coreQs = [metaQ, teachersQ, batchesQ, studentsQ, deptsQ, sectionsQ, subjectsQ, teachingQ, proctorsQ];
+  const coreQs = [metaQ, teachersQ, batchesQ, deptsQ, sectionsQ, subjectsQ, teachingQ, proctorsQ];
   // Full-page spinner only for the first load; a refetch after a mutation keeps the current data on screen
   const loading = !!userId && (resolveQ.isPending || (!!instId && coreQs.some(q => q.isPending)));
   const instLoadError = resolveQ.error || metaQ.error;
   const [creatingInstitute, setCreatingInstitute] = useState(false);
   const [newInstituteName, setNewInstituteName] = useState("");
-
-  const [showAddBatch, setShowAddBatch] = useState(false);
-  const [showAddStudent, setShowAddStudent] = useState(false);
-  const [showAddDept, setShowAddDept] = useState(false);
-  const [showAddSection, setShowAddSection] = useState(false);
-  const [showBulkUpload, setShowBulkUpload] = useState(false);
-  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(() => new Set());
-  const [assignStudentIds, setAssignStudentIds] = useState<string[] | null>(null);
-  const [editStudentId, setEditStudentId] = useState<string | null>(null);
-  const [batchMembersId, setBatchMembersId] = useState<string | null>(null);
   // Class-teacher (proctor) modal: memberId = institute_members.id, which is what assign_proctor wants.
   const [assignProctorFor, setAssignProctorFor] = useState<{ memberId: string; userId: string; teacherName: string; deptId: string | null } | null>(null);
   const [proctorBusy, setProctorBusy] = useState(false);
@@ -838,12 +876,19 @@ export default function InstituteDashboardPage() {
     });
   }, [students]);
 
-  // students per batch (all memberships: main, lab and extra batches)
+  // students per batch (prefer full memberships when fetched, else lightweight RPC summary)
   const batchCounts = useMemo(() => {
     const m = new Map<string, number>();
-    for (const s of students) for (const bid of memberships.get(s.id) ?? []) m.set(bid, (m.get(bid) ?? 0) + 1);
+    if (studentsQ.isSuccess) {
+      for (const s of students) for (const bid of memberships.get(s.id) ?? []) m.set(bid, (m.get(bid) ?? 0) + 1);
+      return m;
+    }
+    const summary = batchCountsSummaryQ.data;
+    if (summary) {
+      for (const [bid, count] of Object.entries(summary)) m.set(bid, count);
+    }
     return m;
-  }, [students, memberships]);
+  }, [studentsQ.isSuccess, students, memberships, batchCountsSummaryQ.data]);
 
   // members via student_batches (main + lab + extra batches) — students.batch_id alone misses extra-batch members
   const batchChart = useMemo(() =>
@@ -1276,7 +1321,7 @@ export default function InstituteDashboardPage() {
                   {totalStudents > 6 && <button onClick={() => setActiveTab("students")} className="text-[11px] font-bold text-[#FF7043] hover:underline">View All →</button>}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {students.length > 0 ? students.slice(0, 6).map(student => (
+                  {(students.length > 0 ? students : latestStudents).length > 0 ? (students.length > 0 ? students : latestStudents).slice(0, 6).map(student => (
                     <div key={student.id} onClick={() => navigate(`/institute/students/${student.id}`)} className="bg-white rounded-2xl p-3 sm:p-3.5 flex items-center justify-between card-shadow border border-slate-50 anim-row cursor-pointer hover:border-[#FF7043]/30 hover:shadow-md transition-all">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#FFF5F2] text-[#FF7043] flex items-center justify-center font-bold text-sm shrink-0">{getInitials(student.name)}</div>
@@ -1576,7 +1621,13 @@ export default function InstituteDashboardPage() {
                 )}
               </div>
 
-              {filteredStudents.length === 0 ? (
+              {studentsQ.isPending && students.length === 0 ? (
+                <div className="space-y-3" aria-label="Loading students">
+                  {[1, 2, 3, 4].map(i => (
+                    <div key={i} className="h-20 bg-white rounded-2xl card-shadow border border-slate-50 animate-pulse" />
+                  ))}
+                </div>
+              ) : filteredStudents.length === 0 ? (
                 <div className="bg-white rounded-2xl p-12 text-center card-shadow border border-slate-50">
                   <div className="w-12 h-12 rounded-full bg-[#FFF5F2] text-[#FF7043] flex items-center justify-center mx-auto mb-3"><Icons.User /></div>
                   <p className="text-sm text-slate-500 font-medium">{students.length === 0 ? "No students enrolled yet." : "No students match those filters."}</p>
@@ -1688,38 +1739,51 @@ export default function InstituteDashboardPage() {
                   {batches.length === 0 && <button onClick={() => setShowAddBatch(true)} className="btn-orange px-6 py-2.5 rounded-xl text-[13px] mx-auto">Create Batch</button>}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {filteredBatches.map(b => {
-                    const count = batchCounts.get(b.id) ?? 0;
-                    const c = batchSubjectColor(b);
-                    return (
-                      <div key={b.id} data-testid="batch-card" onClick={() => setBatchMembersId(b.id)} onPointerEnter={loadBatchStudents}
-                        style={subjectVars(c)}
-                        className="bg-white rounded-2xl p-5 pt-6 card-shadow card-hover border border-slate-50 relative group anim-row overflow-hidden cursor-pointer flex flex-col">
-                        <div aria-hidden className="subj-accent absolute top-0 left-0 right-0 h-1.5" />
-                        <div className="absolute top-3 right-3 flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
-                          <button onClick={e => { e.stopPropagation(); deleteBatch(b.id); }} title="Delete batch" aria-label={`Delete batch ${b.name}`} className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors"><Icons.Trash /></button>
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {filteredBatches.slice(0, visibleBatchCount).map(b => {
+                      const count = batchCounts.get(b.id) ?? 0;
+                      const c = batchSubjectColor(b);
+                      return (
+                        <div key={b.id} data-testid="batch-card" onClick={() => setBatchMembersId(b.id)} onPointerEnter={loadBatchStudents}
+                          style={subjectVars(c)}
+                          className="min-h-[188px] bg-white rounded-2xl p-5 pt-6 card-shadow card-hover border border-slate-50 relative group anim-row overflow-hidden cursor-pointer flex flex-col">
+                          <div aria-hidden className="subj-accent absolute top-0 left-0 right-0 h-1.5" />
+                          <div className="absolute top-3 right-3 flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
+                            <button onClick={e => { e.stopPropagation(); deleteBatch(b.id); }} title="Delete batch" aria-label={`Delete batch ${b.name}`} className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors"><Icons.Trash /></button>
+                          </div>
+                          <div className="subj-tile w-11 h-11 rounded-xl flex items-center justify-center mb-3 font-black text-[12px] tracking-wide" aria-hidden>
+                            {c.short || <Icons.Layers />}
+                          </div>
+                          <h4 className="text-[14px] font-bold text-slate-800 pr-8">{b.name}</h4>
+                          <p className="text-[12px] font-medium text-slate-400 mb-3">
+                            {b.class_level ? `Class ${b.class_level}` : "No class set"}
+                            {c.label ? ` · ${c.label}` : b.subject ? ` · ${b.subject}` : ""}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5 mb-3">
+                            <span className="subj-chip text-[10px] font-bold px-2.5 py-1 rounded-full">{count} student{count !== 1 ? "s" : ""}</span>
+                            {b.department_id && <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-teal-50 text-teal-600">{deptName(b.department_id)}</span>}
+                            {b.section_id && <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-cyan-50 text-cyan-600">{sectionName(b.section_id)}</span>}
+                          </div>
+                          <button onClick={e => { e.stopPropagation(); setBatchMembersId(b.id); }} onFocus={loadBatchStudents}
+                            className="mt-auto self-start text-[12px] font-bold text-[#FF7043] hover:underline">
+                            View / edit students →
+                          </button>
                         </div>
-                        <div className="subj-tile w-11 h-11 rounded-xl flex items-center justify-center mb-3 font-black text-[12px] tracking-wide" aria-hidden>
-                          {c.short || <Icons.Layers />}
-                        </div>
-                        <h4 className="text-[14px] font-bold text-slate-800 pr-8">{b.name}</h4>
-                        <p className="text-[12px] font-medium text-slate-400 mb-3">
-                          {b.class_level ? `Class ${b.class_level}` : "No class set"}
-                          {c.label ? ` · ${c.label}` : b.subject ? ` · ${b.subject}` : ""}
-                        </p>
-                        <div className="flex flex-wrap gap-1.5 mb-3">
-                          <span className="subj-chip text-[10px] font-bold px-2.5 py-1 rounded-full">{count} student{count !== 1 ? "s" : ""}</span>
-                          {b.department_id && <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-teal-50 text-teal-600">{deptName(b.department_id)}</span>}
-                          {b.section_id && <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-cyan-50 text-cyan-600">{sectionName(b.section_id)}</span>}
-                        </div>
-                        <button onClick={e => { e.stopPropagation(); setBatchMembersId(b.id); }} onFocus={loadBatchStudents}
-                          className="mt-auto self-start text-[12px] font-bold text-[#FF7043] hover:underline">
-                          View / edit students →
-                        </button>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+                  {filteredBatches.length > visibleBatchCount && (
+                    <div className="flex justify-center pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleBatchCount(c => c + 18)}
+                        className="px-5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 shadow-xs"
+                      >
+                        Show more batches ({filteredBatches.length - visibleBatchCount} remaining)
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

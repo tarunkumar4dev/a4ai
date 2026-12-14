@@ -1,5 +1,6 @@
 // src/pages/admin/PYQAdminPage.tsx
-import { useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,15 +21,21 @@ import {
   Search,
   Save,
   Copy,
-  Eye
+  Eye,
+  KeyRound,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+
+const AnswerKeyImportPanel = lazy(() => import('./AnswerKeyImportPanel'));
 
 // Mock database using localStorage
 const MOCK_DATABASE_KEY = 'pyq_questions_mock_db';
 
 export default function PYQAdminPage() {
   const { toast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab') === 'answer-keys' ? 'answer-keys' : 'add';
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [questions, setQuestions] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -403,8 +410,18 @@ export default function PYQAdminPage() {
           </div>
         </div>
 
-        <Tabs defaultValue="add" className="space-y-6">
-          <TabsList className="grid grid-cols-2 md:grid-cols-4">
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => {
+            setActiveTab(next);
+            const p = new URLSearchParams(searchParams);
+            if (next === 'add') p.delete('tab');
+            else p.set('tab', next);
+            setSearchParams(p, { replace: true });
+          }}
+          className="space-y-6"
+        >
+          <TabsList className="grid grid-cols-2 md:grid-cols-5">
             <TabsTrigger value="add" id="add-question-tab">
               <PlusCircle className="h-4 w-4 mr-2" />
               Add Question
@@ -420,6 +437,10 @@ export default function PYQAdminPage() {
             <TabsTrigger value="stats">
               <BarChart3 className="h-4 w-4 mr-2" />
               Statistics
+            </TabsTrigger>
+            <TabsTrigger value="answer-keys" id="answer-keys-tab">
+              <KeyRound className="h-4 w-4 mr-2" />
+              NCERT Answer Keys
             </TabsTrigger>
           </TabsList>
 
@@ -1017,6 +1038,12 @@ export default function PYQAdminPage() {
                 </div>
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="answer-keys">
+            <Suspense fallback={<div className="py-12 text-center text-sm text-gray-600">Loading NCERT Answer-Key Importer…</div>}>
+              <AnswerKeyImportPanel />
+            </Suspense>
           </TabsContent>
         </Tabs>
       </div>
