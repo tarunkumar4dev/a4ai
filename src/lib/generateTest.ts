@@ -13,6 +13,7 @@ export type PaperRow = {
   status: string | null;
   total_questions: number | null;
   total_marks: number | null;
+  request_payload?: Record<string, unknown> | null;
 };
 
 export async function fetchRecentPapers(limit = 20): Promise<PaperRow[]> {
@@ -25,7 +26,7 @@ export async function fetchRecentPapers(limit = 20): Promise<PaperRow[]> {
 
   const { data, error } = await supabase
     .from("tests")
-    .select("id,created_at,exam_title,subject,board,class_grade,status,total_questions,total_marks")
+    .select("id,created_at,exam_title,subject,board,class_grade,status,total_questions,total_marks,request_payload")
     .eq("teacher_id", user.id)
     .eq("status", "saved")
     .order("created_at", { ascending: false })

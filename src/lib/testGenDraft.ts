@@ -7,7 +7,7 @@
 //             doesn't keep them.
 // Pure parts are unit-tested in testGenDraft.test.ts.
 import { z } from "zod";
-import { simpleRowSchema } from "@/lib/schema";
+import { simpleRowSchema, documentTypeEnum, selectableQuestionTypeEnum } from "@/lib/schema";
 
 const PREFIX = "a4ai.testgen.draft.";
 const VERSION = 1;
@@ -24,10 +24,17 @@ const FIELDS = {
   classGrade: z.string().min(1).max(50),
   subject: z.string().min(1).max(80),
   mode: z.string().min(1).max(30),
+  documentType: documentTypeEnum,
+  instituteName: z.string().max(120),
+  teacherName: z.string().max(80),
+  questionTypes: z.array(selectableQuestionTypeEnum).max(10),
+  questionTypeCounts: z.record(z.string(), z.number().int().min(0).max(100)),
   simpleData: z.array(draftRow).min(1).max(30),
   useNCERT: z.boolean(),
   ncertChapters: z.array(z.string().max(300)).max(100),
   enableWatermark: z.boolean(),
+  watermarkText: z.string().max(60),
+  watermarkLogo: z.boolean(),
   shuffleQuestions: z.boolean(),
 } as const;
 

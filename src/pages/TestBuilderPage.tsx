@@ -38,8 +38,7 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import "katex/dist/katex.min.css";
-import { InlineMath, BlockMath } from "react-katex";
+import MathText from "@/components/MathText";
 import { supabase } from "@/lib/supabaseClient";
 import { isoDate } from "@/lib/localDate";
 import { generateTestPaperPdf, generateAnswerKeyPdf } from "@/utils/testPdfExporter";
@@ -69,11 +68,66 @@ import {
   FileKey,
   Shield,
   Loader2,
+  ArrowUpDown,
 } from "lucide-react";
 import { getBackendApiBase } from "@/lib/apiBase";
 import { contentHash } from "@/lib/ncert/contentHash";
 import { parseOptions } from "@/lib/ncert/optionLabel";
+import {
+  DEFAULT_LANGUAGE,
+  DEFAULT_SORT,
+  DEFAULT_SOURCE,
+  DIFFICULTY_OPTIONS,
+  facetCount,
+  groupByChapter,
+  isPyq,
+  listHasMore,
+  loadLanguagePref,
+  marksLabel,
+  paperMixesLanguages,
+  parseFacets,
+  pyqBadgeText,
+  pyqNumberLabel,
+  pyqPapersTitle,
+  questionQueryString,
+  rowLanguage,
+  saveLanguagePref,
+  sortOptions,
+  statsQueryString,
+  typeLabel,
+  typeOptions,
+  type DifficultyFilter,
+  type FigureFilter,
+  type LanguageFilter,
+  type PyqRowFields,
+  type QuestionListResponse,
+  type QuestionQuery,
+  type SortKey,
+  type SourceFilter,
+  type StatsFacets,
+} from "@/lib/ncert/builderQuery";
 import { CheckingLinkButton } from "@/components/teacher/copySubmissions/CheckingLink";
+import PaperBrandingControls from "@/components/PaperBrandingControls";
+import {
+  fetchTeacherBrandingProfile,
+  loadBrandingPrefs,
+  resolveActiveWatermark,
+  saveBrandingPrefs,
+} from "@/lib/paperBranding";
+import { buildExportFilename, type DocumentType } from "@/lib/documentContract";
+import {
+  bilingualHistoryFields,
+  blockAsRow,
+  isBilingualItem,
+  isSamePaperQuestion,
+  itemRowIds,
+  paperQuestionPayload,
+  regroupSavedRows,
+  sanitizeSavedSelection,
+  savedSelectionIds,
+  savedSelectionItem,
+  type SavedSelectionItem,
+} from "@/lib/ncert/bilingualPaper";
 
 // ── Config ──────────────────────────────────────────────────────
 const API_BASE = `${getBackendApiBase()}/v1`;
@@ -85,7 +139,8 @@ const SELECTION_STORAGE_KEY = "ncert_builder_selection_v2";
 const MAX_PAPER_QUESTIONS = 200;
 
 // ── Types ───────────────────────────────────────────────────────
-interface NCERTQuestion {
+/** PYQ rows live in the same table: source / language / pyq_* come from PyqRowFields (absent on an older backend). */
+interface NCERTQuestion extends PyqRowFields {
   id: number;
   class_grade: string;
   subject: string;
@@ -120,13 +175,6 @@ interface TestQuestion extends NCERTQuestion {
   content_hash?: string;
 }
 
-interface SavedSelectionItem {
-  id: number;
-  content_hash?: string;
-  /** the teacher can edit marks on the paper — kept so a reload does not reset them */
-  marks?: number;
-}
-
 interface ChapterStat {
   chapter: string;
   total: number;
@@ -134,9 +182,30 @@ interface ChapterStat {
   chapter_no?: number | null;
   sections: { name: string; count: number }[];
   types: { name: string; count: number }[];
+  /** PYQ rows in this chapter, chosen language (newer backend only). */
+  pyq?: number;
 }
 
-type FigureFilter = "all" | "hide" | "missing";
+interface StatsResponse {
+  ok?: boolean;
+  chapters?: ChapterStat[];
+  facets?: unknown;
+}
+
+interface StatsResult {
+  chapters: ChapterStat[];
+  /** null = the backend sent no facets (older backend): every PYQ / language / difficulty / marks / sort control stays hidden */
+  facets: StatsFacets | null;
+}
+
+/** What the backend has for a class + subject (whole subject, any slice). Only grows, so the controls never flicker. */
+interface SubjectAvailability {
+  pyq: number;
+  hi: number;
+}
+
+/** "All chapters" in the chapter list: the request goes without a chapter param. */
+const ALL_CHAPTERS = "\u0000all-chapters";
 
 // ── Constants ───────────────────────────────────────────────────
 const CLASS_OPTIONS = ["6", "7", "8", "9", "10", "11", "12"];
@@ -151,18 +220,11 @@ const SUBJECTS_BY_CLASS: Record<string, string[]> = {
   "12": ["Accountancy", "Physics", "Chemistry", "Biology", "Mathematics", "Economics", "English", "History", "Political Science"],
 };
 
-const TYPE_LABELS: Record<string, string> = {
-  all: "All Types",
-  exercise: "Exercise",
-  example: "Examples",
-  intext: "In-Text",
-  activity: "Activities",
-  hots: "HOTS",
-  diagram: "Diagrams",
-};
-
 // ── In-Memory Cache for Instant Loads ────────────────────────────
-const statsCache: Record<string, ChapterStat[]> = {};
+/** By class + subject + source + language. */
+const statsCache: Record<string, StatsResult> = {};
+/** By class + subject; kept for the session so a revisit shows the new controls at once. */
+const subjectAvailabilityCache: Record<string, SubjectAvailability> = {};
 
 interface QuestionPage {
   questions: NCERTQuestion[];
@@ -172,26 +234,9 @@ interface QuestionPage {
 const questionPageCache = new Map<string, QuestionPage>();
 const questionPageInflight = new Map<string, Promise<QuestionPage>>();
 
-function questionsUrl(
-  subject: string,
-  classGrade: string,
-  chapter: string,
-  questionType: string,
-  search: string,
-  offset: number,
-  figure: FigureFilter = "all"
-): string {
-  const params = new URLSearchParams({
-    subject,
-    class_grade: classGrade,
-    chapter,
-    limit: String(PAGE_SIZE),
-    offset: String(offset),
-  });
-  if (questionType !== "all") params.set("question_type", questionType);
-  if (search) params.set("search", search);
-  if (figure !== "all") params.set("figure", figure);
-  return `${API_BASE}/test-generator/ncert-questions?${params}`;
+/** New params only when they differ from the backend default (see @/lib/ncert/builderQuery). */
+function questionsUrl(query: QuestionQuery, offset: number): string {
+  return `${API_BASE}/test-generator/ncert-questions?${questionQueryString(query, offset, PAGE_SIZE)}`;
 }
 
 function loadQuestionPage(url: string): Promise<QuestionPage> {
@@ -202,11 +247,12 @@ function loadQuestionPage(url: string): Promise<QuestionPage> {
   const req = fetch(url, { headers: getAuthHeaders() })
     .then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data: QuestionListResponse<NCERTQuestion> = await res.json();
       if (!data.ok) throw new Error("NCERT fetch failed");
       const page: QuestionPage = {
         questions: (data.questions || []).map((q: NCERTQuestion) => ({ ...q, options: parseOptions(q.options) })),
-        hasMore: !!data.hasMore,
+        // "Both": a page counts questions (pairs) and `total` is pairs (the next offset = + this page's length)
+        hasMore: listHasMore(data, Number(data.offset) || 0),
       };
       if (questionPageCache.size > 300) questionPageCache.clear();
       questionPageCache.set(url, page);
@@ -235,39 +281,63 @@ function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
-const LOGO_STORAGE_KEY = "a4ai.testBuilder.logo";
-
-/** Downscales a logo to ≤600px PNG so exports stay small and fast. */
-function compressLogo(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = reject;
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = reject;
-      img.onload = () => {
-        const scale = Math.min(1, 600 / Math.max(img.width, img.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return resolve(reader.result as string);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/png"));
-      };
-      img.src = reader.result as string;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 function isFigureMissing(q: NCERTQuestion): boolean {
   if (typeof q.figure_missing === "boolean") return q.figure_missing;
   return !q.image_url && (q.question_type === "diagram" || !!q.figure_ref);
 }
 
 function questionWhat(q: NCERTQuestion): string {
-  return q.question_number || TYPE_LABELS[q.question_type] || q.question_type;
+  // PYQs keep the paper's own numbering: "Q7(a)"
+  if (isPyq(q)) return pyqNumberLabel(q.question_number) || typeLabel(q.question_type);
+  return q.question_number || typeLabel(q.question_type);
+}
+
+/** "PYQ · CBSE 2026"; the Q.P. codes it appeared in are the tooltip. */
+function PyqBadge({ q }: { q: NCERTQuestion }) {
+  if (!isPyq(q)) return null;
+  const papers = pyqPapersTitle(q);
+  const text = pyqBadgeText(q);
+  return (
+    <span
+      title={papers}
+      aria-label={papers ? `${text}, ${papers}` : text}
+      className="inline-flex items-center whitespace-nowrap text-[10px] font-bold text-violet-700 bg-violet-50 border border-violet-200/80 px-2 py-0.5 rounded-md"
+    >
+      {text}
+    </span>
+  );
+}
+
+/** Two or three options as one pill row (class chips style). */
+function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: { value: T; label: React.ReactNode; lang?: string }[];
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200/70">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={value === o.value}
+          onClick={() => onChange(o.value)}
+          lang={o.lang}
+          className={`text-xs font-semibold px-2.5 py-1 rounded-lg transition-all whitespace-nowrap ${
+            o.lang === "hi" ? "a4-deva " : ""
+          }${value === o.value ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** "Circles · Example 1" — a bare "Example 1" repeats in every chapter. A long chapter name ends in "…" (CSS). */
@@ -286,10 +356,8 @@ function QuestionLabel({ q }: { q: NCERTQuestion }) {
 
 function loadSavedSelection(): SavedSelectionItem[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(SELECTION_STORAGE_KEY) || "[]");
-    return Array.isArray(parsed)
-      ? parsed.filter((s) => s && Number.isInteger(s.id)).slice(0, MAX_PAPER_QUESTIONS)
-      : [];
+    // older saves (one id per question) load as before; a bilingual item also has ids [en, hi] + pair_key
+    return sanitizeSavedSelection(JSON.parse(localStorage.getItem(SELECTION_STORAGE_KEY) || "[]"), MAX_PAPER_QUESTIONS);
   } catch {
     return [];
   }
@@ -318,29 +386,7 @@ function useIsMobile(breakpoint = MOBILE_BREAKPOINT): boolean {
 
 // ── Safe LaTeX Math Renderer ────────────────────────────────────
 function renderMathText(text: string): React.ReactNode {
-  if (!text) return null;
-  const parts = text.split(/(\$\$[\s\S]+?\$\$|\$[^$]+?\$)/g);
-  return (
-    <>
-      {parts.map((part, i) => {
-        try {
-          if (part.startsWith("$$") && part.endsWith("$$")) {
-            return <BlockMath key={i} math={part.slice(2, -2)} />;
-          }
-          if (part.startsWith("$") && part.endsWith("$")) {
-            return <InlineMath key={i} math={part.slice(1, -1)} />;
-          }
-        } catch {
-          return (
-            <span key={i} className="font-mono text-xs">
-              {part}
-            </span>
-          );
-        }
-        return <span key={i}>{part}</span>;
-      })}
-    </>
-  );
+  return <MathText text={text} />;
 }
 
 // ── Question Table View ─────────────────────────────────────────
@@ -450,9 +496,11 @@ function QuestionContent({ question, truncateAt }: { question: NCERTQuestion; tr
     [isAccountancy, question.question_text, question.question_table, question.structured_segments]
   );
   const showAccTables = !!accSegments && hasTable(accSegments);
+  // Hindi rows: lang="hi" (screen readers, hyphenation) + the self-hosted Devanagari face (.a4-deva, index.css)
+  const isHindi = rowLanguage(question) === "hi";
 
   return (
-    <div className="space-y-2">
+    <div className={isHindi ? "space-y-2 a4-deva" : "space-y-2"} lang={isHindi ? "hi" : undefined}>
       {showAccTables ? (
         <AccountancySegments
           segments={accSegments!}
@@ -501,19 +549,55 @@ function QuestionContent({ question, truncateAt }: { question: NCERTQuestion; tr
   );
 }
 
-// ── Draggable Question Card (Library Stream) ────────────────────
 // Memoised: KaTeX + table rendering is the expensive part of the library list.
 const MemoQuestionContent = React.memo(QuestionContent);
+
+/**
+ * A question in any mode. "Both" pair (en + hi blocks): English, then Hindi below it (lang="hi" + .a4-deva come
+ * from QuestionContent for the Hindi block), each with its own options. A PYQ with one version: a small note.
+ * Everything else: exactly the QuestionContent it always was.
+ */
+function QuestionBody({ question, truncateAt }: { question: NCERTQuestion; truncateAt?: number }) {
+  const enRow = useMemo(() => (isBilingualItem(question) ? blockAsRow(question, "en") : null), [question]);
+  const hiRow = useMemo(() => (isBilingualItem(question) ? blockAsRow(question, "hi") : null), [question]);
+  if (enRow && hiRow) {
+    return (
+      <div className="space-y-2.5">
+        <MemoQuestionContent question={enRow} truncateAt={truncateAt} />
+        <div className="border-t border-dashed border-gray-200 pt-2.5">
+          <MemoQuestionContent question={hiRow} truncateAt={truncateAt} />
+        </div>
+      </div>
+    );
+  }
+  const missing =
+    question.single_language && isPyq(question)
+      ? question.single_language === "en"
+        ? "Hindi version not available"
+        : "English version not available"
+      : null;
+  return (
+    <>
+      <MemoQuestionContent question={question} truncateAt={truncateAt} />
+      {missing && <p className="mt-2 text-[11px] font-medium text-gray-500">{missing}</p>}
+    </>
+  );
+}
+const MemoQuestionBody = React.memo(QuestionBody);
+
+// ── Draggable Question Card (Library Stream) ────────────────────
 function DraggableQuestion({
   question,
   onAdd,
   isAdded,
   isMobile,
+  isAssignment = false,
 }: {
   question: NCERTQuestion;
   onAdd: (q: NCERTQuestion) => void;
   isAdded: boolean;
   isMobile: boolean;
+  isAssignment?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } =
     useSortable({ id: `lib-${question.id}` });
@@ -553,6 +637,8 @@ function DraggableQuestion({
               <QuestionLabel q={question} />
             </span>
 
+            <PyqBadge q={question} />
+
             {question.section && (
               <span className="text-[10px] font-medium text-gray-600 bg-gray-100 px-2 py-0.5 rounded-md">
                 {question.section}
@@ -565,12 +651,14 @@ function DraggableQuestion({
 
             <DifficultyBadge difficulty={question.difficulty} />
 
-            <span className="text-[10px] font-bold text-gray-700 bg-gray-100 px-2 py-0.5 rounded-md ml-auto">
-              {question.marks}m
-            </span>
+            {!isAssignment && (
+              <span className="text-[10px] font-bold text-gray-700 bg-gray-100 px-2 py-0.5 rounded-md ml-auto">
+                {question.marks}m
+              </span>
+            )}
           </div>
 
-          <MemoQuestionContent question={question} truncateAt={isMobile ? 180 : 300} />
+          <MemoQuestionBody question={question} truncateAt={isMobile ? 180 : 300} />
         </div>
 
         {/* Action Button */}
@@ -613,6 +701,7 @@ function SortableTestQuestion({
   onMoveUp,
   onMoveDown,
   isMobile,
+  isAssignment = false,
 }: {
   question: TestQuestion;
   index: number;
@@ -622,6 +711,7 @@ function SortableTestQuestion({
   onMoveUp: (paperId: string) => void;
   onMoveDown: (paperId: string) => void;
   isMobile: boolean;
+  isAssignment?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } =
     useSortable({ id: question.paperId });
@@ -658,13 +748,14 @@ function SortableTestQuestion({
           </div>
 
           <div className="flex-1 min-w-0">
-            <MemoQuestionContent question={question} truncateAt={isMobile ? 160 : 250} />
+            <MemoQuestionBody question={question} truncateAt={isMobile ? 160 : 250} />
 
             <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px] text-gray-400">
               <span className="min-w-0 max-w-full font-medium text-gray-600">
                 <QuestionLabel q={question} />
               </span>
               <span>•</span>
+              <PyqBadge q={question} />
               <DifficultyBadge difficulty={question.difficulty} />
               {!question.image_url && isFigureMissing(question) && (
                 <DiagramBadge figRef={question.figure_ref} hasImage={false} />
@@ -695,18 +786,20 @@ function SortableTestQuestion({
             </button>
           </div>
 
-          {/* Marks Picker */}
-          <select
-            value={question.marks}
-            onChange={(e) => onEditMarks(question.paperId, Number(e.target.value))}
-            className="bg-white border border-gray-200 text-gray-700 text-xs font-bold rounded-lg px-2 py-1 focus:ring-1 focus:ring-gray-900 outline-none cursor-pointer"
-          >
-            {[1, 2, 3, 4, 5, 6].map((m) => (
-              <option key={m} value={m}>
-                {m}m
-              </option>
-            ))}
-          </select>
+          {/* Marks Picker (hidden in Assignment mode; state preserved) */}
+          {!isAssignment && (
+            <select
+              value={question.marks}
+              onChange={(e) => onEditMarks(question.paperId, Number(e.target.value))}
+              className="bg-white border border-gray-200 text-gray-700 text-xs font-bold rounded-lg px-2 py-1 focus:ring-1 focus:ring-gray-900 outline-none cursor-pointer"
+            >
+              {[1, 2, 3, 4, 5, 6].map((m) => (
+                <option key={m} value={m}>
+                  {m}m
+                </option>
+              ))}
+            </select>
+          )}
 
           {/* Delete Button */}
           <button
@@ -760,15 +853,22 @@ function ChapterBottomSheet({
   statsLoading,
   subject,
   classGrade,
+  showAllChapters,
+  showPyqChips,
 }: {
   open: boolean;
   onClose: () => void;
   chapterStats: ChapterStat[];
   selectedChapter: string | null;
+  /** a chapter name, or ALL_CHAPTERS */
   onSelect: (chapter: string) => void;
   statsLoading: boolean;
   subject: string;
   classGrade: string;
+  /** the "All chapters" row (newer backend only) */
+  showAllChapters: boolean;
+  /** "PYQ n" on chapters that have PYQs (source = All) */
+  showPyqChips: boolean;
 }) {
   const [search, setSearch] = useState("");
   const filtered = useMemo(
@@ -837,27 +937,57 @@ function ChapterBottomSheet({
           ) : filtered.length === 0 ? (
             <div className="p-8 text-center text-gray-400 text-xs">No chapters found.</div>
           ) : (
-            filtered.map((ch) => {
-              const isSelected = selectedChapter === ch.chapter;
-              return (
+            <>
+              {showAllChapters && !search && (
                 <button
-                  key={ch.chapter}
                   onClick={() => {
-                    onSelect(ch.chapter);
+                    onSelect(ALL_CHAPTERS);
                     onClose();
                   }}
                   className={`w-full flex items-center justify-between p-3.5 text-left rounded-xl transition-colors ${
-                    isSelected ? "bg-blue-50/80 text-blue-700 font-semibold" : "hover:bg-gray-50 text-gray-800"
+                    selectedChapter === ALL_CHAPTERS
+                      ? "bg-blue-50/80 text-blue-700 font-semibold"
+                      : "hover:bg-gray-50 text-gray-800"
                   }`}
                 >
                   <div>
-                    <div className="text-sm font-medium leading-snug">{ch.chapter}</div>
-                    <div className="text-xs text-gray-400 mt-0.5">{ch.total} questions</div>
+                    <div className="text-sm font-medium leading-snug">All chapters</div>
+                    <div className="text-xs text-gray-400 mt-0.5">
+                      {chapterStats.reduce((sum, c) => sum + (Number(c.total) || 0), 0)} questions
+                    </div>
                   </div>
-                  {isSelected && <Check className="w-4 h-4 text-blue-600 ml-2" />}
+                  {selectedChapter === ALL_CHAPTERS && <Check className="w-4 h-4 text-blue-600 ml-2" />}
                 </button>
-              );
-            })
+              )}
+              {filtered.map((ch) => {
+                const isSelected = selectedChapter === ch.chapter;
+                return (
+                  <button
+                    key={ch.chapter}
+                    onClick={() => {
+                      onSelect(ch.chapter);
+                      onClose();
+                    }}
+                    className={`w-full flex items-center justify-between p-3.5 text-left rounded-xl transition-colors ${
+                      isSelected ? "bg-blue-50/80 text-blue-700 font-semibold" : "hover:bg-gray-50 text-gray-800"
+                    }`}
+                  >
+                    <div>
+                      <div className="text-sm font-medium leading-snug">{ch.chapter}</div>
+                      <div className="text-xs text-gray-400 mt-0.5 flex items-center gap-1.5">
+                        {ch.total} questions
+                        {showPyqChips && (ch.pyq ?? 0) > 0 && (
+                          <span className="text-[10px] font-bold text-violet-700 bg-violet-50 border border-violet-200/80 px-1.5 py-px rounded">
+                            PYQ {ch.pyq}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {isSelected && <Check className="w-4 h-4 text-blue-600 ml-2" />}
+                  </button>
+                );
+              })}
+            </>
           )}
         </div>
       </div>
@@ -872,12 +1002,14 @@ function MobileBottomBar({
   onViewPaper,
   onOpenLibrary,
   activeScreen,
+  isAssignment = false,
 }: {
   questionCount: number;
   totalMarks: number;
   onViewPaper: () => void;
   onOpenLibrary: () => void;
   activeScreen: "library" | "paper";
+  isAssignment?: boolean;
 }) {
   const isPaper = activeScreen === "paper";
 
@@ -885,7 +1017,7 @@ function MobileBottomBar({
     <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-gray-200 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-lg flex items-center justify-between gap-3">
       <div>
         <div className="text-xs font-bold text-gray-900">
-          {questionCount} Questions • {totalMarks} Marks
+          {isAssignment ? `${questionCount} Questions` : `${questionCount} Questions • ${totalMarks} Marks`}
         </div>
         <div className="text-[11px] text-gray-500">
           {isPaper ? "Review & Export" : "Tap View Paper to review"}
@@ -939,12 +1071,38 @@ export default function TestBuilderPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const debouncedSearch = useDebounce(searchQuery, 250);
 
+  // PYQ / language / difficulty / marks / sort. What is actually sent is the "effective" value further down: a
+  // control the backend gives no reason to show (no facets, no PYQs, no Hindi) counts as its default.
+  const [source, setSource] = useState<SourceFilter>(DEFAULT_SOURCE);
+  const [language, setLanguageState] = useState<LanguageFilter>(loadLanguagePref);
+  const setLanguage = useCallback((value: LanguageFilter) => {
+    setLanguageState(value);
+    saveLanguagePref(value);
+  }, []);
+  const [year, setYear] = useState<number | null>(null);
+  const [difficulty, setDifficulty] = useState<DifficultyFilter>("all");
+  const [marksFilter, setMarksFilter] = useState<number | null>(null);
+  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  /** Filters that depend on what one class + subject has; cleared when the class or subject changes. */
+  const resetSubjectFilters = () => {
+    setSource(DEFAULT_SOURCE);
+    setYear(null);
+    setMarksFilter(null);
+  };
+
   // Mobile state
   const [mobileScreen, setMobileScreen] = useState<"library" | "paper">("library");
   const [showChapterSheet, setShowChapterSheet] = useState(false);
 
   // Data
   const [chapterStats, setChapterStats] = useState<ChapterStat[]>([]);
+  /** The stats response currently shown: its cache key and facets (null = older backend). */
+  const [statsMeta, setStatsMeta] = useState<{ key: string; subjectKey: string; facets: StatsFacets | null } | null>(
+    null
+  );
+  const [availability, setAvailability] = useState<Record<string, SubjectAvailability>>(() => ({
+    ...subjectAvailabilityCache,
+  }));
   const [libraryQuestions, setLibraryQuestions] = useState<NCERTQuestion[]>([]);
   const [testQuestions, setTestQuestions] = useState<TestQuestion[]>([]);
   // The paper survives a reload on this device: ids are restored through /ncert-questions/by-ids, so a question
@@ -952,67 +1110,51 @@ export default function TestBuilderPage() {
   const [restoreState, setRestoreState] = useState<"loading" | "done" | "failed">(() =>
     loadSavedSelection().length ? "loading" : "done"
   );
+  const [documentType, setDocumentType] = useState<DocumentType>("test");
+  const isAssignment = documentType === "assignment";
   const [examTitle, setExamTitle] = useState("");
   const [savedPaper, setSavedPaper] = useState<{ id: string; sig: string } | null>(null);
   const [templateTier, setTemplateTier] = useState<"standard" | "premium">("standard");
   const [colorTheme, setColorTheme] = useState<"teal" | "navy" | "dark_green" | "orange">("teal");
-  const [instituteName, setInstituteName] = useState("");
-  const [teacherName, setTeacherName] = useState("");
+  const initialBranding = useMemo(() => loadBrandingPrefs(), []);
+  const [instituteName, setInstituteName] = useState(initialBranding.instituteName);
+  const [teacherName, setTeacherName] = useState(initialBranding.teacherName);
   const [duration, setDuration] = useState("");
   const [topic, setTopic] = useState("");
-  // Branding: logo is remembered on this device so teachers upload it once.
-  const [logoBase64, setLogoBase64] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(LOGO_STORAGE_KEY);
-    } catch {
-      return null;
-    }
-  });
-  const [watermarkOn, setWatermarkOn] = useState(false);
-  const [watermarkText, setWatermarkText] = useState("");
-  const [watermarkLogo, setWatermarkLogo] = useState(false);
-  const logoInputRef = useRef<HTMLInputElement>(null);
+  const [logoBase64, setLogoBase64] = useState<string | null>(initialBranding.logoBase64 || null);
+  const [watermarkOn, setWatermarkOn] = useState(initialBranding.watermarkEnabled);
+  const [watermarkText, setWatermarkText] = useState(initialBranding.watermarkText);
+  const [watermarkLogo, setWatermarkLogo] = useState(initialBranding.watermarkLogo);
 
-  const handleLogoFile = async (file: File | undefined) => {
-    if (!file) return;
-    if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) {
-      toast.error("Please upload a PNG, JPG or WebP logo.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Logo must be under 5 MB.");
-      return;
-    }
-    try {
-      const dataUrl = await compressLogo(file);
-      setLogoBase64(dataUrl);
-      try {
-        localStorage.setItem(LOGO_STORAGE_KEY, dataUrl);
-      } catch {
-        /* storage full / private mode — logo still works for this session */
-      }
-      toast.success("Logo added — it will appear on your PDF.");
-    } catch {
-      toast.error("Could not read this image.");
-    }
-  };
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (!active || !user?.id) return;
+      fetchTeacherBrandingProfile(user.id).then((prof) => {
+        if (!active || !prof) return;
+        setInstituteName((cur) => {
+          if (cur || !prof.instituteName) return cur;
+          saveBrandingPrefs({ instituteName: prof.instituteName });
+          return prof.instituteName;
+        });
+        setTeacherName((cur) => {
+          if (cur || !prof.teacherName) return cur;
+          saveBrandingPrefs({ teacherName: prof.teacherName });
+          return prof.teacherName;
+        });
+      });
+    });
+    return () => { active = false; };
+  }, []);
 
-  const removeLogo = () => {
-    setLogoBase64(null);
-    setWatermarkLogo(false);
-    try {
-      localStorage.removeItem(LOGO_STORAGE_KEY);
-    } catch {
-      /* ignore */
-    }
-    if (logoInputRef.current) logoInputRef.current.value = "";
-  };
-
-  const brandingPayload = () => ({
-    logoBase64: logoBase64 || undefined,
-    watermarkText: watermarkOn ? (watermarkText.trim() || instituteName.trim() || undefined) : undefined,
-    watermarkLogo: watermarkOn && watermarkLogo && !!logoBase64,
-  });
+  const brandingPayload = () =>
+    resolveActiveWatermark({
+      watermarkEnabled: watermarkOn,
+      watermarkText,
+      watermarkLogo,
+      logoBase64: logoBase64 || "",
+      instituteName,
+    });
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
 
@@ -1027,8 +1169,9 @@ export default function TestBuilderPage() {
 
   const isMobile = useIsMobile();
 
+  // every row id on the paper (both versions of a bilingual item), so a library card shows "Added" in any mode
   const addedIds = useMemo(
-    () => new Set(testQuestions.map((q) => q.id)),
+    () => new Set(testQuestions.flatMap((q) => itemRowIds(q))),
     [testQuestions]
   );
 
@@ -1036,7 +1179,7 @@ export default function TestBuilderPage() {
     const saved = loadSavedSelection();
     if (!saved.length) return;
     let cancelled = false;
-    fetch(`${API_BASE}/test-generator/ncert-questions/by-ids?ids=${saved.map((s) => s.id).join(",")}`, {
+    fetch(`${API_BASE}/test-generator/ncert-questions/by-ids?ids=${savedSelectionIds(saved).join(",")}`, {
       headers: getAuthHeaders(),
     })
       .then(async (res) => {
@@ -1044,24 +1187,22 @@ export default function TestBuilderPage() {
         const data = await res.json();
         if (!data.ok) throw new Error("NCERT fetch failed");
         if (cancelled) return;
-        const byId = new Map<number, NCERTQuestion>((data.questions || []).map((q: NCERTQuestion) => [q.id, q]));
-        const restored: TestQuestion[] = [];
-        for (const s of saved) {
-          const q = byId.get(s.id);
-          if (!q) continue;
-          restored.push({
-            ...q,
-            options: parseOptions(q.options),
-            paperId: `paper-${q.id}-restored`,
-            content_hash: s.content_hash || q.content_hash || undefined,
-            marks: typeof s.marks === "number" ? s.marks : q.marks,
-          });
-        }
+        // /by-ids returns one row per language: a bilingual save becomes one item again (pure helper, unit tested)
+        const { items, gone } = regroupSavedRows<NCERTQuestion>(saved, data.questions || []);
+        const restored: TestQuestion[] = items.map(({ saved: s, row: q }) => ({
+          ...q,
+          options: parseOptions(q.options),
+          paperId: `paper-${q.id}-restored`,
+          content_hash: s.content_hash || q.content_hash || undefined,
+          marks: typeof s.marks === "number" ? s.marks : q.marks,
+        }));
         // anything added while this was loading goes after the restored paper
         setTestQuestions((prev) =>
-          [...restored, ...prev.filter((p) => !restored.some((r) => r.id === p.id))].slice(0, MAX_PAPER_QUESTIONS)
+          [...restored, ...prev.filter((p) => !restored.some((r) => isSamePaperQuestion(r, p)))].slice(
+            0,
+            MAX_PAPER_QUESTIONS
+          )
         );
-        const gone = saved.length - restored.length;
         if (gone > 0) {
           toast.info(
             `${gone} question${gone === 1 ? "" : "s"} in your saved selection ${gone === 1 ? "is" : "are"} no longer available`
@@ -1084,11 +1225,8 @@ export default function TestBuilderPage() {
     // saved selection until the teacher starts a new paper.
     if (restoreState === "loading" || (restoreState === "failed" && testQuestions.length === 0)) return;
     try {
-      const items: SavedSelectionItem[] = testQuestions.map((q) => ({
-        id: q.id,
-        content_hash: q.content_hash,
-        marks: q.marks,
-      }));
+      // a bilingual item also stores both ids + pair_key; every other item exactly what was stored before
+      const items: SavedSelectionItem[] = testQuestions.map(savedSelectionItem);
       localStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(items));
     } catch {
       /* storage full / private mode — the paper still works for this session */
@@ -1106,18 +1244,61 @@ export default function TestBuilderPage() {
     useSensor(KeyboardSensor)
   );
 
+  // ── Effective filters (what the requests carry) ───────────────
+  // An older backend sends no facets → no availability → every new value is its default and every request is the
+  // one the builder sent before PYQs. Source / language only count when the subject has PYQs / Hindi rows.
+  const subjectKey = `${subject}_${classGrade}`;
+  const avail = availability[subjectKey];
+  const newControls = !!avail;
+  const showSource = (avail?.pyq ?? 0) > 0;
+  const showLanguage = (avail?.hi ?? 0) > 0;
+  const effSource: SourceFilter = showSource ? source : DEFAULT_SOURCE;
+  const effLanguage: LanguageFilter = showLanguage ? language : DEFAULT_LANGUAGE;
+  const statsKey = `${subjectKey}_${effSource}_${effLanguage}`;
+  /** Years / marks of the current source + language slice (the last response for this subject while one loads). */
+  const listFacets: StatsFacets | null = statsMeta?.subjectKey === subjectKey ? statsMeta.facets : null;
+  const pyqInView = showSource && effSource !== "ncert";
+  const yearFacets = listFacets?.years ?? [];
+  const showYear = pyqInView && (yearFacets.length > 0 || year !== null);
+  const effYear = pyqInView ? year : null;
+  const effDifficulty: DifficultyFilter = newControls ? difficulty : "all";
+  const marksFacets = listFacets?.marks ?? [];
+  const effMarks = newControls ? marksFilter : null;
+  const effSort: SortKey = !newControls || (sort === "year_desc" && !pyqInView) ? DEFAULT_SORT : sort;
+  const isAllChapters = selectedChapter === ALL_CHAPTERS;
+  /** The chapter's name for labels and exports (null for "All chapters"). */
+  const chapterName = isAllChapters ? null : selectedChapter;
+  const statsReady = statsMeta?.key === statsKey;
+
   // ── Fetch Chapter Stats with In-Memory Cache ──────────────────
   useEffect(() => {
     let cancelled = false;
-    const cacheKey = `${subject}_${classGrade}`;
+    const cacheKey = statsKey;
+
+    const apply = (result: StatsResult) => {
+      setChapterStats(result.chapters);
+      setStatsMeta({ key: cacheKey, subjectKey, facets: result.facets });
+      if (result.facets) {
+        // Whole-subject counts; only ever raised, so source / language can't flip between two cached slices.
+        const prev = subjectAvailabilityCache[subjectKey];
+        const next: SubjectAvailability = {
+          pyq: Math.max(prev?.pyq ?? 0, facetCount(result.facets.sources, "pyq")),
+          hi: Math.max(prev?.hi ?? 0, facetCount(result.facets.languages, "hi")),
+        };
+        if (!prev || prev.pyq !== next.pyq || prev.hi !== next.hi) {
+          subjectAvailabilityCache[subjectKey] = next;
+          setAvailability((all) => ({ ...all, [subjectKey]: next }));
+        }
+      }
+      setSelectedChapter((prev) => {
+        if (prev === ALL_CHAPTERS && result.facets) return prev;
+        if (prev && result.chapters.some((c) => c.chapter === prev)) return prev;
+        return result.chapters.length > 0 ? result.chapters[0].chapter : null;
+      });
+    };
 
     if (statsCache[cacheKey]) {
-      const cached = statsCache[cacheKey];
-      setChapterStats(cached);
-      setSelectedChapter((prev) => {
-        if (prev && cached.some((c) => c.chapter === prev)) return prev;
-        return cached.length > 0 ? cached[0].chapter : null;
-      });
+      apply(statsCache[cacheKey]);
       return;
     }
 
@@ -1126,21 +1307,18 @@ export default function TestBuilderPage() {
       setError(null);
       try {
         const res = await fetch(
-          `${API_BASE}/test-generator/ncert-question-stats?subject=${encodeURIComponent(
-            subject
-          )}&class_grade=${classGrade}`,
+          `${API_BASE}/test-generator/ncert-question-stats?${statsQueryString(subject, classGrade, effSource, effLanguage)}`,
           { headers: getAuthHeaders() }
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const data = (await res.json()) as StatsResponse;
         if (!cancelled && data.ok) {
-          const chs = data.chapters || [];
-          statsCache[cacheKey] = chs;
-          setChapterStats(chs);
-          setSelectedChapter((prev) => {
-            if (prev && chs.some((c: ChapterStat) => c.chapter === prev)) return prev;
-            return chs.length > 0 ? chs[0].chapter : null;
-          });
+          const result: StatsResult = {
+            chapters: Array.isArray(data.chapters) ? data.chapters : [],
+            facets: parseFacets(data.facets),
+          };
+          statsCache[cacheKey] = result;
+          apply(result);
           setLibraryQuestions([]);
           setOffset(0);
         }
@@ -1154,16 +1332,53 @@ export default function TestBuilderPage() {
     return () => {
       cancelled = true;
     };
-  }, [classGrade, subject]);
+  }, [statsKey, subjectKey, classGrade, subject, effSource, effLanguage]);
 
   // ── Fetch Questions (cached + prefetched) ─────────────────────
   const latestRequest = useRef(0);
 
+  /** Everything the list request carries; null until a chapter (or "All chapters") is picked. */
+  const query = useMemo<QuestionQuery | null>(
+    () =>
+      selectedChapter
+        ? {
+            subject,
+            classGrade,
+            chapter: selectedChapter === ALL_CHAPTERS ? null : selectedChapter,
+            questionType,
+            search: debouncedSearch,
+            figure: figureFilter,
+            source: effSource,
+            language: effLanguage,
+            year: effYear,
+            difficulty: effDifficulty,
+            marks: effMarks,
+            sort: effSort,
+          }
+        : null,
+    [
+      selectedChapter,
+      subject,
+      classGrade,
+      questionType,
+      debouncedSearch,
+      figureFilter,
+      effSource,
+      effLanguage,
+      effYear,
+      effDifficulty,
+      effMarks,
+      effSort,
+    ]
+  );
+  /** The first page's query string: any filter / sort / chapter change → a new key → page 0 again. */
+  const queryKey = query ? questionQueryString(query, 0, PAGE_SIZE) : "";
+
   const fetchQuestions = useCallback(
     async (append = false) => {
-      if (!selectedChapter) return;
+      if (!query) return;
       const currentOffset = append ? offset : 0;
-      const url = questionsUrl(subject, classGrade, selectedChapter, questionType, debouncedSearch, currentOffset, figureFilter);
+      const url = questionsUrl(query, currentOffset);
       const requestId = ++latestRequest.current;
 
       // Instant render from cache (chapter revisits, prefetched chapters).
@@ -1198,31 +1413,82 @@ export default function TestBuilderPage() {
         setLoadingMore(false);
       }
     },
-    [selectedChapter, questionType, debouncedSearch, classGrade, subject, offset, figureFilter]
+    [query, offset]
   );
 
-  /** Warms the cache for a chapter's first page (hover / idle), so opening it is instant. */
+  /**
+   * Warms the cache for a chapter's first page (hover / idle), so opening it is instant. Same request a click sends
+   * (type / search / figure reset, the PYQ filters kept).
+   */
   const prefetchChapter = useCallback(
     (chapter: string) => {
-      const url = questionsUrl(subject, classGrade, chapter, "all", "", 0);
+      const all = chapter === ALL_CHAPTERS;
+      const url = questionsUrl(
+        {
+          subject,
+          classGrade,
+          chapter: all ? null : chapter,
+          questionType: "all",
+          search: "",
+          figure: "all",
+          source: effSource,
+          language: effLanguage,
+          year: effYear,
+          difficulty: effDifficulty,
+          marks: effMarks,
+          sort: all ? (newControls ? "chapter" : DEFAULT_SORT) : effSort === "chapter" ? DEFAULT_SORT : effSort,
+        },
+        0
+      );
       if (!questionPageCache.has(url)) loadQuestionPage(url).catch(() => undefined);
     },
-    [subject, classGrade]
+    [subject, classGrade, effSource, effLanguage, effYear, effDifficulty, effMarks, effSort, newControls]
   );
 
+  // Idle prefetch of the first chapters: once per chapter list (a ref, so a filter change doesn't prefetch again).
+  const prefetchRef = useRef(prefetchChapter);
+  prefetchRef.current = prefetchChapter;
   useEffect(() => {
     if (!chapterStats.length) return;
-    const timer = setTimeout(() => chapterStats.slice(0, 3).forEach((c) => prefetchChapter(c.chapter)), 300);
+    const timer = setTimeout(() => chapterStats.slice(0, 3).forEach((c) => prefetchRef.current(c.chapter)), 300);
     return () => clearTimeout(timer);
-  }, [chapterStats, prefetchChapter]);
+  }, [chapterStats]);
 
+  // Waits for the stats of the current source + language, so a chapter that slice doesn't have is never requested.
   useEffect(() => {
-    if (selectedChapter) {
-      setOffset(0);
-      setLibraryQuestions([]);
-      fetchQuestions(false);
+    if (!queryKey || !statsReady) return;
+    setOffset(0);
+    setLibraryQuestions([]);
+    fetchQuestions(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only when the query itself (or stats) changes
+  }, [queryKey, statsReady]);
+
+  /** A chapter from the list: type / search reset as before; "Chapter" order means nothing inside one chapter. */
+  const selectChapter = (chapter: string) => {
+    if (chapter === ALL_CHAPTERS) {
+      setSelectedChapter(ALL_CHAPTERS);
+      setSort("chapter");
+    } else {
+      setSelectedChapter(chapter);
+      if (sort === "chapter") setSort(DEFAULT_SORT);
     }
-  }, [selectedChapter, questionType, debouncedSearch, figureFilter]);
+    setQuestionType("all");
+    setSearchQuery("");
+    setOffset(0);
+  };
+
+  // Type dropdown: the usual list + types the backend reports for this chapter (PYQ types: assertion_reason, …).
+  const extraTypes = useMemo(() => {
+    if (!newControls) return [];
+    const names = new Set<string>();
+    for (const c of chapterStats) {
+      if (!isAllChapters && c.chapter !== selectedChapter) continue;
+      for (const t of c.types ?? []) if (t?.name && t.count > 0) names.add(t.name);
+    }
+    return [...names];
+  }, [newControls, chapterStats, isAllChapters, selectedChapter]);
+  const typeOpts = useMemo(() => typeOptions(extraTypes, questionType), [extraTypes, questionType]);
+  const mixesLanguages = useMemo(() => paperMixesLanguages(testQuestions), [testQuestions]);
 
   // ── Paper Mutation Callbacks ──────────────────────────────────
   // Stable callback (reads the latest paper from refs) so memoised cards don't all re-render on add.
@@ -1241,8 +1507,9 @@ export default function TestBuilderPage() {
       // backend's (audited rows: Class 10 Maths today) or computed here with the same v2 normalize
       // (@/lib/ncert/contentHash), so both sides of the comparison always have one. Only text is compared, not
       // class/subject — cross-class near-duplicates are future work.
+      // A "Both" item (pair_key): same pair_key or a shared row id (its English row added in English mode, say).
       const hash = q.content_hash || (await contentHash(q.question_text));
-      const isDuplicate = (p: TestQuestion) => p.id === q.id || p.content_hash === hash;
+      const isDuplicate = (p: TestQuestion) => isSamePaperQuestion(p, q) || p.content_hash === hash;
       if (paperRef.current.some(isDuplicate)) {
         toast.info("This question is already in your paper.");
         return;
@@ -1313,7 +1580,7 @@ export default function TestBuilderPage() {
 
   // ── Export Flow & Auto-save ───────────────────────────────────
   // One Test History row per paper: exporting the same paper again (or opening its Checking Link) reuses it.
-  const paperSignature = () => `${examTitle}|${testQuestions.map((q) => q.paperId ?? q.id).join(",")}`;
+  const paperSignature = () => `${documentType}|${examTitle}|${testQuestions.map((q) => q.paperId ?? q.id).join(",")}`;
   const autoSaveTestToHistory = async (): Promise<string | null> => {
     try {
       const sig = paperSignature();
@@ -1321,11 +1588,12 @@ export default function TestBuilderPage() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user?.id) return null;
 
+      const defaultDocTitle = `${subject} Class ${classGrade} ${isAssignment ? "Assignment" : "Test"}`;
       const testId = crypto.randomUUID();
       const { error: testErr } = await supabase.from("tests").insert({
         id: testId,
         teacher_id: user.id,
-        exam_title: examTitle || `${subject} Class ${classGrade} Test`,
+        exam_title: examTitle || defaultDocTitle,
         board: "CBSE",
         class_grade: `Class ${classGrade}`,
         subject: subject,
@@ -1335,23 +1603,32 @@ export default function TestBuilderPage() {
         created_at: new Date().toISOString(),
         paper_date: isoDate(),   // `date` column, DateStyle MDY: "25/10/2026" was rejected
         cbse_pattern: false,
+        request_payload: {
+          document_type: documentType,
+          institute_name: instituteName || undefined,
+          teacher_name: teacherName || undefined,
+        },
       });
 
       if (!testErr) {
-        const qRows = testQuestions.map((q, idx) => ({
-          test_id: testId,
-          text: q.question_text || (q as any).text || "",
-          options: Array.isArray(q.options) ? q.options : [],
-          correct_answer: q.answer || (q as any).correctAnswer || (q as any).solution || "",
-          explanation: (q as any).solution || (q as any).explanation || "",
-          marks: q.marks || 1,
-          difficulty: q.difficulty || "medium",
-          chapter: q.chapter || selectedChapter || "",
-          topic: (q as any).topic || "",
-          format: (q as any).format || (q.options && q.options.length > 0 ? "mcq" : "short_answer"),
-          position: idx + 1,
-          image_url: q.image_url || undefined,
-        }));
+        const qRows = testQuestions.map((q, idx) => {
+          // "Both" pair: English + Hindi kept in one row (Test History, Checking Link); others unchanged
+          const bi = bilingualHistoryFields(q);
+          return {
+            test_id: testId,
+            text: bi ? bi.text : q.question_text || (q as any).text || "",
+            options: bi ? bi.options : Array.isArray(q.options) ? q.options : [],
+            correct_answer: bi ? bi.correct_answer : q.answer || (q as any).correctAnswer || (q as any).solution || "",
+            explanation: (q as any).solution || (q as any).explanation || "",
+            marks: q.marks || 1,
+            difficulty: q.difficulty || "medium",
+            chapter: q.chapter || chapterName || "",
+            topic: (q as any).topic || "",
+            format: (q as any).format || (q as any).question_type || (q.options && q.options.length > 0 ? "mcq" : "short_answer"),
+            position: idx + 1,
+            image_url: q.image_url || undefined,
+          };
+        });
         const { error: qErr } = await supabase.from("questions").insert(qRows);
         if (!qErr) {
           setSavedPaper({ id: testId, sig });
@@ -1366,44 +1643,42 @@ export default function TestBuilderPage() {
   };
 
   const linkTestRef = (id: string) => ({
-    id, title: examTitle || `${subject} Class ${classGrade} Test`, subject, class_grade: `Class ${classGrade}`,
-    board: "CBSE", total_marks: totalMarks,
+    id,
+    title: examTitle || `${subject} Class ${classGrade} ${isAssignment ? "Assignment" : "Test"}`,
+    subject,
+    class_grade: `Class ${classGrade}`,
+    board: "CBSE",
+    total_marks: totalMarks,
+    document_type: documentType,
   });
   const ensureSavedForLink = async () => {
-    if (testQuestions.length === 0) { toast.error("Please add at least 1 question to the test paper!"); return null; }
+    if (testQuestions.length === 0) {
+      toast.error(`Please add at least 1 question to the ${isAssignment ? "assignment" : "test paper"}!`);
+      return null;
+    }
     const id = await autoSaveTestToHistory();
-    if (!id) { toast.error("Couldn't save the test. Check that you're logged in and try again."); return null; }
+    if (!id) { toast.error("Couldn't save. Check that you're logged in and try again."); return null; }
     return linkTestRef(id);
   };
   const linkTest = savedPaper && savedPaper.sig === paperSignature() ? linkTestRef(savedPaper.id) : null;
 
+  // A "Both" pair adds en / hi blocks (the backend prints English, then Hindi, under one number); every other
+  // question is the exact object sent before (paperQuestionPayload, unit tested against the old mapping).
   const buildQuestionsPayload = (includeAnswers: boolean) =>
-    testQuestions.map((q) => ({
-      id: String(q.id),
-      text: q.question_text,
-      options: q.options || [],
-      correctAnswer: includeAnswers ? q.answer || "" : "",
-      explanation: "",
-      marks: q.marks,
-      difficulty: q.difficulty,
-      chapter: q.chapter,
-      format: q.options && q.options.length > 0 ? "mcq" : "short_answer",
-      section: q.section,
-      subParts: (q as any).subParts || (q as any).sub_parts || undefined,
-      image_url: q.image_url || undefined,
-      imageUrl: q.image_url || undefined,
-      question_table: q.question_table || undefined,
-      isManual: false,
-      validationStatus: "valid",
-    }));
+    testQuestions.map((q) => paperQuestionPayload(q, includeAnswers));
+
+  /** The browser PDF (jsPDF) has no Devanagari font: a paper with a Hindi version must come from the server. */
+  const needsServerPdf = () => testQuestions.some((q) => !!q.hi);
 
   const handleExport = async (format: "pdf" | "docx") => {
     if (testQuestions.length === 0) {
-      toast.error("Please add at least 1 question to the test paper!");
+      toast.error(`Please add at least 1 question to the ${isAssignment ? "assignment" : "test paper"}!`);
       return;
     }
     setExporting(true);
     autoSaveTestToHistory();
+    const bp = brandingPayload();
+    const resolvedTitle = examTitle || `${subject} Class ${classGrade} ${isAssignment ? "Assignment" : "Test"}`;
 
     try {
       const payload = {
@@ -1411,17 +1686,19 @@ export default function TestBuilderPage() {
         board: "CBSE",
         classGrade: `Class ${classGrade}`,
         subject,
+        documentType,
+        document_type: documentType,
         format,
         includeAnswers: false,
         includeExplanations: false,
         template: templateTier === "premium" ? `${colorTheme}_premium` : colorTheme,
         teacher_name: teacherName || undefined,
         institute_name: instituteName || undefined,
-        duration: duration || undefined,
-        topic: topic || selectedChapter || testQuestions[0]?.chapter || undefined,
+        duration: isAssignment ? undefined : (duration || undefined),
+        topic: topic || chapterName || testQuestions[0]?.chapter || undefined,
         paperDate: new Date().toLocaleDateString("en-GB"),
         questions: buildQuestionsPayload(false),
-        ...brandingPayload(),
+        ...bp,
       };
 
       const res = await fetch(`${API_BASE}/test-generator/export`, {
@@ -1436,31 +1713,38 @@ export default function TestBuilderPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      const fileTitle = (examTitle || `${subject}_Class_${classGrade}_Test`).replace(/\s+/g, "_");
-      a.download = `${fileTitle}.${format}`;
+      const baseName = buildExportFilename({ documentType, subject, title: resolvedTitle });
+      a.download = `${baseName}.${format}`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success("Test Paper downloaded successfully!");
+      toast.success(`${isAssignment ? "Assignment" : "Test Paper"} downloaded successfully!`);
     } catch {
-      if (format === "pdf") {
+      if (format === "pdf" && needsServerPdf()) {
+        toast.error("PDF export needs the server. Please try again.");
+      } else if (format === "pdf") {
         try {
           await generateTestPaperPdf(
             {
               id: "temp",
-              exam_title: examTitle || `${subject} Class ${classGrade} Test`,
+              exam_title: resolvedTitle,
               board: "CBSE",
               class_grade: `Class ${classGrade}`,
               subject,
+              document_type: documentType,
               total_questions: testQuestions.length,
               total_marks: totalMarks,
               teacher_name: teacherName,
               institute_name: instituteName,
-              duration,
+              duration: isAssignment ? undefined : duration,
+              logoBase64: bp.logoBase64,
+              watermarkText: bp.watermarkText,
+              watermarkLogo: bp.watermarkLogo,
             },
             testQuestions.map((q, idx) => ({
               position: idx + 1,
               text: q.question_text || (q as any).text || "",
               marks: q.marks,
+              format: (q as any).format || (q as any).question_type,
               options: q.options,
               correct_answer: q.answer || (q as any).correctAnswer || "",
               explanation: "",
@@ -1488,6 +1772,8 @@ export default function TestBuilderPage() {
     }
     setExporting(true);
     autoSaveTestToHistory();
+    const bp = brandingPayload();
+    const resolvedTitle = examTitle || `${subject} Class ${classGrade} ${isAssignment ? "Assignment" : "Test"}`;
 
     try {
       const payload = {
@@ -1495,6 +1781,8 @@ export default function TestBuilderPage() {
         board: "CBSE",
         classGrade: `Class ${classGrade}`,
         subject,
+        documentType,
+        document_type: documentType,
         format,
         // TODO: explanation column needed before re-enabling — ncert_questions has no explanation/solution
         // column, so the builder can only send explanation: "" (the "With Explanations" box printed nothing).
@@ -1502,11 +1790,11 @@ export default function TestBuilderPage() {
         template: templateTier === "premium" ? `${colorTheme}_premium` : colorTheme,
         teacher_name: teacherName || undefined,
         institute_name: instituteName || undefined,
-        duration: duration || undefined,
-        topic: topic || selectedChapter || testQuestions[0]?.chapter || undefined,
+        duration: isAssignment ? undefined : (duration || undefined),
+        topic: topic || chapterName || testQuestions[0]?.chapter || undefined,
         paperDate: new Date().toLocaleDateString("en-GB"),
         questions: buildQuestionsPayload(true),
-        ...brandingPayload(),
+        ...bp,
       };
 
       const res = await fetch(`${API_BASE}/test-generator/export-answer-key`, {
@@ -1521,31 +1809,38 @@ export default function TestBuilderPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      const fileTitle = (examTitle || `${subject}_Class_${classGrade}_Test`).replace(/\s+/g, "_");
-      a.download = `${fileTitle}_AnswerKey.${format}`;
+      const baseName = buildExportFilename({ documentType, subject, title: resolvedTitle, suffix: "AnswerKey" });
+      a.download = `${baseName}.${format}`;
       a.click();
       URL.revokeObjectURL(url);
       toast.success("Answer Key downloaded successfully!");
     } catch {
-      if (format === "pdf") {
+      if (format === "pdf" && needsServerPdf()) {
+        toast.error("PDF export needs the server. Please try again.");
+      } else if (format === "pdf") {
         try {
           await generateAnswerKeyPdf(
             {
               id: "temp",
-              exam_title: examTitle || `${subject} Class ${classGrade} Test`,
+              exam_title: resolvedTitle,
               board: "CBSE",
               class_grade: `Class ${classGrade}`,
               subject,
+              document_type: documentType,
               total_questions: testQuestions.length,
               total_marks: totalMarks,
               teacher_name: teacherName,
               institute_name: instituteName,
-              duration,
+              duration: isAssignment ? undefined : duration,
+              logoBase64: bp.logoBase64,
+              watermarkText: bp.watermarkText,
+              watermarkLogo: bp.watermarkLogo,
             },
             testQuestions.map((q, idx) => ({
               position: idx + 1,
               text: q.question_text || (q as any).text || "",
               marks: q.marks,
+              format: (q as any).format || (q as any).question_type,
               options: q.options,
               correct_answer: q.answer || (q as any).correctAnswer || (q as any).solution || "",
               explanation: (q as any).solution || (q as any).explanation || "",
@@ -1585,6 +1880,134 @@ export default function TestBuilderPage() {
     </select>
   );
 
+  const renderTypeOptions = () =>
+    typeOpts.map((o) => (
+      <option key={o.value} value={o.value}>
+        {o.label}
+      </option>
+    ));
+
+  // Source (All · NCERT · PYQ), language and year: shown only when this class + subject has PYQs / Hindi rows.
+  const renderSourceControls = (className: string) =>
+    showSource || showLanguage ? (
+      <div className={className}>
+        {showSource && (
+          <Segmented
+            label="Question source"
+            value={effSource}
+            onChange={(v) => {
+              setSource(v);
+              if (v === "ncert") setYear(null);
+            }}
+            options={[
+              { value: "all", label: "All" },
+              { value: "ncert", label: "NCERT" },
+              { value: "pyq", label: "PYQ" },
+            ]}
+          />
+        )}
+        {showLanguage && (
+          <Segmented
+            label="Question language"
+            value={effLanguage}
+            onChange={setLanguage}
+            options={[
+              { value: "en", label: "English" },
+              { value: "hi", label: "हिंदी", lang: "hi" },
+              { value: "all", label: "Both" },
+            ]}
+          />
+        )}
+        {showYear && (
+          <select
+            value={year ?? ""}
+            onChange={(e) => setYear(e.target.value ? Number(e.target.value) : null)}
+            aria-label="PYQ year"
+            className="bg-white border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-gray-700 outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer shadow-sm"
+          >
+            <option value="">All years</option>
+            {yearFacets.map((y) => (
+              <option key={y.name} value={y.name}>
+                {y.name}
+              </option>
+            ))}
+            {year !== null && !yearFacets.some((y) => y.name === year) && <option value={year}>{year}</option>}
+          </select>
+        )}
+      </div>
+    ) : null;
+
+  // Difficulty, marks and sort (next to type / figures): newer backend only.
+  const renderExtraFilters = (selectClass: string) =>
+    newControls ? (
+      <>
+        <select
+          value={difficulty}
+          onChange={(e) => setDifficulty(e.target.value as DifficultyFilter)}
+          aria-label="Difficulty"
+          className={selectClass}
+        >
+          {DIFFICULTY_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+
+        {!isAssignment && (marksFacets.length > 0 || marksFilter !== null) && (
+          <select
+            value={marksFilter ?? ""}
+            onChange={(e) => setMarksFilter(e.target.value ? Number(e.target.value) : null)}
+            aria-label="Marks"
+            className={selectClass}
+          >
+            <option value="">All marks</option>
+            {marksFacets.map((m) => (
+              <option key={m.name} value={m.name}>
+                {marksLabel(m.name)}
+              </option>
+            ))}
+            {marksFilter !== null && !marksFacets.some((m) => m.name === marksFilter) && (
+              <option value={marksFilter}>{marksLabel(marksFilter)}</option>
+            )}
+          </select>
+        )}
+
+        <label className="flex items-center gap-1 text-gray-400" title="Sort">
+          <ArrowUpDown className="w-3.5 h-3.5 flex-shrink-0" aria-hidden />
+          <select
+            value={effSort}
+            onChange={(e) => setSort(e.target.value as SortKey)}
+            aria-label="Sort"
+            className={selectClass}
+          >
+            {sortOptions(pyqInView).map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </>
+    ) : null;
+
+  const renderLibraryCard = (q: NCERTQuestion) => (
+    <MemoDraggableQuestion
+      key={q.id}
+      question={q}
+      onAdd={addToTest}
+      isAdded={addedIds.has(q.id)}
+      isMobile={isMobile}
+      isAssignment={isAssignment}
+    />
+  );
+
+  const mixedLanguageNote = mixesLanguages ? (
+    <p className="mt-1.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-1 rounded-lg">
+      This paper mixes English and Hindi questions
+    </p>
+  ) : null;
+
   // ── Render Library Question Stream ────────────────────────────
   const renderLibraryList = () => (
     <div>
@@ -1604,15 +2027,16 @@ export default function TestBuilderPage() {
             items={libraryQuestions.map((q) => `lib-${q.id}`)}
             strategy={verticalListSortingStrategy}
           >
-            {libraryQuestions.map((q) => (
-              <MemoDraggableQuestion
-                key={q.id}
-                question={q}
-                onAdd={addToTest}
-                isAdded={addedIds.has(q.id)}
-                isMobile={isMobile}
-              />
-            ))}
+            {isAllChapters && effSort === "chapter"
+              ? groupByChapter(libraryQuestions).map((g, gi) => (
+                  <section key={`${gi}-${g.chapter}`} aria-label={g.chapter}>
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mt-3 mb-1.5 first:mt-0 truncate">
+                      {g.chapter}
+                    </h3>
+                    {g.rows.map(renderLibraryCard)}
+                  </section>
+                ))
+              : libraryQuestions.map(renderLibraryCard)}
           </SortableContext>
 
           {hasMore && (
@@ -1646,23 +2070,51 @@ export default function TestBuilderPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200/60 px-2 py-0.5 rounded-md">
-                    NCERT Repository
+                    {effSource === "pyq" ? "CBSE PYQ" : "NCERT Repository"}
                   </span>
                   <span className="text-xs text-gray-400 font-medium">• 1,00,000+ Questions</span>
                 </div>
                 <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight mt-0.5">
-                  Test Paper Builder
+                  {isAssignment ? "Assignment Builder" : "Test Paper Builder"}
                 </h1>
               </div>
 
               {/* Right Primary Controls */}
               <div className="flex flex-wrap items-center gap-2">
+                {/* Test | Assignment Toggle (state-preserving) */}
+                <div
+                  role="radiogroup"
+                  aria-label="Builder document mode"
+                  data-testid="builder-doc-type-toggle"
+                  className="flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200/70"
+                >
+                  {(["test", "assignment"] as const).map((dt) => (
+                    <button
+                      key={dt}
+                      type="button"
+                      role="radio"
+                      aria-checked={documentType === dt}
+                      data-testid={`builder-doc-type-${dt}`}
+                      onClick={() => setDocumentType(dt)}
+                      className={`text-xs font-bold px-2.5 py-1 rounded-lg transition-all ${
+                        documentType === dt
+                          ? "bg-gray-900 text-white shadow-sm"
+                          : "text-gray-600 hover:text-gray-900"
+                      }`}
+                    >
+                      {dt === "test" ? "Test" : "Assignment"}
+                    </button>
+                  ))}
+                </div>
                 {/* Class Chips */}
                 <div className="flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-200/70">
                   {CLASS_OPTIONS.map((c) => (
                     <button
                       key={c}
-                      onClick={() => setClassGrade(c)}
+                      onClick={() => {
+                        if (c !== classGrade) resetSubjectFilters();
+                        setClassGrade(c);
+                      }}
                       className={`text-xs font-semibold px-2.5 py-1 rounded-lg transition-all ${
                         classGrade === c
                           ? "bg-white text-gray-900 shadow-sm"
@@ -1677,7 +2129,10 @@ export default function TestBuilderPage() {
                 {/* Subject Dropdown */}
                 <select
                   value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
+                  onChange={(e) => {
+                    resetSubjectFilters();
+                    setSubject(e.target.value);
+                  }}
                   className="bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-gray-800 outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer shadow-sm"
                 >
                   {availableSubjects.map((s) => (
@@ -1729,7 +2184,10 @@ export default function TestBuilderPage() {
                   </label>
                   <input
                     value={instituteName}
-                    onChange={(e) => setInstituteName(e.target.value)}
+                    onChange={(e) => {
+                      setInstituteName(e.target.value);
+                      saveBrandingPrefs({ instituteName: e.target.value });
+                    }}
                     placeholder="e.g. Apex Academy"
                     className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
                   />
@@ -1740,22 +2198,27 @@ export default function TestBuilderPage() {
                   </label>
                   <input
                     value={teacherName}
-                    onChange={(e) => setTeacherName(e.target.value)}
+                    onChange={(e) => {
+                      setTeacherName(e.target.value);
+                      saveBrandingPrefs({ teacherName: e.target.value });
+                    }}
                     placeholder="e.g. Prof. Sharma"
                     className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
                   />
                 </div>
-                <div>
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">
-                    Duration
-                  </label>
-                  <input
-                    value={duration}
-                    onChange={(e) => setDuration(e.target.value)}
-                    placeholder="e.g. 1.5 Hours"
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
-                  />
-                </div>
+                {!isAssignment && (
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">
+                      Duration
+                    </label>
+                    <input
+                      value={duration}
+                      onChange={(e) => setDuration(e.target.value)}
+                      placeholder="e.g. 1.5 Hours"
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">
                     Subtitle / Topic
@@ -1763,7 +2226,7 @@ export default function TestBuilderPage() {
                   <input
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
-                    placeholder={selectedChapter || "Chapter or Topic name"}
+                    placeholder={chapterName || "Chapter or Topic name"}
                     className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
                   />
                 </div>
@@ -1815,82 +2278,43 @@ export default function TestBuilderPage() {
                 </div>
               </div>
 
-              {/* Branding: logo + watermark */}
-              <div className="flex flex-wrap items-start gap-6 pt-3 border-t border-gray-100">
-                <div className="flex items-center gap-3">
-                  <input
-                    ref={logoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => handleLogoFile(e.target.files?.[0])}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => logoInputRef.current?.click()}
-                    className="w-14 h-14 rounded-xl border-2 border-dashed border-gray-300 hover:border-gray-500 bg-gray-50 flex items-center justify-center overflow-hidden flex-shrink-0"
-                    title={logoBase64 ? "Change logo" : "Add your logo"}
-                  >
-                    {logoBase64 ? (
-                      <img src={logoBase64} alt="Institute logo" className="max-w-full max-h-full object-contain p-1" />
-                    ) : (
-                      <ImageIcon className="w-5 h-5 text-gray-400" />
-                    )}
-                  </button>
-                  <div>
-                    <p className="text-xs font-semibold text-gray-800">Institute Logo</p>
-                    <p className="text-[10px] text-gray-500">Printed in the paper header (PDF &amp; Word)</p>
-                    <div className="flex items-center gap-2 mt-1">
-                      <button
-                        type="button"
-                        onClick={() => logoInputRef.current?.click()}
-                        className="text-[11px] font-semibold text-blue-700 hover:underline"
-                      >
-                        {logoBase64 ? "Change" : "Add your logo"}
-                      </button>
-                      {logoBase64 && (
-                        <button type="button" onClick={removeLogo} className="text-[11px] font-semibold text-rose-600 hover:underline">
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex-1 min-w-[240px]">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-gray-800 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={watermarkOn}
-                      onChange={(e) => setWatermarkOn(e.target.checked)}
-                      className="w-4 h-4 accent-gray-900"
-                    />
-                    Watermark on every page <span className="font-normal text-gray-500">(PDF)</span>
-                  </label>
-                  {watermarkOn && (
-                    <div className="mt-2 flex flex-wrap items-center gap-3">
-                      <input
-                        value={watermarkText}
-                        onChange={(e) => setWatermarkText(e.target.value.slice(0, 60))}
-                        placeholder={instituteName || "e.g. Apex Academy / CONFIDENTIAL"}
-                        className="flex-1 min-w-[180px] px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
-                      />
-                      <label
-                        className={`flex items-center gap-1.5 text-xs ${logoBase64 ? "text-gray-700 cursor-pointer" : "text-gray-400"}`}
-                        title={logoBase64 ? "" : "Add a logo first"}
-                      >
-                        <input
-                          type="checkbox"
-                          disabled={!logoBase64}
-                          checked={watermarkLogo && !!logoBase64}
-                          onChange={(e) => setWatermarkLogo(e.target.checked)}
-                          className="w-3.5 h-3.5 accent-gray-900"
-                        />
-                        Faded logo in background
-                      </label>
-                    </div>
-                  )}
-                </div>
+              {/* Shared Branding: logo + watermark */}
+              <div className="pt-3 border-t border-gray-100">
+                <PaperBrandingControls
+                  compact
+                  instanceId="builder"
+                  showIdentityFields={false}
+                  instituteName={instituteName}
+                  onInstituteNameChange={(v) => {
+                    setInstituteName(v);
+                    saveBrandingPrefs({ instituteName: v });
+                  }}
+                  teacherName={teacherName}
+                  onTeacherNameChange={(v) => {
+                    setTeacherName(v);
+                    saveBrandingPrefs({ teacherName: v });
+                  }}
+                  logoBase64={logoBase64 || ""}
+                  onLogoChange={(b64) => {
+                    setLogoBase64(b64 || null);
+                    saveBrandingPrefs({ logoBase64: b64 });
+                  }}
+                  watermarkEnabled={watermarkOn}
+                  onWatermarkEnabledChange={(en) => {
+                    setWatermarkOn(en);
+                    saveBrandingPrefs({ watermarkEnabled: en });
+                  }}
+                  watermarkText={watermarkText}
+                  onWatermarkTextChange={(txt) => {
+                    setWatermarkText(txt);
+                    saveBrandingPrefs({ watermarkText: txt });
+                  }}
+                  watermarkLogo={watermarkLogo}
+                  onWatermarkLogoChange={(en) => {
+                    setWatermarkLogo(en);
+                    saveBrandingPrefs({ watermarkLogo: en });
+                  }}
+                />
               </div>
             </div>
           </div>
@@ -1953,6 +2377,7 @@ export default function TestBuilderPage() {
                     {chapterStats.length} Chapters
                   </span>
                 </div>
+                {renderSourceControls("px-4 py-2.5 border-b border-gray-100 flex flex-wrap items-center gap-2")}
 
                 {/* Chapter Split Pane */}
                 <div className="grid grid-cols-12 min-h-[580px]">
@@ -1963,35 +2388,64 @@ export default function TestBuilderPage() {
                     ) : chapterStats.length === 0 ? (
                       <div className="p-4 text-center text-xs text-gray-400">No chapters found.</div>
                     ) : (
-                      chapterStats.map((ch) => {
-                        const isSelected = selectedChapter === ch.chapter;
-                        return (
+                      <>
+                        {newControls && (
                           <button
-                            key={ch.chapter}
-                            onMouseEnter={() => prefetchChapter(ch.chapter)}
-                            onClick={() => {
-                              setSelectedChapter(ch.chapter);
-                              setQuestionType("all");
-                              setSearchQuery("");
-                              setOffset(0);
-                            }}
+                            onMouseEnter={() => prefetchChapter(ALL_CHAPTERS)}
+                            onClick={() => selectChapter(ALL_CHAPTERS)}
                             className={`w-full text-left p-2.5 rounded-xl text-xs transition-colors flex items-center justify-between gap-1 ${
-                              isSelected
+                              isAllChapters
                                 ? "bg-gray-900 text-white font-semibold shadow-sm"
-                                : "text-gray-700 hover:bg-gray-100/80"
+                                : "text-gray-700 hover:bg-gray-100/80 font-semibold"
                             }`}
                           >
-                            <span className="truncate leading-tight">{ch.chapter}</span>
+                            <span className="truncate leading-tight">All chapters</span>
                             <span
                               className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 ${
-                                isSelected ? "bg-white/20 text-white" : "bg-gray-200/70 text-gray-600"
+                                isAllChapters ? "bg-white/20 text-white" : "bg-gray-200/70 text-gray-600"
                               }`}
                             >
-                              {ch.total}
+                              {chapterStats.reduce((sum, c) => sum + (Number(c.total) || 0), 0)}
                             </span>
                           </button>
-                        );
-                      })
+                        )}
+                        {chapterStats.map((ch) => {
+                          const isSelected = selectedChapter === ch.chapter;
+                          const pyqCount = effSource === "all" ? ch.pyq ?? 0 : 0;
+                          return (
+                            <button
+                              key={ch.chapter}
+                              onMouseEnter={() => prefetchChapter(ch.chapter)}
+                              onClick={() => selectChapter(ch.chapter)}
+                              className={`w-full text-left p-2.5 rounded-xl text-xs transition-colors flex items-center justify-between gap-1 ${
+                                isSelected
+                                  ? "bg-gray-900 text-white font-semibold shadow-sm"
+                                  : "text-gray-700 hover:bg-gray-100/80"
+                              }`}
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate leading-tight">{ch.chapter}</span>
+                                {pyqCount > 0 && (
+                                  <span
+                                    className={`mt-1 inline-block text-[9px] font-bold px-1.5 py-px rounded ${
+                                      isSelected ? "bg-white/20 text-white" : "bg-violet-50 text-violet-700 border border-violet-200/80"
+                                    }`}
+                                  >
+                                    PYQ {pyqCount}
+                                  </span>
+                                )}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 ${
+                                  isSelected ? "bg-white/20 text-white" : "bg-gray-200/70 text-gray-600"
+                                }`}
+                              >
+                                {ch.total}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </>
                     )}
                   </div>
 
@@ -2004,7 +2458,7 @@ export default function TestBuilderPage() {
                         <input
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder="Search questions in chapter..."
+                          placeholder={isAllChapters ? "Search questions in all chapters..." : "Search questions in chapter..."}
                           className="w-full pl-8 pr-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-gray-900"
                         />
                       </div>
@@ -2014,15 +2468,18 @@ export default function TestBuilderPage() {
                         onChange={(e) => setQuestionType(e.target.value)}
                         className="bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-gray-700 outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer"
                       >
-                        {Object.entries(TYPE_LABELS).map(([val, label]) => (
-                          <option key={val} value={val}>
-                            {label}
-                          </option>
-                        ))}
+                        {renderTypeOptions()}
                       </select>
 
                       {renderFigureFilter("bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-gray-700 outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer")}
                     </div>
+                    {newControls && (
+                      <div className="flex flex-wrap items-center justify-end gap-2 mb-3 -mt-1">
+                        {renderExtraFilters(
+                          "bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-gray-700 outline-none focus:ring-1 focus:ring-gray-900 cursor-pointer"
+                        )}
+                      </div>
+                    )}
 
                     {renderLibraryList()}
                   </div>
@@ -2034,14 +2491,21 @@ export default function TestBuilderPage() {
                 {/* Paper Summary Header */}
                 <div className="p-4 border-b border-gray-100 flex items-center justify-between">
                   <div>
-                    <h2 className="text-sm font-bold text-gray-900">Your Test Paper</h2>
+                    <h2 className="text-sm font-bold text-gray-900">
+                      {isAssignment ? "Your Assignment" : "Your Test Paper"}
+                    </h2>
                     <div className="flex items-center gap-2 mt-0.5 text-xs text-gray-500">
                       <span className="font-semibold text-gray-800">{testQuestions.length} Questions</span>
-                      <span>•</span>
-                      <span className="font-semibold text-emerald-600">{totalMarks} Marks</span>
-                      <span>•</span>
-                      <span className="text-gray-400">~{Math.max(15, totalMarks * 1.5)} mins</span>
+                      {!isAssignment && (
+                        <>
+                          <span>•</span>
+                          <span className="font-semibold text-emerald-600">{totalMarks} Marks</span>
+                          <span>•</span>
+                          <span className="text-gray-400">~{Math.max(15, totalMarks * 1.5)} mins</span>
+                        </>
+                      )}
                     </div>
+                    {mixedLanguageNote}
                   </div>
 
                   {testQuestions.length > 0 && (
@@ -2085,6 +2549,7 @@ export default function TestBuilderPage() {
                             onMoveUp={(id) => moveQuestion(id, -1)}
                             onMoveDown={(id) => moveQuestion(id, 1)}
                             isMobile={false}
+                            isAssignment={isAssignment}
                           />
                         ))}
                       </SortableContext>
@@ -2097,7 +2562,7 @@ export default function TestBuilderPage() {
                   <div className="p-4 border-t border-gray-100 bg-[#FAFAFC] space-y-3">
                     <div>
                       <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">
-                        Download Test Paper
+                        {isAssignment ? "Download Assignment" : "Download Test Paper"}
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <button
@@ -2106,7 +2571,7 @@ export default function TestBuilderPage() {
                           className="bg-gray-900 hover:bg-black text-white font-semibold py-2.5 px-3 rounded-xl text-xs shadow-sm flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                         >
                           {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                          Question Paper (PDF)
+                          {isAssignment ? "Assignment (PDF)" : "Question Paper (PDF)"}
                         </button>
 
                         <button
@@ -2160,20 +2625,22 @@ export default function TestBuilderPage() {
             <div>
               {mobileScreen === "library" ? (
                 <div>
+                  {renderSourceControls("flex flex-wrap items-center gap-2 mb-3")}
+
                   {/* Chapter Select Button */}
                   <button
                     onClick={() => setShowChapterSheet(true)}
-                    className="w-full p-3.5 bg-white border border-gray-200/80 rounded-2xl mb-3 flex items-center justify-between text-left shadow-sm active:bg-gray-50"
+                    className="w-full p-3.5 bg-white border border-gray-200/80 rounded-2xl mb-3 flex items-center justify-between gap-2 text-left shadow-sm active:bg-gray-50"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">
                         Chapter
                       </span>
                       <span className="text-sm font-semibold text-gray-900 block truncate mt-0.5">
-                        {selectedChapter || "Select a chapter..."}
+                        {isAllChapters ? "All chapters" : selectedChapter || "Select a chapter..."}
                       </span>
                     </div>
-                    <span className="text-xs font-semibold text-blue-600 bg-blue-50 border border-blue-100 px-2.5 py-1 rounded-lg">
+                    <span className="flex-shrink-0 text-xs font-semibold text-blue-600 bg-blue-50 border border-blue-100 px-2.5 py-1 rounded-lg">
                       Change ▾
                     </span>
                   </button>
@@ -2193,17 +2660,16 @@ export default function TestBuilderPage() {
                     <select
                       value={questionType}
                       onChange={(e) => setQuestionType(e.target.value)}
-                      className="bg-white border border-gray-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-gray-700 outline-none shadow-sm"
+                      className="bg-white border border-gray-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-gray-700 outline-none shadow-sm max-w-[9.5rem]"
                     >
-                      {Object.entries(TYPE_LABELS).map(([val, label]) => (
-                        <option key={val} value={val}>
-                          {label}
-                        </option>
-                      ))}
+                      {renderTypeOptions()}
                     </select>
                   </div>
-                  <div className="flex justify-end mb-3 -mt-1">
+                  <div className="flex flex-wrap items-center justify-end gap-2 mb-3 -mt-1">
                     {renderFigureFilter("bg-white border border-gray-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-gray-700 outline-none shadow-sm")}
+                    {renderExtraFilters(
+                      "bg-white border border-gray-200 rounded-xl px-2.5 py-2 text-xs font-semibold text-gray-700 outline-none shadow-sm"
+                    )}
                   </div>
 
                   {renderLibraryList()}
@@ -2214,8 +2680,9 @@ export default function TestBuilderPage() {
                   <div className="flex items-center justify-between">
                     <div>
                       <h2 className="text-sm font-bold text-gray-900">
-                        {testQuestions.length} Questions • {totalMarks} Marks
+                        {isAssignment ? `${testQuestions.length} Questions` : `${testQuestions.length} Questions • ${totalMarks} Marks`}
                       </h2>
+                      {mixedLanguageNote}
                     </div>
                     {testQuestions.length > 0 && (
                       <button
@@ -2254,6 +2721,7 @@ export default function TestBuilderPage() {
                             onMoveUp={(id) => moveQuestion(id, -1)}
                             onMoveDown={(id) => moveQuestion(id, 1)}
                             isMobile
+                            isAssignment={isAssignment}
                           />
                         ))}
                       </SortableContext>
@@ -2306,6 +2774,7 @@ export default function TestBuilderPage() {
             onViewPaper={() => setMobileScreen("paper")}
             onOpenLibrary={() => setMobileScreen("library")}
             activeScreen={mobileScreen}
+            isAssignment={isAssignment}
           />
         )}
 
@@ -2315,15 +2784,12 @@ export default function TestBuilderPage() {
           onClose={() => setShowChapterSheet(false)}
           chapterStats={chapterStats}
           selectedChapter={selectedChapter}
-          onSelect={(chapter) => {
-            setSelectedChapter(chapter);
-            setQuestionType("all");
-            setSearchQuery("");
-            setOffset(0);
-          }}
+          onSelect={selectChapter}
           statsLoading={statsLoading}
           subject={subject}
           classGrade={classGrade}
+          showAllChapters={newControls}
+          showPyqChips={effSource === "all"}
         />
 
         {/* Drag Overlay (Smooth Ghost Preview) */}
@@ -2333,7 +2799,7 @@ export default function TestBuilderPage() {
             // No truncateAt and no small fixed height: the whole question, options and math (G5 #6).
             // pointer-events-none so the ghost never blocks the drop target under it.
             <div className="p-3 bg-white border-2 border-gray-900 rounded-xl shadow-2xl w-[min(90vw,420px)] max-h-[70vh] overflow-hidden pointer-events-none">
-              <MemoQuestionContent question={draggedQuestion} />
+              <MemoQuestionBody question={draggedQuestion} />
             </div>
           ) : null}
         </DragOverlay>

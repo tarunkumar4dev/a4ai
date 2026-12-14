@@ -11,6 +11,8 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallba
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/providers/AuthProvider";
 import { supabase } from "@/lib/supabaseClient";
+import { FontSizeMenu } from "@/components/FontSizeMenu";
+import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { teacherDisplayName } from "@/lib/teacherName";
 import { toast } from "@/pages/institute/instituteToast";
 import { type InstituteTab, type InstituteView, readInstituteView, patchInstituteView, rememberScroll, recallScroll } from "@/pages/institute/instituteUrlState";
@@ -37,6 +39,7 @@ const loadBulkUpload = () => import("@/components/institute/BulkStudentUpload");
 const HODAttendanceDashboard = lazy(loadAttendance);
 const BatchManagementPanel = lazy(loadBatchSettings);
 const BulkStudentUpload = lazy(loadBulkUpload);
+const ClassTestsPanel = lazy(() => import("@/components/institute/ClassTestsPanel"));
 // Class → Subject → Batch screens (CLASS_SUBJECT_BATCH_ENABLED only; never loaded while the flag is off)
 const ClassesTab = lazy(() => import("@/pages/institute/classes/ClassesTab"));
 const TeachersSimple = lazy(() => import("@/pages/institute/classes/TeachersSimple"));
@@ -179,6 +182,7 @@ export default function InstituteDashboardPage() {
   const setSectionFilter = (section: string) => updateView({ section });
 
   const [isDarkMode, setIsDarkMode] = useState(false);
+  const { fontSize, setFontSize } = useFontSize();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   useSetVoiceAgentObstructed(mobileMenuOpen);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -886,7 +890,7 @@ export default function InstituteDashboardPage() {
     { id: "classes", icon: Icons.Layers, label: "Classes", badge: totalDepartments || undefined },
     { id: "teachers", icon: Icons.Users, label: "Teachers", badge: totalTeachersAll || undefined },
     { id: "students", icon: Icons.User, label: "Students", badge: totalStudents || undefined },
-    { id: "attendance", icon: Icons.Calendar, label: "Attendance" },
+    { id: "attendance", icon: Icons.Calendar, label: "Attendance & Marks" },
     { id: "analytics", icon: Icons.Chart, label: "Analytics" },
   ] : [
     { id: "overview", icon: Icons.Grid, label: "Dashboard" },
@@ -894,7 +898,7 @@ export default function InstituteDashboardPage() {
     { id: "teachers", icon: Icons.Users, label: "Teachers", badge: totalTeachersAll || undefined },
     { id: "students", icon: Icons.User, label: "Students", badge: totalStudents || undefined },
     { id: "batches", icon: Icons.Layers, label: "Batches", badge: totalBatches || undefined },
-    { id: "attendance", icon: Icons.Calendar, label: "Attendance" },
+    { id: "attendance", icon: Icons.Calendar, label: "Attendance & Marks" },
     { id: "analytics", icon: Icons.Chart, label: "Analytics" },
   ];
 
@@ -1077,6 +1081,13 @@ export default function InstituteDashboardPage() {
             <button onClick={() => setIsDarkMode(true)} className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-full text-[12px] font-bold transition-all ${isDarkMode ? "bg-white shadow-sm text-slate-800" : "text-slate-400"}`}><Icons.Moon /> Dark</button>
             <button onClick={() => setIsDarkMode(false)} className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-full text-[12px] font-bold transition-all ${!isDarkMode ? "bg-white shadow-sm text-slate-800" : "text-slate-400"}`}><Icons.Sun /> Light</button>
           </div>
+          <div role="radiogroup" aria-label="Text size" className="mt-2 flex items-center justify-between bg-slate-50 p-1.5 rounded-full">
+            {FONT_SIZE_OPTIONS.map((opt) => (
+              <button key={opt.value} role="radio" aria-checked={fontSize === opt.value} title={`${opt.label} text`} onClick={() => setFontSize(opt.value)} className={`flex-1 flex items-baseline justify-center gap-1 py-2 rounded-full text-[12px] font-bold transition-all ${fontSize === opt.value ? "bg-white shadow-sm text-slate-800" : "text-slate-400"}`}>
+                <span className="font-black leading-none" style={{ fontSize: `${opt.px - 2}px` }}>A</span> {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </aside>
 
@@ -1102,6 +1113,7 @@ export default function InstituteDashboardPage() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <FontSizeMenu className="h-auto w-auto p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" iconClassName="h-5 w-5" />
             <button
               onClick={() => setIsDarkMode(!isDarkMode)}
               aria-label="Toggle dark mode"
@@ -1718,8 +1730,8 @@ export default function InstituteDashboardPage() {
             <div className="anim-entrance" style={{ animationDelay: "0.05s" }}>
               <div className="mb-4 sm:mb-6 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Attendance</h2>
-                  <p className="text-sm text-slate-400 mt-1">Monitor teacher marking status and export monthly reports</p>
+                  <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Attendance &amp; Marks</h2>
+                  <p className="text-sm text-slate-400 mt-1">Monitor teacher marking status, class test marks and export monthly reports</p>
                 </div>
                 {!isHod && (
                   <button onClick={() => setShowDailyReport(true)}
@@ -1739,6 +1751,12 @@ export default function InstituteDashboardPage() {
                   subjects={subjects}
                 />
               </LazySection>
+              <div className="mt-6">
+                <LazySection label="Class test marks">
+                  <ClassTestsPanel instituteId={institute.id} instituteName={institute.name} senderName={displayName}
+                    batches={batches.map(b => ({ id: b.id, name: b.name }))} />
+                </LazySection>
+              </div>
             </div>
           )}
 

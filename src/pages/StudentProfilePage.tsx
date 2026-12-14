@@ -7,6 +7,12 @@ import { motion } from "framer-motion";
 import { supabase } from "@/lib/supabaseClient";
 import { useAccess } from "@/context/AccessProvider";
 import { INSTITUTE_STUDENTS_URL } from "@/pages/institute/instituteUrlState";
+import { buildReportCardMessage, formatMarks, loadStudentTestMarks, summarizeBySubject, type StudentTestResult } from "@/lib/classTests";
+import { waLink, WA_WINDOW } from "@/lib/parentNotify";
+
+/** text → safe inside the printed report's HTML (names, notes and test titles are typed by people) */
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 /* ─── Avatar ─────────────────────────────────────────────────────── */
 function Avatar({ gender, size = 80 }: { gender?: string | null; size?: number }) {
@@ -46,53 +52,70 @@ function AttBar({ pct }: { pct: number }) {
           style={{ height: "100%", borderRadius: 5, background: color }}
         />
       </div>
-      <span style={{ fontSize: 13, fontWeight: 700, color, minWidth: 38, textAlign: "right" }}>{pct}%</span>
+      <span style={{ fontSize: "0.8125rem", fontWeight: 700, color, minWidth: 38, textAlign: "right" }}>{pct}%</span>
     </div>
   );
 }
 
 /* ─── Report Card ────────────────────────────────────────────────── */
-function printReport(student: any, att: any, monthly: any[], instituteName: string, logoUrl?: string | null) {
+function printReport(student: any, att: any, monthly: any[], instituteName: string, logoUrl?: string | null,
+  tests: StudentTestResult[] = []) {
   const today = new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   const attColor = att.pct >= 85 ? "#22C55E" : att.pct >= 70 ? "#F59E0B" : "#EF4444";
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Report — ${student.name}</title>
+  const { subjects, overall } = summarizeBySubject(tests);
+  const marksHtml = tests.length === 0 ? "" : `
+<div class="sec">Test Marks</div>
+<div class="stats">
+  <div class="stat"><div class="sn" style="color:#7C3AED">${overall == null ? "—" : `${overall}%`}</div><div class="sl">Overall</div></div>
+  <div class="stat"><div class="sn" style="color:#64748B">${tests.length}</div><div class="sl">Tests</div></div>
+  <div class="stat"><div class="sn" style="color:#EF4444">${tests.filter(t => t.absent).length}</div><div class="sl">Absent</div></div>
+</div>
+<table>
+  <tr><th>Subject</th><th>Tests taken</th><th>Marks</th><th>Percentage</th></tr>
+  ${subjects.map(s => `<tr><td>${esc(s.subject)}</td><td>${s.taken} of ${s.tests}</td><td>${s.taken ? `${formatMarks(s.scored)} / ${formatMarks(s.outOf)}` : "—"}</td><td>${s.pct == null ? "—" : `${s.pct}%`}</td></tr>`).join("")}
+</table>
+<table style="margin-top:14px">
+  <tr><th>Date</th><th>Subject</th><th>Test</th><th>Marks</th></tr>
+  ${tests.map(t => `<tr><td>${esc(fmtDay(t.date))}</td><td>${esc(t.subjectName)}</td><td>${esc(t.title)}</td><td>${t.absent ? "Absent" : `${formatMarks(t.marks)} / ${formatMarks(t.maxMarks)}`}</td></tr>`).join("")}
+</table>`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Report — ${esc(student.name)}</title>
 <style>
   @page{size:A4;margin:20mm}*{margin:0;padding:0;box-sizing:border-box}
   body{font-family:'Segoe UI',system-ui,sans-serif;color:#1E293B;max-width:780px;margin:auto;padding:40px}
   .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #FF7043;padding-bottom:14px;margin-bottom:22px}
-  .inst{font-size:18px;font-weight:700;color:#C2410C}.sub{font-size:11px;color:#64748B}
-  .badge{border:2px solid #FF7043;border-radius:8px;padding:6px 14px;color:#FF7043;font-weight:700;font-size:12px}
-  .title{text-align:center;font-size:14px;font-weight:700;color:#FF7043;text-transform:uppercase;letter-spacing:2px;margin-bottom:20px}
+  .inst{font-size:1.125rem;font-weight:700;color:#C2410C}.sub{font-size:0.6875rem;color:#64748B}
+  .badge{border:2px solid #FF7043;border-radius:8px;padding:6px 14px;color:#FF7043;font-weight:700;font-size:0.75rem}
+  .title{text-align:center;font-size:0.875rem;font-weight:700;color:#FF7043;text-transform:uppercase;letter-spacing:2px;margin-bottom:20px}
   .row{display:flex;gap:24px;margin-bottom:24px}
-  .av{width:90px;height:90px;border-radius:12px;background:#FFF5F2;display:flex;align-items:center;justify-content:center;font-size:48px}
+  .av{width:90px;height:90px;border-radius:12px;background:#FFF5F2;display:flex;align-items:center;justify-content:center;font-size:3rem}
   .g2{display:grid;grid-template-columns:1fr 1fr;gap:6px 24px;flex:1}
-  .lbl{font-size:10px;color:#94A3B8;text-transform:uppercase}
-  .val{font-size:14px;font-weight:600;margin-bottom:6px}
-  .sec{font-size:12px;font-weight:700;color:#94A3B8;text-transform:uppercase;margin:20px 0 8px;border-bottom:1px solid #E2E8F0;padding-bottom:4px}
+  .lbl{font-size:0.625rem;color:#94A3B8;text-transform:uppercase}
+  .val{font-size:0.875rem;font-weight:600;margin-bottom:6px}
+  .sec{font-size:0.75rem;font-weight:700;color:#94A3B8;text-transform:uppercase;margin:20px 0 8px;border-bottom:1px solid #E2E8F0;padding-bottom:4px}
   .stats{display:flex;gap:28px;margin:10px 0}
-  .stat{text-align:center}.sn{font-size:26px;font-weight:800}.sl{font-size:10px;color:#94A3B8;text-transform:uppercase}
+  .stat{text-align:center}.sn{font-size:1.625rem;font-weight:800}.sl{font-size:0.625rem;color:#94A3B8;text-transform:uppercase}
   table{width:100%;border-collapse:collapse;margin-top:8px}
-  th{background:#F8FAFC;padding:8px 12px;text-align:left;font-size:10px;color:#64748B;text-transform:uppercase;border-bottom:2px solid #E2E8F0}
-  td{padding:8px 12px;font-size:13px;border-bottom:1px solid #F1F5F9}
-  .footer{margin-top:40px;padding-top:14px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;font-size:11px;color:#94A3B8}
+  th{background:#F8FAFC;padding:8px 12px;text-align:left;font-size:0.625rem;color:#64748B;text-transform:uppercase;border-bottom:2px solid #E2E8F0}
+  td{padding:8px 12px;font-size:0.8125rem;border-bottom:1px solid #F1F5F9}
+  .footer{margin-top:40px;padding-top:14px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;font-size:0.6875rem;color:#94A3B8}
 </style></head><body>
 <div class="hdr">
   <div style="display:flex;align-items:center;gap:14px">
-    ${logoUrl ? `<img src="${logoUrl}" alt="logo" style="width:60px;height:60px;border-radius:10px;object-fit:contain;border:1px solid #F1F5F9" />` : `<div style="width:60px;height:60px;border-radius:10px;background:#FFF5F2;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900;color:#FF7043;border:1px solid #FFE0D6">${instituteName.slice(0,2).toUpperCase()}</div>`}
-    <div><div class="inst">${instituteName}</div><div class="sub">Powered by a4ai.in</div></div>
+    ${logoUrl ? `<img src="${esc(logoUrl)}" alt="logo" style="width:60px;height:60px;border-radius:10px;object-fit:contain;border:1px solid #F1F5F9" />` : `<div style="width:60px;height:60px;border-radius:10px;background:#FFF5F2;display:flex;align-items:center;justify-content:center;font-size:1.375rem;font-weight:900;color:#FF7043;border:1px solid #FFE0D6">${esc(instituteName.slice(0,2).toUpperCase())}</div>`}
+    <div><div class="inst">${esc(instituteName)}</div><div class="sub">Powered by a4ai.in</div></div>
   </div>
   <div class="badge">a4ai</div>
 </div>
-<div class="title">Student Attendance Report</div>
+<div class="title">${tests.length ? "Student Report Card" : "Student Attendance Report"}</div>
 <div class="row">
   <div class="av">${student.gender === "female" ? "👧" : "👦"}</div>
   <div class="g2">
-    <div><div class="lbl">Name</div><div class="val">${student.name}</div></div>
-    <div><div class="lbl">Roll No.</div><div class="val">${student.roll_no || "—"}</div></div>
-    <div><div class="lbl">Batch</div><div class="val">${student.batchName || "—"}</div></div>
-    <div><div class="lbl">Class</div><div class="val">${student.class_level || "—"}</div></div>
-    ${student.parent_name ? `<div><div class="lbl">Parent</div><div class="val">${student.parent_name}</div></div>` : ""}
-    ${student.parent_phone ? `<div><div class="lbl">Contact</div><div class="val">${student.parent_phone}</div></div>` : ""}
+    <div><div class="lbl">Name</div><div class="val">${esc(student.name)}</div></div>
+    <div><div class="lbl">Roll No.</div><div class="val">${esc(student.roll_no || "—")}</div></div>
+    <div><div class="lbl">Batch</div><div class="val">${esc(student.batchName || "—")}</div></div>
+    <div><div class="lbl">Class</div><div class="val">${esc(student.class_level || "—")}</div></div>
+    ${student.parent_name ? `<div><div class="lbl">Parent</div><div class="val">${esc(student.parent_name)}</div></div>` : ""}
+    ${student.parent_phone ? `<div><div class="lbl">Contact</div><div class="val">${esc(student.parent_phone)}</div></div>` : ""}
   </div>
 </div>
 <div class="sec">Attendance Summary</div>
@@ -105,8 +128,9 @@ function printReport(student: any, att: any, monthly: any[], instituteName: stri
 ${monthly.length > 0 ? `
 <table>
   <tr><th>Month</th><th>Present</th><th>Total</th><th>Attendance %</th></tr>
-  ${monthly.map(m => `<tr><td>${m.month}</td><td>${m.present}</td><td>${m.total}</td><td>${m.pct}%</td></tr>`).join("")}
+  ${monthly.map(m => `<tr><td>${esc(m.month)}</td><td>${m.present}</td><td>${m.total}</td><td>${m.pct}%</td></tr>`).join("")}
 </table>` : ""}
+${marksHtml}
 <div class="footer">
   <div>Generated: ${today} · a4ai.in</div>
   <div>Signature: _____________________</div>
@@ -132,6 +156,9 @@ export default function StudentProfilePage() {
   const [instituteLogoUrl, setInstituteLogoUrl] = useState<string | null>(null);
   const [error, setError]       = useState<string | null>(null);
   const [denied, setDenied]     = useState(false);
+  // class test marks (Attendance & Marks, migration 49); available false = not on this database yet
+  const [tests, setTests]       = useState<{ available: boolean; results: StudentTestResult[]; error: string | null }>(
+    { available: false, results: [], error: null });
   const { access, loading: accessLoading } = useAccess();
   // Back = the page the profile was opened from (same tab + filters, see instituteUrlState.ts). Opened in a new
   // tab / from a link there is no in-app history: go to the students list (admin) or the user's home.
@@ -219,6 +246,15 @@ export default function StudentProfilePage() {
 
       setStudent({ ...s, batchName, class_level: batchClassLevel, deptName });
 
+      // ── 4b. Class test marks (every subject; get_student_test_marks checks a4_can_view_student) ──
+      try {
+        const tm = await loadStudentTestMarks(s.id);
+        setTests({ ...tm, error: null });
+      } catch (e) {
+        console.error("get_student_test_marks:", e);
+        setTests({ available: true, results: [], error: "Couldn't load test marks. Refresh the page to try again." });
+      }
+
       // ── 5. Attendance from attendance_records (v2) + class_sessions.session_date ──
       //     % = present / all marked classes (leave counts in the total, not as present — same as proctor view)
       const { data: attRows, error: attErr } = await supabase
@@ -268,7 +304,7 @@ export default function StudentProfilePage() {
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#F7F9FC" }}>
       <div style={{ textAlign: "center" }}>
         <div style={{ width: 40, height: 40, border: "3px solid #F0F2F5", borderTopColor: "#FF7043", borderRadius: "50%", animation: "spin 1s linear infinite", margin: "0 auto 12px" }} />
-        <p style={{ color: "#94A3B8", fontWeight: 600, fontSize: 14 }}>Loading student profile...</p>
+        <p style={{ color: "#94A3B8", fontWeight: 600, fontSize: "0.875rem" }}>Loading student profile...</p>
         <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
       </div>
     </div>
@@ -277,20 +313,20 @@ export default function StudentProfilePage() {
   // ── No access ──
   if (denied) return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16, background: "#F7F9FC", padding: 24 }}>
-      <div style={{ background: "#FEF3C7", borderRadius: 12, padding: "12px 20px", fontSize: 14, color: "#B45309", fontWeight: 600, maxWidth: 400, textAlign: "center" }}>
+      <div style={{ background: "#FEF3C7", borderRadius: 12, padding: "12px 20px", fontSize: "0.875rem", color: "#B45309", fontWeight: 600, maxWidth: 400, textAlign: "center" }}>
         🔒 No access — this student is not in your section or batch.
       </div>
-      <button onClick={goBack} style={{ background: "#FF7043", color: "#fff", border: "none", borderRadius: 10, padding: "10px 24px", fontWeight: 700, cursor: "pointer", fontSize: 14 }}>← Go Back</button>
+      <button onClick={goBack} style={{ background: "#FF7043", color: "#fff", border: "none", borderRadius: 10, padding: "10px 24px", fontWeight: 700, cursor: "pointer", fontSize: "0.875rem" }}>← Go Back</button>
     </div>
   );
 
   // ── Error ──
   if (error || !student) return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16, background: "#F7F9FC", padding: 24 }}>
-      <div style={{ background: "#FEE2E2", borderRadius: 12, padding: "12px 20px", fontSize: 14, color: "#DC2626", fontWeight: 600, maxWidth: 400, textAlign: "center" }}>
+      <div style={{ background: "#FEE2E2", borderRadius: 12, padding: "12px 20px", fontSize: "0.875rem", color: "#DC2626", fontWeight: 600, maxWidth: 400, textAlign: "center" }}>
         ⚠️ {error || "Student not found"}
       </div>
-      <button onClick={goBack} style={{ background: "#FF7043", color: "#fff", border: "none", borderRadius: 10, padding: "10px 24px", fontWeight: 700, cursor: "pointer", fontSize: 14 }}>← Go Back</button>
+      <button onClick={goBack} style={{ background: "#FF7043", color: "#fff", border: "none", borderRadius: 10, padding: "10px 24px", fontWeight: 700, cursor: "pointer", fontSize: "0.875rem" }}>← Go Back</button>
     </div>
   );
 
@@ -319,21 +355,38 @@ export default function StudentProfilePage() {
     student.address ? { label: "Address", value: student.address } : null,
   ].filter(Boolean);
 
+  const testSummary = summarizeBySubject(tests.results);
+  // WhatsApp the report summary to the parent (their own number only; null = no valid Indian mobile)
+  const shareLink = waLink(student.parent_phone, buildReportCardMessage({
+    guardianName: student.parent_name, instituteName, studentName: student.name,
+    className: student.batchName || student.class_level || "class",
+    attendancePct: att.total > 0 ? att.pct : null, results: tests.results,
+  }));
+  const marksColor = (p: number) => (p >= 75 ? "#16A34A" : p >= 50 ? "#D97706" : "#DC2626");
+
   return (
     <div style={{ minHeight: "100vh", background: "#F7F9FC", fontFamily: "'Plus Jakarta Sans',system-ui,sans-serif", paddingBottom: 48 }}>
 
       {/* ── Sticky Top Bar ── */}
       <div style={{ background: "#fff", borderBottom: "1px solid #F1F5F9", padding: "12px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", position: "sticky", top: 0, zIndex: 50, boxShadow: "0 1px 6px rgba(0,0,0,0.04)" }}>
         <button onClick={goBack}
-          style={{ display: "flex", alignItems: "center", gap: 6, background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 10, padding: "8px 14px", fontWeight: 700, fontSize: 13, color: "#475569", cursor: "pointer" }}>
+          style={{ display: "flex", alignItems: "center", gap: 6, background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 10, padding: "8px 14px", fontWeight: 700, fontSize: "0.8125rem", color: "#475569", cursor: "pointer" }}>
           ← Back
         </button>
-        <span style={{ fontSize: 14, fontWeight: 700, color: "#1E293B" }}>{student.name}</span>
-        <button onClick={() => printReport(student, att, monthly, instituteName, instituteLogoUrl)}
-          style={{ display: "flex", alignItems: "center", gap: 6, background: "#FF7043", color: "#fff", border: "none", borderRadius: 10, padding: "8px 16px", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
+        <span style={{ fontSize: "0.875rem", fontWeight: 700, color: "#1E293B" }}>{student.name}</span>
+        <button onClick={() => printReport(student, att, monthly, instituteName, instituteLogoUrl, tests.results)}
+          style={{ display: "flex", alignItems: "center", gap: 6, background: "#FF7043", color: "#fff", border: "none", borderRadius: 10, padding: "8px 16px", fontWeight: 700, fontSize: "0.8125rem", cursor: "pointer" }}>
           📄 Report Card
         </button>
       </div>
+      {shareLink && (
+        <div style={{ maxWidth: 640, margin: "12px auto 0", padding: "0 16px", display: "flex", justifyContent: "flex-end" }}>
+          <button type="button" onClick={() => window.open(shareLink, WA_WINDOW)} data-testid="share-report"
+            style={{ display: "flex", alignItems: "center", gap: 6, background: "#25D366", color: "#fff", border: "none", borderRadius: 10, padding: "8px 16px", fontWeight: 700, fontSize: "0.8125rem", cursor: "pointer" }}>
+            📱 Share with parent
+          </button>
+        </div>
+      )}
 
       <div style={{ maxWidth: 640, margin: "24px auto", padding: "0 16px", display: "flex", flexDirection: "column", gap: 14 }}>
 
@@ -347,9 +400,9 @@ export default function StudentProfilePage() {
               <Avatar gender={student.gender} size={76} />
             </div>
             <div style={{ color: "#fff", minWidth: 0 }}>
-              <h1 style={{ fontSize: 20, fontWeight: 800, margin: 0, lineHeight: 1.2 }}>{student.name}</h1>
-              <p style={{ opacity: 0.85, fontSize: 13, margin: "4px 0 0" }}>{student.batchName} · Roll {student.roll_no || "—"}</p>
-              {student.deptName && <p style={{ opacity: 0.7, fontSize: 12, margin: "2px 0 0" }}>{student.deptName}</p>}
+              <h1 style={{ fontSize: "1.25rem", fontWeight: 800, margin: 0, lineHeight: 1.2 }}>{student.name}</h1>
+              <p style={{ opacity: 0.85, fontSize: "0.8125rem", margin: "4px 0 0" }}>{student.batchName} · Roll {student.roll_no || "—"}</p>
+              {student.deptName && <p style={{ opacity: 0.7, fontSize: "0.75rem", margin: "2px 0 0" }}>{student.deptName}</p>}
             </div>
           </div>
 
@@ -360,23 +413,24 @@ export default function StudentProfilePage() {
               { label: "Present",    value: att.present,   color: "#FF7043" },
               { label: "Absent",     value: att.absent,    color: "#EF4444" },
               { label: "Total Classes", value: att.total,     color: "#64748B" },
+              ...(testSummary.overall != null ? [{ label: "Test Marks", value: `${testSummary.overall}%`, color: "#7C3AED" }] : []),
             ].map((chip, i) => (
               <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}
                 style={{ background: "#fff", borderRadius: 12, padding: "8px 14px", boxShadow: "0 2px 12px rgba(0,0,0,0.08)", textAlign: "center", minWidth: 64 }}>
-                <div style={{ fontSize: 18, fontWeight: 800, color: chip.color, lineHeight: 1 }}>{chip.value}</div>
-                <div style={{ fontSize: 9, color: "#94A3B8", marginTop: 3, textTransform: "uppercase", letterSpacing: 0.5 }}>{chip.label}</div>
+                <div style={{ fontSize: "1.125rem", fontWeight: 800, color: chip.color, lineHeight: 1 }}>{chip.value}</div>
+                <div style={{ fontSize: "0.5625rem", color: "#94A3B8", marginTop: 3, textTransform: "uppercase", letterSpacing: 0.5 }}>{chip.label}</div>
               </motion.div>
             ))}
           </div>
 
           {/* student details */}
           <div style={{ padding: "18px 22px 22px", borderTop: "1px solid #F1F5F9", marginTop: 14 }}>
-            <p style={{ fontSize: 10, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: 1, marginBottom: 12 }}>Student Details</p>
+            <p style={{ fontSize: "0.625rem", fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: 1, marginBottom: 12 }}>Student Details</p>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px 20px" }}>
               {details.map((d: any, i) => (
                 <div key={i}>
-                  <div style={{ fontSize: 10, color: "#94A3B8", marginBottom: 2 }}>{d.label}</div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: "#1E293B", wordBreak: "break-word" }}>{d.value}</div>
+                  <div style={{ fontSize: "0.625rem", color: "#94A3B8", marginBottom: 2 }}>{d.label}</div>
+                  <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "#1E293B", wordBreak: "break-word" }}>{d.value}</div>
                 </div>
               ))}
             </div>
@@ -388,12 +442,12 @@ export default function StudentProfilePage() {
           style={{ background: "#fff", borderRadius: 20, padding: "20px 22px", boxShadow: "0 4px 20px rgba(0,0,0,0.06)" }}>
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-            <p style={{ fontSize: 10, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: 1, margin: 0 }}>Monthly Attendance</p>
-            <span style={{ background: attBadge.bg, color: attBadge.color, fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 20 }}>{attBadge.label}</span>
+            <p style={{ fontSize: "0.625rem", fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: 1, margin: 0 }}>Monthly Attendance</p>
+            <span style={{ background: attBadge.bg, color: attBadge.color, fontSize: "0.6875rem", fontWeight: 700, padding: "3px 10px", borderRadius: 20 }}>{attBadge.label}</span>
           </div>
 
           {monthly.length === 0 ? (
-            <div style={{ textAlign: "center", padding: "20px 0", color: "#94A3B8", fontSize: 13 }}>
+            <div style={{ textAlign: "center", padding: "20px 0", color: "#94A3B8", fontSize: "0.8125rem" }}>
               {att.total === 0
                 ? "No attendance records yet — mark attendance from the Attendance tab."
                 : `${att.present} present / ${att.total} total days`}
@@ -402,14 +456,77 @@ export default function StudentProfilePage() {
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {monthly.map((m, i) => (
                 <div key={i} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: "#64748B", minWidth: 72 }}>{m.month}</span>
+                  <span style={{ fontSize: "0.75rem", fontWeight: 600, color: "#64748B", minWidth: 72 }}>{m.month}</span>
                   <div style={{ flex: 1 }}><AttBar pct={m.pct} /></div>
-                  <span style={{ fontSize: 11, color: "#94A3B8", minWidth: 52, textAlign: "right" }}>{m.present}/{m.total}</span>
+                  <span style={{ fontSize: "0.6875rem", color: "#94A3B8", minWidth: 52, textAlign: "right" }}>{m.present}/{m.total}</span>
                 </div>
               ))}
             </div>
           )}
         </motion.div>
+
+        {/* ── Test Marks Card (class tests from Attendance & Marks) ── */}
+        {tests.available && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }} data-testid="test-marks-card"
+            style={{ background: "#fff", borderRadius: 20, padding: "20px 22px", boxShadow: "0 4px 20px rgba(0,0,0,0.06)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, gap: 8 }}>
+              <p style={{ fontSize: "0.625rem", fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: 1, margin: 0 }}>Test Marks</p>
+              {testSummary.overall != null && (
+                <span style={{ background: "#F5F3FF", color: "#6D28D9", fontSize: "0.6875rem", fontWeight: 700, padding: "3px 10px", borderRadius: 20 }}>
+                  Overall {testSummary.overall}%
+                </span>
+              )}
+            </div>
+
+            {tests.error ? (
+              <div role="alert" style={{ padding: "12px 0", color: "#DC2626", fontSize: "0.8125rem", fontWeight: 600 }}>{tests.error}</div>
+            ) : tests.results.length === 0 ? (
+              <div style={{ textAlign: "center", padding: "20px 0", color: "#94A3B8", fontSize: "0.8125rem" }}>
+                No test marks yet. Teachers add them in Attendance &amp; Marks on a test day.
+              </div>
+            ) : (
+              <>
+                {/* per subject: marks scored / possible over the tests taken */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {testSummary.subjects.map(sub => (
+                    <div key={sub.subject} style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <span style={{ fontSize: "0.75rem", fontWeight: 600, color: "#475569", minWidth: 88, maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={sub.subject}>{sub.subject}</span>
+                      <div style={{ flex: 1 }}>
+                        {sub.pct == null
+                          ? <span style={{ fontSize: "0.75rem", color: "#94A3B8" }}>Absent in every test</span>
+                          : <AttBar pct={Math.round(sub.pct)} />}
+                      </div>
+                      <span style={{ fontSize: "0.6875rem", color: "#94A3B8", minWidth: 64, textAlign: "right" }}>
+                        {sub.taken ? `${formatMarks(sub.scored)}/${formatMarks(sub.outOf)}` : "—"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* every test, newest first */}
+                <div style={{ marginTop: 18, borderTop: "1px solid #F1F5F9" }}>
+                  {tests.results.map(t => (
+                    <div key={t.testId} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: "1px solid #F8FAFC" }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: "0.8125rem", fontWeight: 600, color: "#1E293B", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {t.subjectName} · {t.title}
+                        </div>
+                        <div style={{ fontSize: "0.6875rem", color: "#94A3B8" }}>{fmtDay(t.date)}{t.batchName ? ` · ${t.batchName}` : ""}</div>
+                      </div>
+                      {t.absent ? (
+                        <span style={{ background: "#FEE2E2", color: "#DC2626", fontSize: "0.6875rem", fontWeight: 700, padding: "3px 10px", borderRadius: 20 }}>Absent</span>
+                      ) : (
+                        <span style={{ fontSize: "0.875rem", fontWeight: 800, color: t.pct == null ? "#64748B" : marksColor(t.pct), whiteSpace: "nowrap" }}>
+                          {formatMarks(t.marks)}<span style={{ fontWeight: 600, color: "#94A3B8" }}>/{formatMarks(t.maxMarks)}</span>
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </motion.div>
+        )}
 
       </div>
     </div>

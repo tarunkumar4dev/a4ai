@@ -5,9 +5,10 @@
 import { supabase } from "@/lib/supabaseClient";
 import {
   rangeStartDate, rangeStartTimestamp,
-  type AssignmentRow, type AttRecord, type AttSession, type CopySheetRow,
+  type AssignmentRow, type AttRecord, type AttSession, type ClassTestRow, type CopySheetRow,
   type SubmissionRow, type TimeRange,
 } from "@/lib/teacherAnalytics";
+import { loadClassTestRows } from "@/lib/teacherAnalyticsData";
 
 const PAGE = 1000;
 const PARALLEL = 3;
@@ -76,13 +77,13 @@ export async function loadInstituteAttendance(
   };
 }
 
-export interface InstituteMarksData { assignments: AssignmentRow[]; submissions: SubmissionRow[]; sheets: CopySheetRow[] }
+export interface InstituteMarksData { assignments: AssignmentRow[]; submissions: SubmissionRow[]; sheets: CopySheetRow[]; tests: ClassTestRow[] }
 
-/** All assignments + submissions + approved copy check sheets across every batch in the institute. */
+/** All assignments + submissions + approved copy check sheets + class tests across every batch in the institute. */
 export async function loadInstituteMarks(
   instituteId: string, batchIds: string[], range: TimeRange,
 ): Promise<InstituteMarksData> {
-  if (!batchIds.length) return { assignments: [], submissions: [], sheets: [] };
+  if (!batchIds.length) return { assignments: [], submissions: [], sheets: [], tests: [] };
   const since = rangeStartTimestamp(range, new Date(), 2);
 
   type AsgRow = {
@@ -128,10 +129,11 @@ export async function loadInstituteMarks(
     return q.order("id").range(from, to);
   });
 
-  const [asg, subs, sheets] = await Promise.all([assignmentsP, submissionsP, sheetsP]);
+  const [asg, subs, sheets, tests] = await Promise.all([assignmentsP, submissionsP, sheetsP, loadClassTestRows(batchIds, range, null)]);
   const inScope = new Set(batchIds);
 
   return {
+    tests,
     assignments: asg.map((a) => ({
       id: a.id, title: a.title ?? "", maxMarks: num(a.max_marks), countPolicy: a.count_policy, createdAt: a.created_at,
       batchId: a.batch_id, deadline: a.deadline,

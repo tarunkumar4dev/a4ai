@@ -10,6 +10,7 @@ interface PreviewModalProps {
 
 export const PreviewModal = ({ isOpen, onClose, data }: PreviewModalProps) => {
     if (!isOpen) return null;
+    const isAssignment = data?.documentType === "assignment";
 
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
@@ -31,7 +32,9 @@ export const PreviewModal = ({ isOpen, onClose, data }: PreviewModalProps) => {
                             <FileText size={20} />
                         </div>
                         <div>
-                            <h3 className="text-lg font-bold text-[#111827]">Test Preview</h3>
+                            <h3 className="text-lg font-bold text-[#111827]">
+                                {isAssignment ? "Assignment Preview" : "Test Preview"}
+                            </h3>
                             <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Review Configuration</p>
                         </div>
                     </div>
@@ -45,8 +48,18 @@ export const PreviewModal = ({ isOpen, onClose, data }: PreviewModalProps) => {
                     {/* Exam Meta */}
                     <div className="grid grid-cols-2 gap-4">
                         <div className="p-5 bg-gradient-to-br from-[#F9FAFB] to-white rounded-[20px] border border-[#E5E7EB] shadow-sm">
-                            <span className="text-[10px] font-bold text-[#2563EB] uppercase tracking-wider mb-2 block">Exam Title</span>
-                            <p className="font-bold text-[#111827] text-lg">{data.examTitle || "Untitled Exam"}</p>
+                            <span className="text-[10px] font-bold text-[#2563EB] uppercase tracking-wider mb-2 block">
+                                {isAssignment ? "Assignment Title" : "Exam Title"}
+                            </span>
+                            <p className="font-bold text-[#111827] text-lg">
+                                {data.examTitle || (isAssignment ? "Untitled Assignment" : "Untitled Exam")}
+                            </p>
+                            {data.instituteName && (
+                                <p className="text-xs font-semibold text-gray-500 mt-1">{data.instituteName}</p>
+                            )}
+                            {data.teacherName && (
+                                <p className="text-xs text-gray-500">Teacher: {data.teacherName}</p>
+                            )}
                         </div>
                         <div className="p-5 bg-gradient-to-br from-[#F9FAFB] to-white rounded-[20px] border border-[#E5E7EB] shadow-sm space-y-1">
                              <div className="flex items-center gap-2 text-sm font-semibold text-gray-600">
@@ -60,7 +73,9 @@ export const PreviewModal = ({ isOpen, onClose, data }: PreviewModalProps) => {
 
                     {/* Table Data */}
                     <div>
-                        <h4 className="text-sm font-bold text-[#111827] mb-4 uppercase tracking-wide">Section Structure</h4>
+                        <h4 className="text-sm font-bold text-[#111827] mb-4 uppercase tracking-wide">
+                            {isAssignment ? "Topic & Question Structure" : "Section Structure"}
+                        </h4>
                         <div className="border border-[#E5E7EB] rounded-[16px] overflow-hidden shadow-sm">
                              <table className="w-full text-sm text-left">
                                 <thead className="bg-[#F9FAFB] text-gray-400 font-bold uppercase text-[10px] tracking-wider">

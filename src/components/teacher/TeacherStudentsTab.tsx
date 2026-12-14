@@ -38,7 +38,16 @@ import {
   PhoneCall,
   LayoutGrid,
   List,
+  UserMinus,
 } from "lucide-react";
+
+/** Message for a failed teacher_add_student / teacher_remove_student call. */
+function rosterError(err: { code?: string; message?: string }): string {
+  if (err.code === "PGRST202") {
+    return "Adding / removing students needs a one-time database update (migration 51). Ask your admin to run it.";
+  }
+  return err.message || "Something went wrong. Please try again.";
+}
 
 /* ─── Interfaces ────────────────────────────────────────────────────────── */
 export interface BatchInfo {
@@ -130,6 +139,15 @@ export default function TeacherStudentsTab({
   const [submittingAdd, setSubmittingAdd] = useState(false);
 
   const scope = useMyScope();
+  /** Batches whose student list I may change (migration 51, a4_can_manage_batch_roster): admin / HOD → the batches
+   *  they manage; a teacher → the batches they teach + the batches of sections they are class teacher of. */
+  const rosterBatches = useMemo(() => {
+    const byId = new Map<string, (typeof scope.batches)[number]>();
+    [...scope.manageableBatches, ...scope.batches].forEach((b) => byId.set(b.id, b));
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [scope.manageableBatches, scope.batches]);
+  const canAddStudents = rosterBatches.length > 0;
+  const [removingBatchId, setRemovingBatchId] = useState<string | null>(null);
   /** Not assigned anywhere yet (no teaching batch, not a proctor) → dedicated empty state. */
   const noScope = !scope.loading && !scope.isAdmin && batches.length === 0 && scope.proctorSectionIds.length === 0;
 
@@ -179,8 +197,8 @@ export default function TeacherStudentsTab({
       });
       setBatches(batchRows);
 
-      // Pre-select a batch in the add form — only batches this user may add students to (admin / HOD)
-      const firstAddable = scope.manageableBatches[0];
+      // Pre-select a batch in the add form — one this user may add students to (see rosterBatches)
+      const firstAddable = scope.manageableBatches[0] ?? scope.batches[0];
       if (firstAddable && !addForm.batch_id) {
         setAddForm((prev) => ({
           ...prev,
@@ -323,15 +341,54 @@ export default function TeacherStudentsTab({
       toast.error("Institute ID missing");
       return;
     }
-    // Only admin / HOD may add students (RLS stu_insert), and only into batches they manage.
-    const targetBatch = scope.manageableBatches.find((b) => b.id === addForm.batch_id);
-    if (!scope.canManageStudents || !targetBatch) {
-      toast.error(HOD_ENABLED ? "Only the admin or HOD can add students to this batch." : "Only the admin can add students to this batch.");
+    // Only into a batch whose list I may change (rosterBatches). Admin / HOD into a batch they manage keep the direct
+    // insert (RLS stu_insert); everyone else goes through teacher_add_student (migration 51), which checks the same
+    // rule on the server and creates a crypto-random access code.
+    const targetBatch = rosterBatches.find((b) => b.id === addForm.batch_id);
+    if (!targetBatch) {
+      toast.error("Pick one of your batches.");
       return;
     }
+    const directInsert = scope.canManageStudents && scope.manageableBatches.some((b) => b.id === targetBatch.id);
+    const resetForm = () =>
+      setAddForm({
+        name: "",
+        roll_no: "",
+        batch_id: rosterBatches[0]?.id || "",
+        class_level: rosterBatches[0]?.class_level || "",
+        parent_name: "",
+        parent_phone: "",
+        phone: "",
+        email: "",
+        gender: "male",
+      });
 
     setSubmittingAdd(true);
     try {
+      if (!directInsert) {
+        const { data, error } = await supabase.rpc("teacher_add_student", {
+          p_batch_id: targetBatch.id,
+          p_name: addForm.name.trim(),
+          p_roll_no: addForm.roll_no.trim() || null,
+          p_class_level: addForm.class_level.trim() || null,
+          p_parent_name: addForm.parent_name.trim() || null,
+          p_parent_phone: addForm.parent_phone.trim() || null,
+          p_phone: addForm.phone.trim() || null,
+          p_email: addForm.email.trim() || null,
+          p_gender: addForm.gender || null,
+        });
+        if (error) {
+          toast.error(rosterError(error));
+          return;
+        }
+        const code = (data as { access_code?: string } | null)?.access_code;
+        toast.success(`${addForm.name.trim()} enrolled in ${targetBatch.name}${code ? ` — access code ${code}` : ""}`);
+        setShowAddModal(false);
+        resetForm();
+        loadData(true);
+        return;
+      }
+
       const payload: any = {
         institute_id: instituteId,
         department_id: targetBatch.department_id,
@@ -378,17 +435,7 @@ export default function TeacherStudentsTab({
 
       toast.success(`${addForm.name} enrolled successfully!`);
       setShowAddModal(false);
-      setAddForm({
-        name: "",
-        roll_no: "",
-        batch_id: scope.manageableBatches[0]?.id || "",
-        class_level: scope.manageableBatches[0]?.class_level || "",
-        parent_name: "",
-        parent_phone: "",
-        phone: "",
-        email: "",
-        gender: "male",
-      });
+      resetForm();
 
       // Reload roster
       loadData(true);
@@ -396,6 +443,36 @@ export default function TeacherStudentsTab({
       toast.error(err?.message || "Failed to add student");
     } finally {
       setSubmittingAdd(false);
+    }
+  }
+
+  /* ─── Remove Student Handler (teacher_remove_student, migration 51) ───────────── */
+  /** Takes the student out of ONE of my batches. Left in no batch, they are deactivated: hidden from every list and
+   *  roster, attendance and marks history kept. Only the institute admin can delete a student for good. */
+  async function handleRemoveStudent(student: StudentRecord, batch: { id: string; name: string }) {
+    if (!window.confirm(`Remove ${student.name} from ${batch.name}?`)) return;
+    if (!window.confirm(
+      `Are you sure? ${student.name} will no longer be in ${batch.name}. If they are not in any other batch, ` +
+      `they will be hidden from all lists (their attendance and marks are kept).`)) return;
+
+    setRemovingBatchId(batch.id);
+    try {
+      const { data, error } = await supabase.rpc("teacher_remove_student", {
+        p_student_id: student.id,
+        p_batch_id: batch.id,
+      });
+      if (error) {
+        toast.error(rosterError(error));
+        return;
+      }
+      const deactivated = (data as { deactivated?: boolean } | null)?.deactivated;
+      toast.success(deactivated
+        ? `${student.name} removed from ${batch.name} (in no other batch, so hidden from all lists)`
+        : `${student.name} removed from ${batch.name}`);
+      setSelectedStudent(null);
+      loadData(true);
+    } finally {
+      setRemovingBatchId(null);
     }
   }
 
@@ -661,8 +738,8 @@ export default function TeacherStudentsTab({
             </button>
           )}
 
-          {/* Add Student Button — admin / HOD only */}
-          {scope.canManageStudents && (
+          {/* Add Student Button — anyone who may change a batch's student list (rosterBatches) */}
+          {canAddStudents && (
             <button
               onClick={() => setShowAddModal(true)}
               className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7043] to-[#F4511E] hover:from-[#F4511E] hover:to-[#E64A19] text-white font-bold text-xs sm:text-sm flex items-center gap-2 transition-all shadow-md shadow-orange-500/20 active:scale-95"
@@ -956,7 +1033,7 @@ export default function TeacherStudentsTab({
               : "Try adjusting your search query, batch filter, or attendance status to find who you're looking for."}
           </p>
           {students.length === 0 ? (
-            scope.canManageStudents && !noScope && <button
+            canAddStudents && !noScope && <button
               onClick={() => setShowAddModal(true)}
               className="px-5 py-2.5 rounded-xl bg-[#FF7043] text-white font-bold text-sm shadow-md hover:bg-[#F4511E] transition-all inline-flex items-center gap-2"
             >
@@ -1449,6 +1526,26 @@ export default function TeacherStudentsTab({
               )}
             </div>
 
+            {/* Remove from one of my batches (teacher_remove_student) */}
+            {(() => {
+              const removable = rosterBatches.filter((b) => inBatch(selectedStudent, b.id));
+              return removable.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {removable.map((b) => (
+                    <button
+                      key={b.id}
+                      onClick={() => handleRemoveStudent(selectedStudent, b)}
+                      disabled={removingBatchId !== null}
+                      className="px-3 py-2 rounded-xl border border-red-200 dark:border-red-500/30 text-red-600 dark:text-red-400 text-xs font-bold hover:bg-red-50 dark:hover:bg-red-500/10 flex items-center gap-1.5 transition-all disabled:opacity-50"
+                    >
+                      <UserMinus className="w-3.5 h-3.5" />
+                      <span>{removingBatchId === b.id ? "Removing…" : `Remove from ${b.name}`}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
+
             {/* Modal Actions */}
             <div className="flex items-center justify-between gap-3 pt-2">
               {selectedStudent.parent_phone ? (
@@ -1543,7 +1640,7 @@ export default function TeacherStudentsTab({
                     required
                     value={addForm.batch_id}
                     onChange={(e) => {
-                      const sel = scope.manageableBatches.find((b) => b.id === e.target.value);
+                      const sel = rosterBatches.find((b) => b.id === e.target.value);
                       setAddForm({
                         ...addForm,
                         batch_id: e.target.value,
@@ -1552,7 +1649,7 @@ export default function TeacherStudentsTab({
                     }}
                     className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 text-xs font-bold outline-none focus:border-[#FF7043] text-slate-800 dark:text-white"
                   >
-                    {scope.manageableBatches.map((b) => (
+                    {rosterBatches.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.name} {b.class_level ? `(${b.class_level})` : ""}
                       </option>

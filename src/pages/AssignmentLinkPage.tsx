@@ -15,6 +15,7 @@ import { fmtLeft } from "@/lib/uploadLink/time";
 import { OfflineBanner } from "@/components/uploadLink/ui";
 import { useCountdown } from "@/hooks/useUploadLinkTimers";
 import { BLACK_BTN } from "@/lib/uploadLink/styles";
+import { isStudentAssignmentMode } from "@/lib/documentContract";
 
 
 // the upload screen (and its code) loads only after the student confirmed the code
@@ -216,7 +217,7 @@ export default function AssignmentLinkPage({ token }: { token: string }) {
       <div data-testid="link-header">
         <h1 className="text-lg sm:text-xl font-bold break-words">{asg.title}</h1>
         <p className="text-xs sm:text-sm mt-1" style={{ color: T.textSecondary }}>
-          {asg.batch_name ? `${asg.batch_name} · ` : ""}{asg.max_marks ? `${asg.max_marks} marks · ` : ""}
+          {asg.batch_name ? `${asg.batch_name} · ` : ""}{asg.max_marks && !isStudentAssignmentMode(asg) ? `${asg.max_marks} marks · ` : ""}
           {asg.closes_at ? `Deadline ${fmtIST(asg.closes_at)}` : "No deadline"}
         </p>
         {link.state === "open" && closesAt && (

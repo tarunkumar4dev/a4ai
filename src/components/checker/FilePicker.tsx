@@ -25,23 +25,27 @@ export default function FilePicker({ label, files, setFiles, maxFiles, optional 
   };
 
   return (
-    <div className="rounded-2xl border border-gray-200 bg-white p-4">
-      <div className="flex items-center justify-between mb-2">
-        <p className="text-sm font-bold text-gray-800">{label}{optional && <span className="text-gray-400 font-medium"> (optional)</span>}</p>
-        {files.length > 0 && <button className="text-xs text-red-500 font-semibold" onClick={() => setFiles([])}>Clear</button>}
+    <div className="ck-inset rounded-2xl p-3.5 sm:p-4">
+      <div className="mb-3 flex min-h-[32px] items-center justify-between gap-2">
+        <p className="text-sm font-bold text-gray-900">
+          {label}{optional && <span className="font-medium text-gray-500"> (optional)</span>}
+          {files.length > 0 && <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">{files.length} added</span>}
+        </p>
+        {files.length > 0 && <button type="button" className="ck-btn ck-btn-link-danger min-h-[36px] rounded-lg px-2 text-xs" onClick={() => setFiles([])} aria-label={`Clear ${label} files`}>Clear</button>}
       </div>
       {files.length > 0 && (
-        <div className="flex flex-wrap gap-2 mb-3">
+        <div className="mb-3 flex flex-wrap gap-1.5" aria-live="polite">
           {files.map((f, i) => (
-            <span key={i} className="text-xs bg-gray-100 rounded-lg px-2 py-1 text-gray-700 max-w-[160px] truncate">
-              {f.type === "application/pdf" ? <FileText size={12} className="inline -mt-0.5" /> : <ImageIcon size={12} className="inline -mt-0.5" />} {i + 1}. {f.name}
+            <span key={i} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-800 sm:max-w-[220px]">
+              {f.type === "application/pdf" ? <FileText size={13} className="shrink-0 text-gray-500" aria-hidden="true" /> : <ImageIcon size={13} className="shrink-0 text-gray-500" aria-hidden="true" />}
+              <span className="truncate"> {i + 1}. {f.name}</span>
             </span>
           ))}
         </div>
       )}
       <div className="grid grid-cols-2 gap-2">
-        <button type="button" onClick={() => cam.current?.click()} className="py-3 rounded-xl bg-gray-900 text-white text-sm font-bold active:scale-[0.98] inline-flex items-center justify-center gap-1.5"><Camera size={16} /> Take photo</button>
-        <button type="button" onClick={() => pick.current?.click()} className="py-3 rounded-xl bg-gray-100 text-gray-800 text-sm font-bold active:scale-[0.98] inline-flex items-center justify-center gap-1.5"><Images size={16} /> Gallery / PDF</button>
+        <button type="button" onClick={() => cam.current?.click()} className="ck-btn ck-btn-primary min-h-[48px] rounded-xl px-2 text-sm"><Camera size={16} aria-hidden="true" /> Take photo</button>
+        <button type="button" onClick={() => pick.current?.click()} className="ck-btn ck-btn-secondary min-h-[48px] rounded-xl px-2 text-sm"><Images size={16} aria-hidden="true" /> Gallery / PDF</button>
       </div>
       <input ref={cam} type="file" accept="image/*" capture="environment" className="hidden" onChange={add} />
       <input ref={pick} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={add} />

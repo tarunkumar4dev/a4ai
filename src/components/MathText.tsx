@@ -1,5 +1,3 @@
-// src/components/MathText.tsx
-// KaTeX-based LaTeX renderer — supports inline ($...$, \(...\)) and display ($$...$$, \[...\]) math
 import { useMemo } from "react";
 import "katex/dist/katex.min.css";
 import { escHtml, renderMathToHtml } from "@/lib/mathRender";
@@ -12,15 +10,16 @@ interface MathTextProps {
 const MathText = ({ text, className = "" }: MathTextProps) => {
   const rendered = useMemo(() => {
     try {
-      return renderMathToHtml(text);
+      return renderMathToHtml(String(text ?? ""));
     } catch {
-      return escHtml(text);
+      return escHtml(String(text ?? ""));
     }
   }, [text]);
 
   return (
     <span
       className={className}
+      style={{ whiteSpace: "pre-line" }}
       dangerouslySetInnerHTML={{ __html: rendered }}
     />
   );

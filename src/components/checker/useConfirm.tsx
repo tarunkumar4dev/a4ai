@@ -28,15 +28,15 @@ export function useConfirm() {
   const dialog = (
     <AlertDialog open={!!opts} onOpenChange={open => { if (!open) finish(false); }}>
       {/* z-[80]: above the student-copy sheet (z-[60]) */}
-      <AlertDialogContent className="z-[80] rounded-2xl">
+      <AlertDialogContent className="z-[80] w-[calc(100%-2rem)] rounded-3xl border-gray-200/80 font-halenoir shadow-[0_40px_80px_-30px_rgba(10,14,23,0.6)]">
         <AlertDialogHeader>
           <AlertDialogTitle>{opts?.title}</AlertDialogTitle>
           {opts?.description && <AlertDialogDescription>{opts.description}</AlertDialogDescription>}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel onClick={() => finish(false)}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel onClick={() => finish(false)} className="ck-btn ck-btn-secondary min-h-[44px] rounded-xl px-5">Cancel</AlertDialogCancel>
           <AlertDialogAction onClick={() => finish(true)}
-            className={opts?.destructive ? "bg-red-600 hover:bg-red-700 text-white" : "bg-gray-900 hover:bg-gray-800 text-white"}>
+            className={`ck-btn min-h-[44px] rounded-xl px-5 text-white ${opts?.destructive ? "ck-btn-danger bg-red-600 hover:bg-red-700" : "ck-btn-primary bg-gray-900 hover:bg-gray-800"}`}>
             {opts?.confirmLabel || "OK"}
           </AlertDialogAction>
         </AlertDialogFooter>

@@ -3,11 +3,13 @@
 //
 // Attendance = the same rule as get_monthly_attendance (live, 24 Nov 2026): only `conducted` sessions count,
 //   present + late = attended, leave stays in the total.
-// Marks = two sources, never both for the same copy:
+// Marks = three sources, never two for the same copy:
 //   1. submissions.grade (portal / upload link; set when results are published). Out of the check sheet's
 //      max_marks when the copy was AI-checked (same as a4_submission_json), else the assignment's max_marks.
 //      One counted attempt per student per assignment, picked like my_submissions (count_policy latest | best).
 //   2. approved Check Copies sheets that are NOT tied to a submission (final_marks out of max_marks).
+//   3. class tests typed on the attendance sheet (class_test_marks, migration 49): marks out of max_marks.
+//      Absent students have no result (they're not a 0).
 // Pure functions — the Supabase reads live in teacherAnalyticsData.ts.
 
 import { isoDate } from "@/lib/localDate";
@@ -247,8 +249,20 @@ export interface CopySheetRow {
   max: number | null;
 }
 
+/** One student's result in a class test (class_test_marks + its class_tests row). */
+export interface ClassTestRow {
+  testId: string; title: string;
+  /** YYYY-MM-DD */
+  date: string;
+  maxMarks: number | null; batchId: string | null;
+  studentId: string; marks: number | null; absent: boolean;
+}
+
+export type AssessmentKind = "assignment" | "copies" | "test";
+export const ASSESSMENT_KIND_LABEL: Record<AssessmentKind, string> = { assignment: "Assignment", copies: "Copy check", test: "Class test" };
+
 export interface MarkResult {
-  assessmentId: string; title: string; kind: "assignment" | "copies"; date: string;
+  assessmentId: string; title: string; kind: AssessmentKind; date: string;
   personKey: string; name: string; rollNo: string; guest: boolean;
   pct: number;
 }
@@ -295,7 +309,7 @@ export interface MarkResultsBuild {
 
 export function buildMarkResults(
   assignments: AssignmentRow[], submissions: SubmissionRow[], sheets: CopySheetRow[],
-  rosterById: Map<string, RosterStudent>,
+  rosterById: Map<string, RosterStudent>, tests: ClassTestRow[] = [],
 ): MarkResultsBuild {
   const asg = new Map(assignments.map((a) => [a.id, a]));
   const results: MarkResult[] = [];
@@ -334,6 +348,18 @@ export function buildMarkResults(
       rollNo: stu?.rollNo ?? (sh.rollNo?.trim() ?? ""),
       guest: false,
       pct: round1(clampPct((sh.marks / sh.max) * 100)),
+    });
+  }
+
+  for (const t of tests) {
+    if (t.absent || t.marks == null) continue;   // absent for the test: no result, not a 0
+    if (!t.maxMarks || t.maxMarks <= 0) { unscored += 1; continue; }
+    const stu = rosterById.get(t.studentId);
+    results.push({
+      assessmentId: t.testId, title: t.title || "Class test", kind: "test", date: t.date,
+      personKey: `s:${t.studentId}`,
+      name: stu?.name ?? "Student (not in your classes)", rollNo: stu?.rollNo ?? "", guest: false,
+      pct: round1(clampPct((t.marks / t.maxMarks) * 100)),
     });
   }
 

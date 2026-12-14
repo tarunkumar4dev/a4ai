@@ -135,7 +135,7 @@ const GlobalStyles = () => {
         background: #fff0f1;
         border: 1px solid #fecdd3;
         color: #f75961;
-        font-size: 11px;
+        font-size: 0.6875rem;
         font-weight: 700;
         padding: 3px 10px;
         border-radius: 999px;
@@ -147,7 +147,7 @@ const GlobalStyles = () => {
         gap: 5px;
         padding: 5px 14px;
         border-radius: 999px;
-        font-size: 13px;
+        font-size: 0.8125rem;
         font-weight: 700;
         background: #fff0f1;
         color: #f75961;

@@ -7,7 +7,7 @@ import {
   Award, BookOpen, CheckCircle2, ChevronDown, ClipboardList, Crown, LifeBuoy, MessageCircle, TrendingDown, TrendingUp,
   Trophy, ArrowRight,
 } from "lucide-react";
-import { shortDate, type AssignmentTrack, type StudentMarks } from "@/lib/teacherAnalytics";
+import { ASSESSMENT_KIND_LABEL, shortDate, type AssessmentKind, type AssignmentTrack, type StudentMarks } from "@/lib/teacherAnalytics";
 import { openWhatsApp } from "@/lib/whatsapp";
 import { Avatar, CountPill, Delta, EmptyArt, Panel, Pictograph, Sparkline, StatCard } from "./kit";
 import { AXIS, GRID, TOOLTIP, btnDark, btnGhost, fmtPct, linkBtn, plural, scoreColor } from "./theme";
@@ -17,7 +17,7 @@ import QuestionAnalysis from "./QuestionAnalysis";
 const shorten = (s: string, n = 14) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 export default function MarksView(props: ViewProps & { userId: string }) {
-  const { m, openStudent, openAssignments, openCheckCopies, userId } = props;
+  const { m, openStudent, openAssignments, openCheckCopies, openMarkAttendance, userId } = props;
   const marks = m.marks;
   if (!marks) return null;
 
@@ -35,9 +35,10 @@ export default function MarksView(props: ViewProps & { userId: string }) {
         <StatCard label="Passing Rate" tone="emerald" icon={<CheckCircle2 className="h-4 w-4" />} value={fmtPct(marks.passRate)}
           ring={marks.passRate} ringLabel={`Passing rate ${fmtPct(marks.passRate)}`} sub={`Results at or above ${m.pass}%`}
           delta={<Delta value={marks.passRate != null && m.prevPassRate != null ? marks.passRate - m.prevPassRate : null} vs={m.prevLabel} />} />
-        <StatCard label="Assessments" tone="violet" icon={<BookOpen className="h-4 w-4" />} value={m.assignmentsGiven + m.copyChecks}
+        <StatCard label="Assessments" tone="violet" icon={<BookOpen className="h-4 w-4" />} value={m.assignmentsGiven + m.copyChecks + m.classTests}
           sub={<>
             {plural(m.assignmentsGiven, "assignment")} · {plural(m.copyChecks, "copy check")}
+            {m.classTests > 0 && <> · {plural(m.classTests, "class test")}</>}
             {m.pending > 0 && <span className="mt-1 block font-bold text-amber-800 dark:text-amber-300">{m.pending} awaiting marks</span>}
           </>} />
       </div>
@@ -48,8 +49,10 @@ export default function MarksView(props: ViewProps & { userId: string }) {
             actions={<>
               <button type="button" onClick={openCheckCopies} className={btnDark}>Check copies</button>
               <button type="button" onClick={() => openAssignments()} className={btnGhost}>Assignments</button>
+              <button type="button" onClick={openMarkAttendance} className={btnGhost}>Add test marks</button>
             </>}>
-            Approve checked copies in <strong>Check Copies</strong>, or publish the results of an assignment's submit link.
+            Approve checked copies in <strong>Check Copies</strong>, publish the results of an assignment's submit link, or
+            tick <strong>Test on this day</strong> in Attendance &amp; Marks and type each student's marks.
             {m.pending > 0 && ` ${plural(m.pending, "submission")} ${m.pending === 1 ? "is" : "are"} waiting to be checked or published.`}
           </EmptyArt>
         </Panel>
@@ -68,7 +71,7 @@ export default function MarksView(props: ViewProps & { userId: string }) {
                     <ReferenceLine y={m.pass} stroke="#ef4444" strokeWidth={1.5} />
                     <Tooltip {...TOOLTIP} labelFormatter={(_l, p) => { const a = p?.[0]?.payload; return a ? `${a.title} · ${a.label}` : ""; }}
                       formatter={(v: number, name, p) => (name === "avg"
-                        ? [`${v}% average · ${p?.payload?.min}–${p?.payload?.max}% · ${p?.payload?.passed}/${p?.payload?.n} passed`, p?.payload?.kind === "copies" ? "Copy check" : "Assignment"]
+                        ? [`${v}% average · ${p?.payload?.min}–${p?.payload?.max}% · ${p?.payload?.passed}/${p?.payload?.n} passed`, ASSESSMENT_KIND_LABEL[p?.payload?.kind as AssessmentKind] ?? "Assessment"]
                         : [null, null]) as [string, string]} />
                     <Bar dataKey="avg" name="avg" maxBarSize={30} radius={[6, 6, 0, 0]} isAnimationActive={false}>
                       {marks.assessments.slice(-12).map((a) => <Cell key={a.id} fill={scoreColor(a.avg, m.pass)} />)}

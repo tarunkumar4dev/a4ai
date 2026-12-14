@@ -1,10 +1,47 @@
 // src/lib/schema.ts
 
 import { z } from "zod";
+import { MAX_WATERMARK_TEXT_LEN } from "@/lib/paperBranding";
 
-export const questionTypeEnum = z.enum(["MCQ", "Short", "Long", "Essay"]);
+export const questionTypeEnum = z.enum([
+  "MCQ",
+  "Short",
+  "Long",
+  "Essay",
+  "Assertion-Reason",
+  "Case-Study",
+]);
+export const selectableQuestionTypeEnum = z.enum([
+  "MCQ",
+  "Short",
+  "Long",
+  "Assertion-Reason",
+  "Case-Study",
+]);
+export const documentTypeEnum = z.enum(["test", "assignment"]);
 export const difficultyEnum = z.enum(["Easy", "Medium", "Hard", "Mixed"]);
 export const bloomEnum = z.enum(["Remember", "Understand", "Apply", "Analyze", "Evaluate", "Create"]);
+
+export function validateAssignmentQuestionTypes(
+  questionTypes: readonly string[] | undefined,
+  questionTypeCounts: Record<string, number> | undefined,
+  totalQuestions: number,
+): string | null {
+  if (!questionTypes || questionTypes.length === 0) {
+    return "Select at least one question type to generate.";
+  }
+  if (questionTypeCounts && totalQuestions > 0) {
+    let sum = 0;
+    for (const qt of questionTypes) {
+      const val = Number(questionTypeCounts[qt] || 0);
+      if (val > 0) sum += val;
+    }
+    if (sum > totalQuestions) {
+      return `Selected question-type counts (${sum}) exceed total question count (${totalQuestions}).`;
+    }
+  }
+  return null;
+}
 
 // Helper: today's date in YYYY-MM-DD format
 const todayISO = () => {
@@ -40,8 +77,16 @@ const baseFormSchema = z.object({
 
   // Global Settings
   mode: z.string().default("Simple"),
-  enableWatermark: z.boolean().default(true),
+  documentType: documentTypeEnum.default("test"),
+  instituteName: z.string().trim().max(120).optional().default(""),
+  teacherName: z.string().trim().max(80).optional().default(""),
+  enableWatermark: z.boolean().default(false),
+  watermarkText: z.string().max(MAX_WATERMARK_TEXT_LEN).optional().default(""),
+  watermarkLogo: z.boolean().default(true),
+  logoBase64: z.string().optional(),
   shuffleQuestions: z.boolean().default(false),
+  questionTypes: z.array(selectableQuestionTypeEnum).optional().default(["MCQ", "Short", "Long"]),
+  questionTypeCounts: z.record(z.string(), z.number().int().min(0).max(100)).optional().default({}),
 
   // CBSE Pattern & Maths syllabus profile/scope
   cbsePattern: z.boolean().default(false),
@@ -72,6 +117,17 @@ export const formSchema = baseFormSchema.superRefine((data, ctx) => {
       });
     }
   });
+  if (data.documentType === "assignment") {
+    const simpleTotal = data.simpleData.reduce((s, r) => s + (Number(r.quantity) || 0), 0);
+    const err = validateAssignmentQuestionTypes(data.questionTypes, data.questionTypeCounts, simpleTotal);
+    if (err) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["questionTypes"],
+        message: err,
+      });
+    }
+  }
 });
 
 export type FormSchema = z.infer<typeof formSchema>;

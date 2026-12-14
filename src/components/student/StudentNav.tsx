@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabaseClient";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { FontSizeMenu } from "@/components/FontSizeMenu";
 import { FOCUS_RING } from "./ui";
 import { cn } from "@/lib/utils";
 
@@ -80,6 +81,7 @@ export function StudentNav({ home, isStudent, name, email, balance }: {
         </nav>
 
         <div className="ml-auto flex items-center gap-2">
+          <FontSizeMenu className="text-[#5D6570] hover:bg-[#F5F6F8] hover:text-[#1B1B1B]" />
           {balance != null && (
             <Link to="/rewards" aria-label={`${balance} coins — open rewards`}
               className={cn("inline-flex h-9 items-center gap-1.5 rounded-full border border-[#FCD34D] bg-[#FEFCE8] px-3 text-[13px] font-bold text-[#854D0E] hover:border-[#F59E0B] transition-colors", FOCUS_RING)}>

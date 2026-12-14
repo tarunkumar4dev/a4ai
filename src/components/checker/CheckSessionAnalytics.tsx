@@ -1,11 +1,11 @@
 // src/components/checker/CheckSessionAnalytics.tsx
 // Class-level analytics for a Check Copies session — computed in the browser from check_sheets.
-// Uses APPROVED copies only (final marks). Plain CSS bars: no chart library, no animation (lite mode).
+// Uses checked copies (final at once: AI marks + grace). Plain CSS bars: no chart library, no animation (lite mode).
 
 import React, { useMemo } from "react";
 import { effectiveMarks } from "./AiGradeBreakdown";
-import { questionNumbers, sheetTotal } from "./checkerExport";
-import type { CheckSession, CheckSheet } from "./copyCheckerApi";
+import { isChecked, questionNumbers, sheetTotal } from "./checkerExport";
+import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -16,9 +16,9 @@ const BUCKETS = [
   { label: "Below 60%", min: -Infinity, max: 60, cls: "bg-red-500" },
 ];
 
-export function percentOf(s: CheckSheet): number | null {
+export function percentOf(s: CheckSheet, maxOverride?: number | null): number | null {
   const total = sheetTotal(s);
-  const max = Number(s.max_marks ?? s.ai_result?.max_marks ?? 0);
+  const max = maxOverride ?? Number(s.max_marks ?? s.ai_result?.max_marks ?? 0);
   return total != null && max > 0 ? (total / max) * 100 : null;
 }
 
@@ -30,8 +30,9 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
   onOpen: (sheetId: string) => void;
 }) {
   const stats = useMemo(() => {
-    const approved = sheets.filter(s => s.status === "approved" && s.ai_result);
-    const pcts = approved.map(percentOf).filter((p): p is number => p != null);
+    const approved = sheets.filter(s => isChecked(s) && s.ai_result);
+    const pm = session.rubric ? countedTotal(session.rubric) : null;
+    const pcts = approved.map(s => percentOf(s, pm)).filter((p): p is number => p != null);
     const avg = pcts.length ? round1(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null;
 
     const maxOf = new Map((session.rubric?.questions ?? []).map(q => [q.q_no, q.marks]));
@@ -46,39 +47,39 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
     });
 
     const buckets = BUCKETS.map(b => ({ ...b, count: pcts.filter(p => p >= b.min && p < b.max).length }));
-    const review = sheets.filter(s => (s.status === "checked" || s.status === "approved") && (s.ai_result?.needs_review_count || 0) > 0);
+    const review = sheets.filter(s => isChecked(s) && (s.ai_result?.needs_review_count || 0) > 0);
     return { approved: approved.length, avg, perQuestion, buckets, review };
   }, [session, sheets]);
 
   const maxBucket = Math.max(1, ...stats.buckets.map(b => b.count));
 
   return (
-    <div className="mt-3 space-y-5">
+    <div className="mt-2 space-y-5">
       {/* 1. Class average */}
-      <div className="flex items-end gap-4">
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-end sm:gap-4">
         <div>
-          <p className="text-[11px] font-black uppercase tracking-wider text-gray-400">Class average</p>
-          <p className="text-3xl font-black text-gray-900">{stats.avg ?? "—"}<span className="text-lg text-gray-400">%</span></p>
+          <p className="text-[13px] font-semibold text-gray-700">Class average</p>
+          <p className="text-3xl font-extrabold tabular-nums tracking-tight text-gray-900">{stats.avg ?? "—"}<span className="text-lg text-gray-500">%</span></p>
         </div>
-        <div className="flex-1 pb-2">
-          <div className="h-2.5 rounded-full bg-gray-100 overflow-hidden">
-            <div className="h-full bg-gray-900" style={{ width: `${Math.min(100, stats.avg ?? 0)}%` }} />
+        <div className="w-full flex-1 pb-0 sm:pb-2">
+          <div className="ck-bar ck-bar--ink h-2.5">
+            <span style={{ "--p": Math.min(100, stats.avg ?? 0) / 100 } as React.CSSProperties} />
           </div>
-          <p className="text-[11px] text-gray-400 mt-1">from {stats.approved} approved {stats.approved === 1 ? "copy" : "copies"}</p>
+          <p className="mt-1.5 text-xs text-gray-600">from {stats.approved} checked {stats.approved === 1 ? "copy" : "copies"} (grace marks included)</p>
         </div>
       </div>
 
       {/* 4. Score distribution */}
       <div>
-        <p className="text-[11px] font-black uppercase tracking-wider text-gray-400 mb-2">Score distribution</p>
+        <p className="mb-2 text-[13px] font-semibold text-gray-700">Score distribution</p>
         <div className="space-y-1.5">
           {stats.buckets.map(b => (
             <div key={b.label} className="flex items-center gap-2 text-xs">
-              <span className="w-20 shrink-0 font-bold text-gray-600">{b.label}</span>
-              <div className="flex-1 h-4 rounded bg-gray-100 overflow-hidden">
-                <div className={`h-full ${b.cls}`} style={{ width: `${(b.count / maxBucket) * 100}%` }} />
+              <span className="w-20 shrink-0 font-semibold text-gray-700">{b.label}</span>
+              <div className="flex-1 h-3.5 rounded-full bg-gray-100 overflow-hidden">
+                <div className={`h-full rounded-full ${b.cls}`} style={{ width: `${(b.count / maxBucket) * 100}%` }} />
               </div>
-              <span className="w-8 text-right font-black text-gray-800">{b.count}</span>
+              <span className="w-8 text-right font-extrabold tabular-nums text-gray-900">{b.count}</span>
             </div>
           ))}
         </div>
@@ -86,41 +87,41 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
 
       {/* 2. Per-question average */}
       <div>
-        <p className="text-[11px] font-black uppercase tracking-wider text-gray-400 mb-2">Average marks per question</p>
+        <p className="mb-2 text-[13px] font-semibold text-gray-700">Average marks per question</p>
         <div className="space-y-1.5">
           {stats.perQuestion.map(r => {
             const pct = r.avg != null && r.max ? (r.avg / r.max) * 100 : 0;
             const cls = pct >= 75 ? "bg-emerald-500" : pct >= 50 ? "bg-amber-500" : "bg-red-500";
             return (
               <div key={r.q} className="flex items-center gap-2 text-xs">
-                <span className="w-14 shrink-0 font-black text-gray-800">Q{r.q}</span>
-                <div className="flex-1 h-4 rounded bg-gray-100 overflow-hidden">
-                  <div className={`h-full ${cls}`} style={{ width: `${pct}%` }} />
+                <span className="w-12 shrink-0 font-extrabold text-gray-900">Q{r.q}</span>
+                <div className="flex-1 h-3.5 rounded-full bg-gray-100 overflow-hidden">
+                  <div className={`h-full rounded-full ${cls}`} style={{ width: `${pct}%` }} />
                 </div>
-                <span className="w-24 text-right font-bold text-gray-700">
-                  {r.avg ?? "—"}/{r.max}{r.n < stats.approved && <span className="text-gray-400 font-medium"> · {r.n}</span>}
+                <span className="w-24 text-right font-bold tabular-nums text-gray-800">
+                  {r.avg ?? "—"}/{r.max}{r.n < stats.approved && <span className="text-gray-500 font-medium"> · {r.n}</span>}
                 </span>
               </div>
             );
           })}
         </div>
         {stats.perQuestion.some(r => r.n < stats.approved) && (
-          <p className="text-[11px] text-gray-400 mt-1">· n = students for whom that OR-choice counted (the other choice is left out).</p>
+          <p className="mt-1.5 text-xs text-gray-600">· n = students for whom that OR-choice counted (the other choice is left out).</p>
         )}
       </div>
 
       {/* 3. Needs review */}
       <div>
-        <p className="text-[11px] font-black uppercase tracking-wider text-gray-400 mb-2">
-          Answers flagged for review · {stats.review.length} {stats.review.length === 1 ? "student" : "students"}
+        <p className="mb-2 text-[13px] font-semibold text-gray-700">
+          Answers the AI was unsure about · {stats.review.length} {stats.review.length === 1 ? "student" : "students"}
         </p>
         {stats.review.length === 0 ? (
-          <p className="text-xs text-gray-500">No copies with review flags.</p>
+          <p className="text-xs text-gray-600">None — the AI was sure about every answer.</p>
         ) : (
           <div className="flex flex-wrap gap-1.5">
             {stats.review.map(s => (
               <button key={s.id} onClick={() => onOpen(s.id)}
-                className="px-2.5 py-1.5 rounded-lg bg-orange-50 border border-orange-200 text-xs font-bold text-orange-700">
+                className="ck-focus min-h-[36px] rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-800 hover:border-orange-300 hover:bg-orange-100">
                 {nameOf(s)} · {s.ai_result!.needs_review_count}
               </button>
             ))}

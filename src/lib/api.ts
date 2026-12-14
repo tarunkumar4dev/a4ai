@@ -193,6 +193,12 @@ export const api = {
     board: string;
     classGrade: string;
     subject: string;
+    documentType?: "test" | "assignment";
+    document_type?: "test" | "assignment";
+    instituteName?: string;
+    institute_name?: string;
+    teacherName?: string;
+    teacher_name?: string;
     simpleData: {
       topic: string;
       subtopic?: string;
@@ -203,6 +209,11 @@ export const api = {
     }[];
     mode?: string;
     enableWatermark?: boolean;
+    watermarkText?: string;
+    watermarkLogo?: boolean;
+    logoBase64?: string;
+    questionTypes?: string[];
+    questionTypeCounts?: Record<string, number>;
     shuffleQuestions?: boolean;
     useNCERT?: boolean;
     ncertChapters?: string[];
@@ -321,6 +332,15 @@ export const api = {
   },
 
   /**
+   * Permanently delete one of the caller's own tests (and its questions) from Test History.
+   * DELETE /api/v1/test-generator/test/{test_id}
+   * 409 = blocked (shared as an online quiz / a copy check still needs its answers), detail says why.
+   */
+  async deleteTest(testId: string): Promise<{ success: boolean; test_id: string; message: string }> {
+    return apiFetch(`/api/v1/test-generator/test/${encodeURIComponent(testId)}`, { method: "DELETE" });
+  },
+
+  /**
    * Add a single manual question to an existing test (immediate persist).
    * POST /api/v1/test-generator/tests/{test_id}/add-manual-question
    * This is optional — /save also handles manual questions in bulk.
@@ -358,6 +378,10 @@ export const api = {
     format: "pdf" | "docx";
     template?: string;
     logoBase64?: string | null;
+    watermarkText?: string | null;
+    watermarkLogo?: boolean;
+    documentType?: "test" | "assignment";
+    document_type?: "test" | "assignment";
     teacher_name?: string | null;
     institute_name?: string | null;
     duration?: string | null;
@@ -398,6 +422,10 @@ export const api = {
     format: "pdf" | "docx";
     template?: string;
     logoBase64?: string | null;
+    watermarkText?: string | null;
+    watermarkLogo?: boolean;
+    documentType?: "test" | "assignment";
+    document_type?: "test" | "assignment";
     teacher_name?: string | null;
     institute_name?: string | null;
     duration?: string | null;

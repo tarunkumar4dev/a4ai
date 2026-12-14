@@ -23,7 +23,7 @@ export const RoleRoute: React.FC<{
     return (
       <div role="alert" style={{ padding: 40, textAlign: 'center' }}>
         <p style={{ fontWeight: 700 }}>We couldn't check your access.</p>
-        <p style={{ marginTop: 4, fontSize: 14, color: '#64748b' }}>Check your internet connection and try again.</p>
+        <p style={{ marginTop: 4, fontSize: "0.875rem", color: '#64748b' }}>Check your internet connection and try again.</p>
         <button
           onClick={refresh}
           style={{ marginTop: 16, minHeight: 44, padding: '8px 20px', borderRadius: 12, background: '#0f172a', color: '#fff', fontWeight: 700 }}

@@ -41,7 +41,6 @@ alter table public.check_sheets add constraint check_sheets_advice_status
 
 -- ── 3. check_jobs: allow 'solutions' and 'advice' kinds ─────────────
 
-alter table public.check_jobs drop constraint if exists check_jobs_kind_check;
 alter table public.check_jobs drop constraint if exists check_jobs_kind_refs;
 alter table public.check_jobs add constraint check_jobs_kind_refs check (
      (kind = 'check'      and teacher_id is not null and session_id is not null

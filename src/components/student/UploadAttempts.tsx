@@ -18,6 +18,7 @@ import { uploadPath, uploadPathIn, uploadWithProgress } from "@/lib/uploadLink/s
 import { needsPolling, studentBadge } from "@/lib/uploadLink/status";
 import { useOnline, useSmoothProgress } from "@/hooks/useUploadLinkTimers";
 import { fileErrorText, rejectText, warningText } from "@/lib/uploadLink/messages";
+import { isStudentAssignmentMode } from "@/lib/documentContract";
 import { BLACK_BTN } from "@/lib/uploadLink/styles";
 import UploadSkeleton from "./UploadSkeleton";
 
@@ -91,6 +92,7 @@ export default function UploadAttempts({ code, assignmentRef, student, guest, t,
   const now = useNow(!!notice?.until);
 
   const asg = link?.assignment;
+  const hideStudentMarks = isStudentAssignmentMode(asg);
   const assignmentId = asg?.id;
   const commit = (next: DraftItem[]) => { itemsRef.current = next; setItems(next); };
   const thumbsRef = useRef<Record<string, string>>({});
@@ -543,13 +545,21 @@ export default function UploadAttempts({ code, assignmentRef, student, guest, t,
                   )}
                   {a.status === "published" && a.result && (
                     <>
-                      <p className="mt-1">Marks: <b style={{ color: t.teal }} data-testid="result-marks">{a.result.marks} / {a.result.max_marks}</b>
-                        {a.result.percentage != null && <span className="text-xs" style={{ color: t.textMuted }}> ({a.result.percentage}%)</span>}</p>
+                      {hideStudentMarks ? (
+                        <p className="mt-1 text-xs font-semibold" style={{ color: t.teal }} data-testid="result-marks">
+                          ✓ Checked · Teacher feedback ready
+                        </p>
+                      ) : (
+                        <p className="mt-1">Marks: <b style={{ color: t.teal }} data-testid="result-marks">{a.result.marks} / {a.result.max_marks}</b>
+                          {a.result.percentage != null && <span className="text-xs" style={{ color: t.textMuted }}> ({a.result.percentage}%)</span>}</p>
+                      )}
                       {a.result.feedback && <p className="mt-1 text-xs" style={{ color: t.textPrimary }}>💬 {a.result.feedback}</p>}
                       {a.result.per_question?.length > 0 && (
                         <button className="mt-1 text-xs font-semibold underline" style={{ color: t.textPrimary }} data-testid="result-toggle"
                           onClick={() => setOpenResult(openResult === a.id ? null : a.id)}>
-                          {openResult === a.id ? "Hide marks per question" : "Show marks per question"}
+                          {hideStudentMarks
+                            ? (openResult === a.id ? "Hide feedback per question" : "Show feedback per question")
+                            : (openResult === a.id ? "Hide marks per question" : "Show marks per question")}
                         </button>
                       )}
                       {openResult === a.id && (
@@ -559,7 +569,11 @@ export default function UploadAttempts({ code, assignmentRef, student, guest, t,
                               {a.result.per_question.map(q => (
                                 <tr key={q.q_no} className="border-t align-top" style={{ borderColor: t.border, opacity: q.counted ? 1 : 0.5 }}>
                                   <td className="py-1 pr-2 font-semibold">Q{q.q_no}</td>
-                                  <td className="py-1 pr-2 whitespace-nowrap">{q.not_attempted ? "—" : q.marks} / {q.max_marks}</td>
+                                  <td className="py-1 pr-2 whitespace-nowrap">
+                                    {hideStudentMarks
+                                      ? (q.not_attempted ? "—" : q.marks >= q.max_marks ? "✓ Done" : q.marks > 0 ? "◐ Partial" : "✗ Review")
+                                      : `${q.not_attempted ? "—" : q.marks} / ${q.max_marks}`}
+                                  </td>
                                   <td className="py-1" style={{ color: t.textSecondary }}>
                                     {q.not_attempted ? "Not attempted" : q.feedback}{!q.counted && " (not counted)"}
                                   </td>
@@ -569,7 +583,11 @@ export default function UploadAttempts({ code, assignmentRef, student, guest, t,
                           </table>
                           <p className="mt-1 text-[11px]" style={{ color: t.textMuted }}>
                             {a.is_late ? "This upload was late. " : ""}
-                            {asg?.count_policy === "best" ? "Your best-scoring upload counts." : "Your latest upload counts."}
+                            {hideStudentMarks
+                              ? "Reviewed submission."
+                              : asg?.count_policy === "best"
+                              ? "Your best-scoring upload counts."
+                              : "Your latest upload counts."}
                           </p>
                         </>
                       )}

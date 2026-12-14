@@ -15,6 +15,7 @@ export type PaperRow = {
   status: string | null; // "draft" or "saved"
   total_questions: number | null;
   total_marks: number | null;
+  request_payload?: Record<string, unknown> | null;
 };
 
 /**
@@ -31,7 +32,7 @@ export async function fetchRecentPapers(limit = 50): Promise<PaperRow[]> {
   // Draft + saved papers. A paper still generating, or one whose generation failed, has no questions to open.
   const { data, error } = await supabase
     .from("tests")
-    .select("id,created_at,exam_title,subject,board,class_grade,status,total_questions,total_marks")
+    .select("id,created_at,exam_title,subject,board,class_grade,status,total_questions,total_marks,request_payload")
     .eq("teacher_id", user.id)
     .or(DELIVERED_TESTS_FILTER)
     .order("created_at", { ascending: false })
@@ -57,7 +58,7 @@ export async function fetchSavedPapers(limit = 20): Promise<PaperRow[]> {
 
   const { data, error } = await supabase
     .from("tests")
-    .select("id,created_at,exam_title,subject,board,class_grade,status,total_questions,total_marks")
+    .select("id,created_at,exam_title,subject,board,class_grade,status,total_questions,total_marks,request_payload")
     .eq("teacher_id", user.id)
     .eq("status", "saved")
     .order("created_at", { ascending: false })
@@ -83,7 +84,7 @@ export async function getTestPaperById(testId: string): Promise<PaperRow | null>
 
   const { data, error } = await supabase
     .from("tests")
-    .select("id,created_at,exam_title,subject,board,class_grade,status,total_questions,total_marks")
+    .select("id,created_at,exam_title,subject,board,class_grade,status,total_questions,total_marks,request_payload")
     .eq("id", testId)
     .eq("teacher_id", user.id)
     .single();

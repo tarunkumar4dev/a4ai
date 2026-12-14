@@ -6,15 +6,16 @@ import clsx from "clsx";
 interface TabBarProps {
   activeMode: "custom" | "cbse";
   onModeChange: (mode: "custom" | "cbse") => void;
+  isAssignmentMode?: boolean;
 }
 
-export const TabBar: React.FC<TabBarProps> = ({ activeMode, onModeChange }) => {
-  const tabs = [
+export const TabBar: React.FC<TabBarProps> = ({ activeMode, onModeChange, isAssignmentMode = false }) => {
+  const allTabs = [
     {
       id: "custom" as const,
       icon: LayoutGrid,
-      label: "Custom Paper",
-      badge: "Flexible Marks & Types",
+      label: isAssignmentMode ? "Custom Assignment" : "Custom Paper",
+      badge: isAssignmentMode ? "No Marks • Flexible Types" : "Flexible Marks & Types",
     },
     {
       id: "cbse" as const,
@@ -23,6 +24,7 @@ export const TabBar: React.FC<TabBarProps> = ({ activeMode, onModeChange }) => {
       badge: "38 Qs • 80 Marks • 5 Sec",
     },
   ];
+  const tabs = isAssignmentMode ? allTabs.filter((t) => t.id !== "cbse") : allTabs;
 
   return (
     <div className="flex justify-center mb-6 sm:mb-8">

@@ -2,6 +2,8 @@
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import StaticSarthi from "@/components/chat/StaticSarthi";
+import { FontSizeMenu } from "@/components/FontSizeMenu";
+import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { useSubscription } from "@/hooks/useSubscription";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
@@ -10,8 +12,14 @@ import ProctorSectionView, { useProctorCheck } from "@/components/attendance/Pro
 import { downloadTestDocument, fetchQuestionsForTest, type TestQuestionData } from "@/utils/testPdfExporter";
 import { toast } from "sonner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { api, ApiError } from "@/lib/api";
 import { type TestLinkInfo, testLinks } from "@/lib/uploadLink/testLink";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
+import { isAssignmentDocument } from "@/lib/documentContract";
+import { saveDraft } from "@/lib/testGenDraft";
 import { effectiveHomeRoute, PROCTOR_UI_ENABLED } from "@/config/features";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
 
@@ -363,6 +371,8 @@ interface SavedTest {
   total_questions: number;
   total_marks: number;
   created_at: string;
+  document_type?: string | null;
+  request_payload?: Record<string, unknown> | null;
 }
 
 interface Suggestion {
@@ -624,11 +634,15 @@ function TestHistory({
   tests,
   loading,
   user,
+  onDeleted,
+  onDuplicated,
 }: {
   onCreateNew: () => void;
   tests: SavedTest[];
   loading: boolean;
   user: any;
+  onDeleted: (testId: string) => void;
+  onDuplicated?: (cloned: SavedTest) => void;
 }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "saved" | "draft">("all");
@@ -651,6 +665,64 @@ function TestHistory({
     testLinks(savedIds.split(",")).then(setLinks).catch(() => setLinks({}));
   }, [savedIds]);
 
+  // Delete asks twice: step 1 "Delete this test?", step 2 "Are you sure? permanent". No undo on the server.
+  const [deleteTest, setDeleteTest] = useState<SavedTest | null>(null);
+  const [deleteStep, setDeleteStep] = useState<1 | 2>(1);
+  const [deleting, setDeleting] = useState(false);
+
+  const askDelete = (t: SavedTest) => {
+    setDeleteStep(1);
+    setDeleteTest(t);
+  };
+
+  const closeDelete = () => {
+    if (deleting) return;
+    setDeleteTest(null);
+    setDeleteStep(1);
+  };
+
+  const removeLocally = (testId: string) => {
+    onDeleted(testId);
+    setLinks(m => { const { [testId]: _gone, ...rest } = m; return rest; });
+    if (previewTest?.id === testId) setPreviewTest(null);
+  };
+
+  const confirmDelete = async () => {
+    const t = deleteTest;
+    if (!t || deleting) return;
+    setDeleting(true);
+    try {
+      await api.deleteTest(t.id);
+      removeLocally(t.id);
+      toast.success(`"${t.exam_title || "Untitled Test Paper"}" deleted.`);
+      setDeleteTest(null);
+      setDeleteStep(1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404 && err.detail === "Test not found") {
+        // already gone (deleted in another tab): drop the stale row
+        removeLocally(t.id);
+        toast.info("This test was already deleted.");
+        setDeleteTest(null);
+        setDeleteStep(1);
+      } else if (err instanceof ApiError && err.status === 409) {
+        toast.error(err.detail);   // shared as a quiz / copy check still needs it — the server says which
+        setDeleteTest(null);
+        setDeleteStep(1);
+      } else if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+        // route missing: the backend with DELETE /test/{id} isn't deployed yet
+        console.error("[a4ai] delete test: endpoint missing", err.status, err.detail);
+        toast.error("Delete isn't available yet. Please try again later.");
+      } else {
+        console.error("[a4ai] delete test:", err);
+        toast.error(err instanceof ApiError && err.status < 500 && err.detail
+          ? err.detail
+          : "Delete failed. Check your connection and try again.");
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const formatDate = (dateStr: string) => {
     if (!dateStr) return "Recent";
     const d = new Date(dateStr);
@@ -672,6 +744,8 @@ function TestHistory({
   ) => {
     setDownloadingId(t.id);
     setDownloadingType(isAnswerKey ? "key" : format === "docx" ? "docx" : "paper");
+    const rp = (t.request_payload && typeof t.request_payload === "object" ? t.request_payload : {}) as Record<string, any>;
+    const docType = isAssignmentDocument(t) ? "assignment" : "test";
     try {
       await downloadTestDocument({
         test: {
@@ -684,7 +758,9 @@ function TestHistory({
           total_questions: t.total_questions,
           total_marks: t.total_marks,
           created_at: t.created_at,
-          teacher_name: user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Teacher",
+          document_type: docType,
+          institute_name: rp.institute_name || rp.instituteName || undefined,
+          teacher_name: rp.teacher_name || rp.teacherName || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Teacher",
         },
         format,
         isAnswerKey,
@@ -696,6 +772,117 @@ function TestHistory({
     } finally {
       setDownloadingId(null);
       setDownloadingType(null);
+    }
+  };
+
+  const handleDuplicate = async (t: SavedTest) => {
+    if (!user?.id) {
+      toast.error("Please log in to duplicate.");
+      return;
+    }
+    const isAsg = isAssignmentDocument(t);
+    const copyTitle = `${t.exam_title || (isAsg ? "Untitled Assignment" : "Untitled Test Paper")} (Copy)`;
+    try {
+      const qs = await fetchQuestionsForTest(t.id, user.id);
+      const newId = crypto.randomUUID();
+      const rp = {
+        ...(t.request_payload && typeof t.request_payload === "object" ? t.request_payload : {}),
+        document_type: isAsg ? "assignment" : "test",
+      };
+      const newRow = {
+        id: newId,
+        teacher_id: user.id,
+        exam_title: copyTitle,
+        board: t.board || "CBSE",
+        class_grade: t.class_grade,
+        subject: t.subject,
+        status: t.status === "draft" ? "draft" : "saved",
+        total_questions: qs.length || t.total_questions || 0,
+        total_marks: t.total_marks || 0,
+        request_payload: rp,
+      };
+      const { error: insErr } = await supabase.from("tests").insert(newRow);
+      if (insErr) throw insErr;
+      if (qs.length > 0) {
+        const qRows = qs.map((q: any, idx: number) => ({
+          test_id: newId,
+          text: q.text || q.question_text || "",
+          options: Array.isArray(q.options) ? q.options : [],
+          correct_answer: q.correct_answer || q.correctAnswer || "",
+          explanation: q.explanation || "",
+          marks: q.marks || 1,
+          difficulty: q.difficulty || "medium",
+          chapter: q.chapter || "",
+          topic: q.topic || "",
+          format: q.format || "mcq",
+          position: q.position || idx + 1,
+          image_url: q.image_url || undefined,
+        }));
+        await supabase.from("questions").insert(qRows);
+      }
+      onDuplicated?.({
+        id: newId,
+        exam_title: copyTitle,
+        board: t.board,
+        class_grade: t.class_grade,
+        subject: t.subject,
+        status: newRow.status,
+        total_questions: newRow.total_questions,
+        total_marks: newRow.total_marks,
+        created_at: new Date().toISOString(),
+        document_type: rp.document_type,
+        request_payload: rp,
+      });
+      toast.success(`Duplicated as "${copyTitle}"`);
+    } catch (err) {
+      console.error("Duplicate failed:", err);
+      toast.error("Couldn't duplicate this paper.");
+    }
+  };
+
+  const handleReopenInGenerator = async (t: SavedTest) => {
+    if (!user?.id) {
+      handleOpenPreview(t);
+      return;
+    }
+    try {
+      const qs = await fetchQuestionsForTest(t.id, user.id);
+      const isAsg = isAssignmentDocument(t);
+      const rp = (t.request_payload && typeof t.request_payload === "object" ? t.request_payload : {}) as Record<string, any>;
+      const grouped = new Map<string, { topic: string; quantity: number; marks: number; difficulty: string; format: string }>();
+      for (const q of qs) {
+        const fmtRaw = String((q as any).format || "mcq").toLowerCase();
+        const uiFmt = fmtRaw === "short_answer" ? "Short" : fmtRaw === "long_answer" ? "Long" : fmtRaw === "assertion_reason" ? "Assertion-Reason" : fmtRaw === "case_based" ? "Case-Study" : "MCQ";
+        const ch = (q as any).chapter || t.subject || "General";
+        const key = `${ch}::${uiFmt}`;
+        const prev = grouped.get(key);
+        if (prev) prev.quantity += 1;
+        else grouped.set(key, { topic: ch, quantity: 1, marks: Number(q.marks) || 1, difficulty: "Medium", format: uiFmt });
+      }
+      const simpleData = grouped.size > 0
+        ? Array.from(grouped.values()).map((g, i) => ({
+            id: `reopen-${i + 1}`,
+            topic: g.topic,
+            quantity: Math.min(20, g.quantity),
+            marks: Math.min(10, Math.max(1, g.marks)),
+            difficulty: "Medium" as const,
+            format: g.format,
+          }))
+        : [{ id: "reopen-1", topic: "", quantity: 5, marks: 1, difficulty: "Medium" as const, format: "MCQ" }];
+
+      saveDraft(user.id, {
+        examTitle: t.exam_title || "",
+        board: t.board || "CBSE",
+        classGrade: String(t.class_grade || "").startsWith("Class") ? t.class_grade : `Class ${t.class_grade}`,
+        subject: t.subject || "Science",
+        documentType: isAsg ? "assignment" : "test",
+        instituteName: rp.institute_name || rp.instituteName || "",
+        teacherName: rp.teacher_name || rp.teacherName || "",
+        simpleData,
+      });
+      navigateTo("/dashboard/test-generator?tab=ai");
+    } catch {
+      handleOpenPreview(t);
     }
   };
 
@@ -850,6 +1037,7 @@ function TestHistory({
             {filteredTests.map((t) => (
               <div
                 key={t.id}
+                data-testid="test-row"
                 className="flex flex-col gap-4 p-4 sm:p-6 rounded-[24px] sm:rounded-[32px] bg-white/50 dark:bg-slate-800/40 border border-black/5 dark:border-white/10 hover:bg-white/90 dark:hover:bg-slate-800/70 transition-all group gap-4 shadow-sm hover:shadow-md"
               >
                 {/* Left: Test Info */}
@@ -862,9 +1050,17 @@ function TestHistory({
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <h4 title={t.exam_title || "Untitled Test Paper"} className="font-extrabold text-slate-900 dark:text-white text-base sm:text-lg transition-colors break-words min-w-0">
-                        {t.exam_title || "Untitled Test Paper"}
+                      <h4 title={t.exam_title || (isAssignmentDocument(t) ? "Untitled Assignment" : "Untitled Test Paper")} className="font-extrabold text-slate-900 dark:text-white text-base sm:text-lg transition-colors break-words min-w-0">
+                        {t.exam_title || (isAssignmentDocument(t) ? "Untitled Assignment" : "Untitled Test Paper")}
                       </h4>
+                      {isAssignmentDocument(t) && (
+                        <span
+                          data-testid="assignment-badge"
+                          className="inline-flex items-center text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-300/80 dark:border-teal-700/60"
+                        >
+                          Assignment
+                        </span>
+                      )}
                       {t.status === "saved" ? (
                         <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-700/60 shadow-xs">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
@@ -886,7 +1082,7 @@ function TestHistory({
                 <div className="flex items-center gap-2 sm:gap-3 flex-wrap pt-3 border-t border-slate-100 dark:border-slate-700/50">
                   {t.total_questions > 0 && (
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300 inset-pill border-none px-3 py-1.5 rounded-[16px]">
-                      {t.total_questions}Q · {t.total_marks}M
+                      {isAssignmentDocument(t) ? `${t.total_questions}Q` : `${t.total_questions}Q · ${t.total_marks}M`}
                     </span>
                   )}
 
@@ -955,19 +1151,29 @@ function TestHistory({
                     <span>Check copies</span>
                   </button>
 
-                  {t.status === "saved" && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button type="button" aria-label="More actions" data-testid="test-more"
-                          className="flex items-center justify-center min-w-[40px] px-3 py-2 rounded-xl text-sm font-black bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer">⋯</button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button type="button" aria-label="More actions" data-testid="test-more"
+                        className="flex items-center justify-center min-w-[40px] px-3 py-2 rounded-xl text-sm font-black bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer">⋯</button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => handleReopenInGenerator(t)}>
+                        ✏️ Reopen in Generator
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => handleDuplicate(t)}>
+                        📄 Duplicate / Clone
+                      </DropdownMenuItem>
+                      {t.status === "saved" && (
                         <DropdownMenuItem onSelect={() => setLinkTest(t)}>
                           📸 {links[t.id]?.length ? "Checking Link ✓" : "Checking Link"}
                         </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
+                      )}
+                      <DropdownMenuItem data-testid="test-delete" onSelect={() => askDelete(t)}
+                        className="text-red-600 focus:text-red-700 focus:bg-red-50 dark:text-red-400 dark:focus:bg-red-950/50">
+                        🗑️ Delete test
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               </div>
             ))}
@@ -977,11 +1183,52 @@ function TestHistory({
 
       {linkTest && (
         <Suspense fallback={null}><CheckingLinkModal open={!!linkTest} onOpenChange={o => { if (!o) setLinkTest(null); }}
-          test={{ id: linkTest.id, title: linkTest.exam_title || "Test Paper", subject: linkTest.subject, class_grade: linkTest.class_grade,
-                  board: linkTest.board, total_marks: linkTest.total_marks }}
+          test={{ id: linkTest.id, title: linkTest.exam_title || (isAssignmentDocument(linkTest) ? "Assignment" : "Test Paper"), subject: linkTest.subject, class_grade: linkTest.class_grade,
+                  board: linkTest.board, total_marks: linkTest.total_marks, document_type: isAssignmentDocument(linkTest) ? "assignment" : "test" }}
           links={links[linkTest.id] || []}
           onLinked={l => setLinks(m => ({ ...m, [linkTest.id]: [l, ...(m[linkTest.id] || []).filter(x => x.assignmentId !== l.assignmentId)] }))} /></Suspense>
       )}
+
+      {/* ================= DELETE (asks twice) ================= */}
+      <AlertDialog open={!!deleteTest} onOpenChange={o => { if (!o) closeDelete(); }}>
+        <AlertDialogContent data-testid="delete-test-dialog" className="rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {deleteStep === 1 ? "Delete this test?" : "Are you sure?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="break-words">
+              {deleteStep === 1 ? (
+                <>“{deleteTest?.exam_title || "Untitled Test Paper"}” will be removed from your Test History.</>
+              ) : (
+                <>
+                  “{deleteTest?.exam_title || "Untitled Test Paper"}”
+                  {deleteTest?.total_questions ? ` and all its ${deleteTest.total_questions} questions` : " and all its questions"}
+                  {" "}will be <b>permanently deleted</b>. This cannot be undone.
+                </>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            {/* plain buttons, not AlertDialogAction/Cancel (those always close): step 1 must open step 2 */}
+            <button type="button" onClick={closeDelete} disabled={deleting}
+              className="min-h-[44px] px-5 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50">
+              {deleteStep === 1 ? "Cancel" : "No, keep it"}
+            </button>
+            {deleteStep === 1 ? (
+              <button type="button" data-testid="delete-test-next" onClick={() => setDeleteStep(2)}
+                className="min-h-[44px] px-5 rounded-xl text-sm font-bold text-white bg-red-600 hover:bg-red-700">
+                Delete
+              </button>
+            ) : (
+              <button type="button" data-testid="delete-test-confirm" onClick={confirmDelete} disabled={deleting}
+                className="min-h-[44px] px-5 rounded-xl text-sm font-bold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 inline-flex items-center justify-center gap-2">
+                {deleting && <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+                {deleting ? "Deleting…" : "Yes, delete permanently"}
+              </button>
+            )}
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* ================= PREVIEW MODAL ================= */}
       {previewTest && (
@@ -1004,7 +1251,8 @@ function TestHistory({
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    Board: {previewTest.board} · Date: {formatDate(previewTest.created_at)} · Max Marks: {previewTest.total_marks}M
+                    Board: {previewTest.board} · Date: {formatDate(previewTest.created_at)}
+                    {!isAssignmentDocument(previewTest) && ` · Max Marks: ${previewTest.total_marks}M`}
                   </p>
                 </div>
 
@@ -1099,9 +1347,11 @@ function TestHistory({
                               </span>
                             )}
                           </div>
-                          <span className="text-xs font-black text-indigo-600 dark:text-indigo-400">
-                            [{qMarks} Mark{qMarks > 1 ? "s" : ""}]
-                          </span>
+                          {!isAssignmentDocument(previewTest) && (
+                            <span className="text-xs font-black text-indigo-600 dark:text-indigo-400">
+                              [{qMarks} Mark{qMarks > 1 ? "s" : ""}]
+                            </span>
+                          )}
                         </div>
 
                         {/* Question Text */}
@@ -1284,7 +1534,8 @@ export default function TeacherDashboardPage() {
   // deep link: /dashboard?tab=assignments&assignment=<id>&view=copies (Checking Link → "Submissions dekho")
   useEffect(() => {
     const tab = new URLSearchParams(location.search).get("tab");
-    if (tab === "assignments" || tab === "modules" || tab === "agent" || tab === "analytics") setActiveTab(tab);
+    // "tests" = the agent's "dashboard.tests" key (Test History)
+    if (tab === "assignments" || tab === "modules" || tab === "agent" || tab === "analytics" || tab === "tests") setActiveTab(tab);
   }, [location.search]);
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1301,6 +1552,7 @@ export default function TeacherDashboardPage() {
     try { localStorage.setItem("a4ai_teacher_lang", l); } catch { /* private mode: still works for this visit */ }
   };
   const t = (en: string) => (lang === "hi" && HI_LABELS[en]) || en;
+  const { fontSize, setFontSize } = useFontSize();
   const [isNotifOpen, setIsNotifOpen] = useState(false);
 
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -1327,7 +1579,7 @@ export default function TeacherDashboardPage() {
     setTestsLoading(true);
     supabase
       .from("tests")
-      .select("id, exam_title, board, class_grade, subject, status, total_questions, total_marks, created_at")
+      .select("id, exam_title, board, class_grade, subject, status, total_questions, total_marks, created_at, request_payload")
       .eq("teacher_id", userId)
       .or(DELIVERED_TESTS_FILTER)
       .order("created_at", { ascending: false })
@@ -1404,7 +1656,7 @@ export default function TeacherDashboardPage() {
     { id: "dashboard", Icon: Icons.Grid, label: t("Dashboard"), color: "text-blue-500" },
     { id: "calendar", Icon: Icons.Calendar, label: t("Calendar"), color: "text-indigo-500" },
     { id: "assignments", Icon: Icons.FileText, label: t("Assignments"), color: "text-sky-500" },
-    { id: "attendance", Icon: Icons.Clock, label: t("Attendance"), color: "text-violet-500" },
+    { id: "attendance", Icon: Icons.Clock, label: t("Attendance & Marks"), color: "text-violet-500" },
     { id: "students", Icon: Icons.Users, label: t("Students"), color: "text-orange-500" },
     ...(isProctor && PROCTOR_UI_ENABLED ? [{ id: "section", Icon: Icons.Grid, label: "My Section", color: "text-teal-500" }] : []),
     { id: "modules", Icon: Icons.FolderOpen, label: t("Modules"), color: "text-purple-500" },
@@ -1452,7 +1704,7 @@ export default function TeacherDashboardPage() {
                       e.currentTarget.style.display = "none";
                       const parent = e.currentTarget.parentElement;
                       if (parent) {
-                        parent.innerHTML = '<span style="font-size:22px;font-weight:900;color:#111">a4</span>';
+                        parent.innerHTML = '<span style="font-size:1.375rem;font-weight:900;color:#111">a4</span>';
                       }
                     }}
                   />
@@ -1530,7 +1782,7 @@ export default function TeacherDashboardPage() {
                         e.currentTarget.style.display = "none";
                         const parent = e.currentTarget.parentElement;
                         if (parent) {
-                          parent.innerHTML = '<span style="font-size:14px;font-weight:900;color:#111">a4</span>';
+                          parent.innerHTML = '<span style="font-size:0.875rem;font-weight:900;color:#111">a4</span>';
                         }
                       }}
                     />
@@ -1556,6 +1808,7 @@ export default function TeacherDashboardPage() {
                 </div>
 
                 <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                  <FontSizeMenu iconClassName="h-5 w-5" className="h-auto w-auto p-2.5 sm:p-3 rounded-[20px] sm:rounded-[24px] inset-pill text-slate-500 dark:text-slate-400 hover:bg-transparent dark:hover:bg-transparent hover:text-slate-800 dark:hover:text-white data-[state=open]:bg-transparent dark:data-[state=open]:bg-transparent" />
                   <div className="relative shrink-0" ref={notifRef}>
                     <button
                       onClick={() => setIsNotifOpen(!isNotifOpen)}
@@ -1725,6 +1978,27 @@ export default function TeacherDashboardPage() {
                                       style={{ background: COLOR_SCHEMES[key].start }}
                                       title={key}
                                     />
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div>
+                                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-2 block">Text Size</span>
+                                <div role="radiogroup" aria-label="Text size" className="grid grid-cols-3 gap-1 p-1 rounded-[14px] bg-black/5 dark:bg-white/5">
+                                  {FONT_SIZE_OPTIONS.map((opt) => (
+                                    <button
+                                      key={opt.value}
+                                      role="radio"
+                                      aria-checked={fontSize === opt.value}
+                                      onClick={(e) => { e.stopPropagation(); setFontSize(opt.value); }}
+                                      className={`flex items-baseline justify-center gap-1 py-1.5 rounded-[10px] transition-colors ${fontSize === opt.value
+                                        ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                                        : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white"
+                                        }`}
+                                    >
+                                      <span className="font-black leading-none" style={{ fontSize: `${opt.px - 2}px` }}>A</span>
+                                      <span className="text-[11px] font-bold">{opt.label}</span>
+                                    </button>
                                   ))}
                                 </div>
                               </div>
@@ -2055,9 +2329,16 @@ export default function TeacherDashboardPage() {
                               <Icons.FileText />
                             </div>
                             <div className="min-w-0">
-                              <h4 className="font-extrabold text-slate-900 dark:text-white text-base sm:text-xl transition-colors truncate">
-                                {test.exam_title || "Untitled Test"}
-                              </h4>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h4 className="font-extrabold text-slate-900 dark:text-white text-base sm:text-xl transition-colors truncate">
+                                  {test.exam_title || (isAssignmentDocument(test) ? "Untitled Assignment" : "Untitled Test")}
+                                </h4>
+                                {isAssignmentDocument(test) && (
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-300">
+                                    Assignment
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 sm:mt-1 font-medium">
                                 Class {test.class_grade} · {test.subject} · {formatDate(test.created_at)}
                               </p>
@@ -2066,7 +2347,7 @@ export default function TeacherDashboardPage() {
                           <div className="flex items-center gap-2 sm:gap-3 flex-wrap sm:flex-nowrap shrink-0">
                             {test.total_questions > 0 && (
                               <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 inset-pill border-none px-3 sm:px-4 py-1.5 sm:py-2 rounded-[16px] sm:rounded-[20px]">
-                                {test.total_questions}Q · {test.total_marks}M
+                                {isAssignmentDocument(test) ? `${test.total_questions}Q` : `${test.total_questions}Q · ${test.total_marks}M`}
                               </span>
                             )}
                             <button
@@ -2074,7 +2355,18 @@ export default function TeacherDashboardPage() {
                                 e.stopPropagation();
                                 setDownloadingRecentId(test.id + "_paper");
                                 try {
-                                  await downloadTestDocument({ test, format: "pdf", isAnswerKey: false, teacherId: user?.id });
+                                  const rp = (test.request_payload && typeof test.request_payload === "object" ? test.request_payload : {}) as Record<string, any>;
+                                  await downloadTestDocument({
+                                    test: {
+                                      ...test,
+                                      document_type: isAssignmentDocument(test) ? "assignment" : "test",
+                                      institute_name: rp.institute_name || rp.instituteName || undefined,
+                                      teacher_name: rp.teacher_name || rp.teacherName || undefined,
+                                    },
+                                    format: "pdf",
+                                    isAnswerKey: false,
+                                    teacherId: user?.id,
+                                  });
                                 } finally {
                                   setDownloadingRecentId(null);
                                 }
@@ -2094,7 +2386,18 @@ export default function TeacherDashboardPage() {
                                 e.stopPropagation();
                                 setDownloadingRecentId(test.id + "_key");
                                 try {
-                                  await downloadTestDocument({ test, format: "pdf", isAnswerKey: true, teacherId: user?.id });
+                                  const rp = (test.request_payload && typeof test.request_payload === "object" ? test.request_payload : {}) as Record<string, any>;
+                                  await downloadTestDocument({
+                                    test: {
+                                      ...test,
+                                      document_type: isAssignmentDocument(test) ? "assignment" : "test",
+                                      institute_name: rp.institute_name || rp.instituteName || undefined,
+                                      teacher_name: rp.teacher_name || rp.teacherName || undefined,
+                                    },
+                                    format: "pdf",
+                                    isAnswerKey: true,
+                                    teacherId: user?.id,
+                                  });
                                 } finally {
                                   setDownloadingRecentId(null);
                                 }
@@ -2162,6 +2465,8 @@ export default function TeacherDashboardPage() {
                 tests={allTests}
                 loading={testsLoading}
                 user={user}
+                onDeleted={(id) => setAllTests((prev) => prev.filter((t) => t.id !== id))}
+                onDuplicated={(cloned) => setAllTests((prev) => [cloned, ...prev])}
               />
             )}
 

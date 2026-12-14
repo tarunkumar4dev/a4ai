@@ -1,30 +1,112 @@
 // src/components/checker/copyCheckerApi.ts
 // Data + calls for "Check Copies". Rows: check_sessions / check_sheets (owner-only RLS, migration 12).
-// Files: private bucket "answer-sheets" under <teacher uid>/<session>/… . AI work: backend /copy-checker.
+// Files: private bucket "answer-sheets" under <teacher uid>/<session>/… . AI work: the server queue
+// (check_jobs, migration 46) builds the marking scheme and checks copies, even with this page closed.
 
 import { supabase } from "@/lib/supabaseClient";
 import { compressImage } from "@/lib/imageCompress";
+import { UPLOAD_LIMIT_BYTES, mb, shrinkPdf } from "@/lib/pdfCompress";
 import type { AiResult } from "./AiGradeBreakdown";
 import { backendUrl } from "@/lib/apiBase";
 import { checkerFetch, humanError } from "./checkerFetch";
 
 export type Strictness = "easy" | "medium" | "hard" | "extreme";
+export type ReportLevel = "simple" | "advanced";
 export type SheetStatus = "pending" | "uploaded" | "checking" | "checked" | "failed" | "approved";
+export type SolutionsStatus = "none" | "building" | "ready" | "failed";
+export type AdviceStatus = "none" | "building" | "ready" | "failed";
 
 export interface RubricPoint { id: string; text: string; expected: string; marks: number }
 export interface RubricQuestion {
   q_no: string; question_text: string; marks: number; answer_type?: string;
   scheme_source?: "key" | "estimated" | "adjusted"; or_group?: string | null;
+  /** mcq: the key's option letter ("b") */
+  correct_option?: string;
   points: RubricPoint[];
   subparts: { sub_id: string; text: string; marks: number; points: RubricPoint[] }[];
 }
-export interface Rubric { questions: RubricQuestion[]; total_marks: number; total_questions: number; marks_mismatch?: string }
+export interface Rubric {
+  questions: RubricQuestion[];
+  total_marks: number;
+  total_questions: number;
+  marks_mismatch?: string;
+  stated_max_marks?: number;
+  document_type?: "test" | "assignment" | string;
+  /** the paper's total as the teacher typed it; the scheme is built to add up to it */
+  teacher_total?: number;
+}
+
+/** Saves the paper's real total on the scheme; a rebuild (requestRubric force) then makes the marks add up to it. */
+export async function setPaperTotal(sessionId: string, rubric: Rubric, total: number): Promise<void> {
+  const { error } = await supabase.from("check_sessions").update({ rubric: { ...rubric, teacher_total: total } }).eq("id", sessionId);
+  if (error) throw new Error(humanError(error));
+}
+
+/** Q16 (i)/(ii)/(iii)/(iv) wrongly stored as "OR" choices by older schemes (mirrors backend repair_roman_subparts):
+ *  all parts count. Returns the question's marks with that undone. */
+function questionMarks(q: RubricQuestion): number {
+  const subs = (q.subparts || []) as (RubricQuestion["subparts"][number] & { or_group?: string | null })[];
+  const roman = (g: string) => /^[ivx]+$/i.test(g.replace(q.q_no, "").replace(/^\d+/, "").replace(/[\s().[\]-]/g, ""));
+  if (!subs.some(s => s.or_group && roman(String(s.or_group)))) return q.marks;
+  const groups = new Map<string, number>();
+  let t = 0;
+  for (const s of subs) {
+    if (s.or_group && !roman(String(s.or_group))) groups.set(s.or_group, Math.max(groups.get(s.or_group) ?? 0, s.marks));
+    else t += s.marks;
+  }
+  for (const v of groups.values()) t += v;
+  return t;
+}
+
+/** Detect OR alternatives the AI didn't tag and assign or_group (mirrors backend _auto_or_groups). */
+function autoOrGroups(questions: RubricQuestion[]): void {
+  const byQno = new Map<string, RubricQuestion[]>();
+  for (const q of questions) byQno.set(q.q_no, [...(byQno.get(q.q_no) ?? []), q]);
+
+  const orSuffix = /^(.+?)[-\s]*OR$/i;
+  for (const q of questions) {
+    if (q.or_group) continue;
+    const m = q.q_no.match(orSuffix);
+    if (!m) continue;
+    const base = m[1].trim();
+    for (const p of byQno.get(base) ?? []) {
+      if (p !== q && !p.or_group) { p.or_group = base; q.or_group = base; }
+    }
+  }
+  for (const [qno, members] of byQno) {
+    const ungrouped = members.filter(m => !m.or_group);
+    if (ungrouped.length >= 2 && new Set(ungrouped.map(m => m.marks)).size === 1) {
+      for (const m of ungrouped) m.or_group = qno;
+    }
+  }
+}
+
+/** Paper total respecting OR groups (each group counted once).
+ *  Falls back to stated_max_marks when OR detection can't fully resolve the inflation. */
+export function countedTotal(rubric: Rubric): number {
+  autoOrGroups(rubric.questions);
+  let total = 0;
+  const groups = new Map<string, number>();
+  for (const q of rubric.questions) {
+    const m = questionMarks(q);
+    if (q.or_group) {
+      groups.set(q.or_group, Math.max(groups.get(q.or_group) ?? 0, m));
+    } else {
+      total += m;
+    }
+  }
+  for (const v of groups.values()) total += v;
+  if (rubric.stated_max_marks && total > rubric.stated_max_marks) return rubric.stated_max_marks;
+  return total || rubric.total_marks;
+}
 
 export interface CheckSession {
   id: string; title: string; source: "test" | "upload"; test_id: string | null; batch_id: string | null;
   subject: string | null; class_grade: string | null; strictness: Strictness;
+  report_level: ReportLevel;
   qp_paths: string[]; key_paths: string[];
   rubric: Rubric | null; rubric_status: "pending" | "building" | "ready" | "failed"; rubric_error: string | null;
+  solutions: Record<string, unknown> | null; solutions_status: SolutionsStatus;
   total_marks: number | null; created_at: string;
 }
 
@@ -32,35 +114,140 @@ export interface CheckSheet {
   id: string; session_id: string; student_id: string | null; student_name: string; roll_no: string | null;
   pages: string[]; status: SheetStatus; ai_result: AiResult | null; ai_marks: number | null; max_marks: number | null;
   final_marks: number | null; feedback: string | null; error: string | null; created_at: string; updated_at: string;
+  /** teacher's grace marks on top of the AI's (migration 47; missing before it) */
+  grace_marks?: number | null;
+  advice: Record<string, unknown> | null; advice_status: AdviceStatus;
 }
 
 export const STRICTNESS_LABEL: Record<Strictness, string> = {
   easy: "Lenient", medium: "Standard", hard: "Strict", extreme: "Very strict",
 };
+export const REPORT_LEVEL_LABEL: Record<ReportLevel, string> = {
+  advanced: "Advanced", simple: "Simple",       // Advanced first: it is the default for a new check
+};
+/** Level a new check starts at. Advanced = same marks + model answers + per-student fixes. */
+export const DEFAULT_REPORT_LEVEL: ReportLevel = "advanced";
 
 export const MAX_PAGES = 30;   // backend hard cap; very large photos may still be refused by size (it says how many fit)
 export const BUCKET = "answer-sheets";
 const API = backendUrl("/v1/copy-checker");
 
-const request = (method: "POST" | "PATCH", path: string, body?: unknown) => checkerFetch(`${API}${path}`, method, body);
+const post = (path: string, body?: unknown) => checkerFetch(`${API}${path}`, "POST", body);
 
-const post = (path: string, body?: unknown) => request("POST", path, body);
-
-export const buildRubric = (sessionId: string, force = false) =>
+/** Old direct calls: the browser waits for the result. Used only while the server has no migration 46. */
+const buildRubric = (sessionId: string, force = false) =>
   post(`/sessions/${sessionId}/rubric`, { force }) as Promise<{ rubric: { status: string; total_marks: number }; full_rubric: Rubric }>;
-
-export const checkSheet = (sheetId: string) =>
+const checkSheet = (sheetId: string) =>
   post(`/sheets/${sheetId}/check`) as Promise<{ sheet: CheckSheet }>;
 
-/** Teacher sets one question's marks (AI marks are kept for comparison; every change is audit-logged). */
-export const overrideMarks = (sheetId: string, qNo: string, marks: number, note?: string) =>
-  request("PATCH", `/sheets/${sheetId}/questions/${encodeURIComponent(qNo)}/marks`,
-    { marks_awarded: marks, teacher_note: note?.trim() || null }) as Promise<{ sheet: Pick<CheckSheet, "id" | "status" | "ai_marks" | "final_marks" | "max_marks" | "ai_result"> }>;
+/** PostgREST: the function is not in the schema cache (migration 46 not run yet). */
+const missingRpc = (e: { code?: string; message?: string } | null) =>
+  !!e && (e.code === "PGRST202" || /could not find the function/i.test(e.message || ""));
 
-/** Compress (images) and upload one file into the teacher's private folder. Returns the storage path. */
-export async function uploadPage(userId: string, sessionId: string, folder: string, file: File): Promise<string> {
-  const { blob, ext, type } = await compressImage(file);
-  if (blob.size > 15 * 1024 * 1024) throw new Error(`${file.name} is too large (max 15 MB).`);
+/** Queues the marking scheme of a check on the server (migration 46) and returns at once: the worker builds
+ *  it even if this page is closed. "ready" = it already was. Without 46: the old call, which waits. */
+export async function requestRubric(sessionId: string, force = false): Promise<{ status: "ready" | "building" }> {
+  const { data, error } = await supabase.rpc("request_check_rubric", { p_session_id: sessionId, p_force: force });
+  if (missingRpc(error)) {
+    await buildRubric(sessionId, force);
+    return { status: "ready" };
+  }
+  if (error) throw new Error(humanError(error));
+  return data as { status: "ready" | "building" };
+}
+
+/** Queues copies for checking on the server (one job each, max 200 a call). A copy whose marking scheme is
+ *  not ready waits for it there. Without migration 46: this tab checks them the old way, 3 at a time. */
+export async function enqueueChecks(sheetIds: string[]): Promise<{ queued: number }> {
+  if (!sheetIds.length) return { queued: 0 };
+  const { data, error } = await supabase.rpc("enqueue_check_sheets", { p_sheet_ids: sheetIds });
+  if (missingRpc(error)) {
+    legacyCheck(sheetIds);
+    return { queued: sheetIds.length };
+  }
+  if (error) throw new Error(humanError(error));
+  return data as { queued: number };
+}
+
+/** The backend writes the result (or the error) on the copy row; the page reads it from there. */
+function legacyCheck(ids: string[]) {
+  const queue = [...ids];
+  const worker = async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) {
+      await checkSheet(id).catch(e => console.warn("[checker] copy check failed", id, humanError(e)));
+    }
+  };
+  for (let i = 0; i < Math.min(3, queue.length); i++) void worker();
+}
+
+/** Server queue rows of one check (teachers may read their own jobs, migration 18). */
+export interface CheckJob {
+  sheet_id: string | null;
+  state: "queued" | "running" | "done" | "failed" | "blocked_quota" | "cancelled" | "paused" | "failed_retryable";
+  error: string | null;
+  idempotency_key: string;
+}
+/** The copy jobs (copy:<sheet>) and the marking-scheme job (srubric:<session>) of a check. null = could not read. */
+export async function sessionJobs(sessionId: string): Promise<CheckJob[] | null> {
+  const { data, error } = await supabase.from("check_jobs")
+    .select("sheet_id,state,error,idempotency_key").eq("session_id", sessionId).limit(1000);
+  if (error) return null;
+  return (data as CheckJob[]).filter(j =>
+    j.idempotency_key.startsWith("copy:") || j.idempotency_key.startsWith("srubric:")
+    || j.idempotency_key.startsWith("solutions:") || j.idempotency_key.startsWith("advice:"));
+}
+
+/** Grace marks on top of the AI's (the AI's own marks are not edited). The server (migration 47) keeps
+ *  final_marks = AI marks + grace and refuses a total above the maximum. */
+export async function setGraceMarks(sheetId: string, grace: number): Promise<Pick<CheckSheet, "status" | "final_marks" | "grace_marks">> {
+  const { data, error } = await supabase.from("check_sheets")
+    .update({ grace_marks: grace, updated_at: new Date().toISOString() }).eq("id", sheetId)
+    .select("status, final_marks, grace_marks").single();
+  if (error) {
+    if (/grace_marks/.test(error.message || "") && /column|schema cache/i.test(error.message || "")) {
+      throw new Error("Grace marks can't be saved yet — the server update for them is not live. Try again later.");
+    }
+    throw new Error(humanError(error));
+  }
+  return data as Pick<CheckSheet, "status" | "final_marks" | "grace_marks">;
+}
+
+export interface PreparedUpload { blob: Blob; ext: string; type: string; name: string }
+export type PdfShrinkEvent =
+  | { kind: "progress"; name: string; page: number; pages: number }
+  | { kind: "done"; name: string; fromBytes: number; toBytes: number };
+export interface PrepareOptions {
+  /** most pages a big PDF may have to be made smaller (default MAX_SHRINK_PAGES) */
+  maxPdfPages?: number;
+  onPdf?: (e: PdfShrinkEvent) => void;
+}
+
+/** Toast after a big PDF was compressed, e.g. "Copy.pdf compressed: 38.2 MB → 9.6 MB". */
+export const compressedText = (e: { name: string; fromBytes: number; toBytes: number }) =>
+  `${e.name} compressed: ${mb(e.fromBytes)} MB → ${mb(e.toBytes)} MB`;
+
+/** A file ready for the bucket (15 MB limit): photos compressed, a PDF over 15 MB made smaller in the browser
+ *  (src/lib/pdfCompress.ts). Throws with a message for the teacher when it can't fit. */
+export async function prepareUpload(file: File, opts: PrepareOptions = {}): Promise<PreparedUpload> {
+  let { blob, ext, type } = await compressImage(file);
+  const pdf = type === "application/pdf" || ext === "pdf";
+  if (pdf && blob.size > UPLOAD_LIMIT_BYTES) {
+    const fromBytes = blob.size;
+    blob = await shrinkPdf(blob, {
+      name: file.name, maxPages: opts.maxPdfPages,
+      onProgress: (page, pages) => opts.onPdf?.({ kind: "progress", name: file.name, page, pages }),
+    });
+    ext = "pdf"; type = "application/pdf";
+    opts.onPdf?.({ kind: "done", name: file.name, fromBytes, toBytes: blob.size });
+  }
+  if (blob.size > UPLOAD_LIMIT_BYTES) throw new Error(`${file.name} is too large (max 15 MB).`);
+  return { blob, ext, type, name: file.name };
+}
+
+/** Upload one file into the teacher's private folder (a File is prepared first). Returns the storage path. */
+export async function uploadPage(userId: string, sessionId: string, folder: string, file: File | PreparedUpload,
+                                 opts: PrepareOptions = {}): Promise<string> {
+  const { blob, ext, type } = file instanceof File ? await prepareUpload(file, opts) : file;
   const path = `${userId}/${sessionId}/${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: false });
   if (error) throw new Error(`Upload failed: ${humanError(error)}`);
@@ -76,5 +263,89 @@ export async function signedUrls(paths: string[]): Promise<Record<string, string
 }
 
 export async function removeFiles(paths: string[]) {
-  if (paths.length) await supabase.storage.from(BUCKET).remove(paths);
+  for (let i = 0; i < paths.length; i += 500) {   // Storage takes at most 1000 paths per call
+    await supabase.storage.from(BUCKET).remove(paths.slice(i, i + 500));
+  }
+}
+
+/** Files the checking made for a copy: the upright pages the red pen draws on (norm/) and downloaded marked
+ *  copies (rendered/), under <teacher>/<session>/<sheet>/. Best effort. */
+export async function removeSheetOutputs(teacherId: string, sessionId: string, sheetIds: string[]) {
+  const folders = sheetIds.flatMap(id => [`${teacherId}/${sessionId}/${id}/norm`, `${teacherId}/${sessionId}/${id}/rendered`]);
+  const found: string[] = [];
+  for (let i = 0; i < folders.length; i += 8) {
+    const lists = await Promise.all(folders.slice(i, i + 8).map(f =>
+      supabase.storage.from(BUCKET).list(f, { limit: 1000 }).then(({ data }) => (data || []).filter(o => o.id).map(o => `${f}/${o.name}`))));
+    found.push(...lists.flat());
+  }
+  await removeFiles(found);
+}
+
+/** Deletes a whole check: its row (students and queued jobs go with it, FK cascade), then its photos and the
+ *  files made from them. */
+export async function deleteCheckSession(sessionId: string) {
+  const [{ data: s }, { data: sh }] = await Promise.all([
+    supabase.from("check_sessions").select("teacher_id, qp_paths, key_paths").eq("id", sessionId).maybeSingle(),
+    supabase.from("check_sheets").select("id, pages").eq("session_id", sessionId),
+  ]);
+  const { error } = await supabase.from("check_sessions").delete().eq("id", sessionId);
+  if (error) throw new Error(humanError(error));
+  const rows = (sh || []) as { id: string; pages: string[] | null }[];
+  const paths = [...(s?.qp_paths || []), ...(s?.key_paths || []), ...rows.flatMap(x => x.pages || [])];
+  try {   // the row is gone; a leftover file is only reachable by its owner
+    await removeFiles(paths);
+    if (s?.teacher_id) await removeSheetOutputs(s.teacher_id, sessionId, rows.map(r => r.id));
+  } catch { /* best effort */ }
+}
+
+export async function renameCheckSession(sessionId: string, title: string) {
+  const { error } = await supabase.from("check_sessions")
+    .update({ title: title.slice(0, 200), updated_at: new Date().toISOString() }).eq("id", sessionId);
+  if (error) throw new Error(humanError(error));
+}
+
+/** Upgrade a simple session to advanced (queues solutions + advice for already-checked copies). */
+export async function upgradeCheckSession(sessionId: string): Promise<{ status: string; advice_queued: number }> {
+  const { data, error } = await supabase.rpc("upgrade_check_session", { p_session_id: sessionId });
+  if (error) throw new Error(humanError(error));
+  return data as { status: string; advice_queued: number };
+}
+
+/** What the advanced report of one copy needs, read fresh from the server (the copy's row in memory may be from
+ *  before its advice / the session's model answers were ready). */
+export interface AdvancedParts {
+  solutions: Record<string, unknown> | null; solutions_status: SolutionsStatus;
+  advice: Record<string, unknown> | null; advice_status: AdviceStatus;
+}
+
+const ADVANCED_POLL_MS = 3_000;
+/** Advice usually lands 15–60 s after a copy is checked. */
+export const ADVANCED_WAIT_MS = 75_000;
+
+/** Reads the model answers + this copy's advice. While either is still being prepared ("building") it reads again
+ *  every few seconds, up to `waitMs`; `onWait` is called once when it starts waiting. Never throws for "not ready":
+ *  the caller builds the advanced report with whatever is there. */
+export async function freshAdvancedParts(sessionId: string, sheetId: string,
+  opts: { waitMs?: number; onWait?: () => void; sleep?: (ms: number) => Promise<void> } = {}): Promise<AdvancedParts> {
+  const waitMs = opts.waitMs ?? ADVANCED_WAIT_MS;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
+  const started = Date.now();
+  let waited = false;
+  for (;;) {
+    const [{ data: s, error: se }, { data: sh, error: she }] = await Promise.all([
+      supabase.from("check_sessions").select("solutions,solutions_status").eq("id", sessionId).maybeSingle(),
+      supabase.from("check_sheets").select("advice,advice_status").eq("id", sheetId).maybeSingle(),
+    ]);
+    if (se || she) throw new Error(humanError(se || she));
+    const parts: AdvancedParts = {
+      solutions: (s?.solutions as Record<string, unknown> | null) ?? null,
+      solutions_status: (s?.solutions_status as SolutionsStatus) ?? "none",
+      advice: (sh?.advice as Record<string, unknown> | null) ?? null,
+      advice_status: (sh?.advice_status as AdviceStatus) ?? "none",
+    };
+    const pending = parts.advice_status === "building" || parts.solutions_status === "building";
+    if (!pending || Date.now() - started >= waitMs) return parts;
+    if (!waited) { waited = true; opts.onWait?.(); }
+    await sleep(ADVANCED_POLL_MS);
+  }
 }

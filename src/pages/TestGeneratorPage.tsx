@@ -10,6 +10,7 @@ import { useGuestAccess } from "@/hooks/useGuestAccess";
 import LoginModal from "@/components/LoginModal";
 import CopyChecker from "@/components/checker/CopyChecker";
 import ImportContestFromPdf from "@/components/contest/ImportContestFromPdf";
+import "@/components/checker/checker.css";
 
 type Tab = "ai" | "builder" | "check" | "contest-pdf";
 const TABS: Tab[] = ["ai", "builder", "check", "contest-pdf"];
@@ -57,13 +58,13 @@ export default function TestGeneratorPage() {
     .toUpperCase();
 
   return (
-    <div className="fixed inset-0 w-full h-full bg-[#F7F8FA] overflow-y-auto font-halenoir text-[#1B1B1B] selection:bg-gray-300">
+    <div className={`fixed inset-0 w-full h-full overflow-y-auto font-halenoir text-[#1B1B1B] selection:bg-gray-300 ${activeTab === "check" ? "ck-canvas" : "bg-[#F7F8FA]"}`}>
 
       {/* TOP HEADER */}
       {/* Solid background: lite mode (src/styles/lite.css) turns backdrop blur off, and a see-through header let the
           tabs show through it while scrolling. */}
       <header className="sticky top-0 z-50 w-full bg-white border-b border-gray-200 shadow-[0_2px_18px_rgba(0,0,0,0.04)]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-8 h-13 sm:h-16 md:h-20 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 md:px-8 h-14 sm:h-16 md:h-20 flex items-center justify-between">
 
           {/* LEFT */}
           <div className="flex items-center gap-2 sm:gap-4 md:gap-6 min-w-0">
@@ -73,7 +74,7 @@ export default function TestGeneratorPage() {
               to="/dashboard"
               className="group flex items-center gap-1.5 sm:gap-2 text-xs font-bold uppercase tracking-wider text-gray-400 hover:text-gray-700 active:text-gray-800 transition-colors flex-shrink-0"
             >
-              <div className="p-1.5 sm:p-2 rounded-full bg-white border border-gray-200 shadow-sm group-hover:border-gray-300 group-active:border-gray-400 transition-all min-w-[28px] min-h-[28px] sm:min-w-[32px] sm:min-h-[32px] flex items-center justify-center">
+              <div className="h-10 w-10 sm:h-9 sm:w-9 rounded-full bg-white border border-gray-200 shadow-sm group-hover:border-gray-300 group-active:border-gray-400 transition-all flex items-center justify-center">
                 <ChevronLeft size={14} />
               </div>
               <span className="hidden sm:inline">Back</span>
@@ -121,8 +122,9 @@ export default function TestGeneratorPage() {
       {/* MAIN CONTENT */}
       <main className="relative z-10 w-full max-w-7xl mx-auto px-3 sm:px-4 md:px-8 py-3 sm:py-6 md:py-10 pb-28 sm:pb-36 md:pb-40">
 
-        {/* TABS */}
-        <div ref={tabBar} className="flex gap-2 mb-6 overflow-x-auto no-scrollbar -mx-1 px-1">
+        {/* TABS — one glass track; the active tool is the lit ink pill */}
+        <div ref={tabBar} role="tablist" aria-label="Test tools"
+          className="ck-glass ck-blur mb-5 flex w-full gap-1 overflow-x-auto no-scrollbar rounded-2xl p-1 sm:mb-6 sm:w-max sm:max-w-full">
           {([
             ["builder", "NCERT Test Builder", BookOpen],
             ["check", "Check Answer Sheets", ClipboardCheck],
@@ -133,13 +135,11 @@ export default function TestGeneratorPage() {
               key={k}
               data-tab={k}
               onClick={() => setActiveTab(k)}
-              className={`shrink-0 min-h-[44px] px-4 sm:px-5 py-2.5 rounded-xl text-sm font-bold transition-colors ${
-                activeTab === k
-                  ? "bg-[#111111] text-white shadow"
-                  : "bg-white border border-gray-200 text-gray-500 hover:border-gray-400"
-              }`}
+              role="tab"
+              aria-selected={activeTab === k}
+              className="ck-tab shrink-0 min-h-[44px] rounded-xl px-3.5 py-2 text-[13px] font-bold sm:px-4 sm:text-sm"
             >
-              <span className="inline-flex items-center gap-1.5"><Icon size={15} /> {label}</span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Icon size={15} aria-hidden="true" /> {label}</span>
             </button>
           ))}
         </div>

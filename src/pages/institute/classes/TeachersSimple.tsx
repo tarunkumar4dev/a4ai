@@ -66,7 +66,7 @@ export default function TeachersSimple({ instituteId, teachers, tree, onChanged,
                 sits on top of the "+ Add batch" select. From sm+ it stays a single row. */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:flex-wrap gap-3 p-4 csb-hov">
               <div className="flex items-center gap-3 min-w-0 flex-1">
-                <span className="csb-avatar csb-s" style={{ ...subjectVars(personColor(display)), width: 38, height: 38, fontSize: 13 }} aria-hidden="true">{initialsOf(display)}</span>
+                <span className="csb-avatar csb-s" style={{ ...subjectVars(personColor(display)), width: 38, height: 38, fontSize: "0.8125rem" }} aria-hidden="true">{initialsOf(display)}</span>
                 <div className="flex-1 min-w-0">
                   <p className="text-[14px] font-extrabold truncate" style={{ color: "var(--c-text)" }}>{display}</p>
                   <div className="mt-0.5">

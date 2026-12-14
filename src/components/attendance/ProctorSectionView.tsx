@@ -112,9 +112,9 @@ const css = `
   .pv .pill{background:rgba(0,0,0,.045)}.dark .pv .pill{background:rgba(255,255,255,.07)}
   .pv .grad{background:linear-gradient(135deg,var(--theme-start,#3b82f6),var(--theme-end,#8b5cf6))}
   .pv .atbl{border-collapse:separate;border-spacing:0}
-  .pv .atbl th,.pv .atbl td{border-bottom:1px solid rgba(0,0,0,.06);padding:8px 10px;text-align:center;font-size:12px;white-space:nowrap}
+  .pv .atbl th,.pv .atbl td{border-bottom:1px solid rgba(0,0,0,.06);padding:8px 10px;text-align:center;font-size:0.75rem;white-space:nowrap}
   .dark .pv .atbl th,.dark .pv .atbl td{border-color:rgba(255,255,255,.06)}
-  .pv .atbl th{position:sticky;top:0;z-index:2;font-weight:800;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:#94a3b8;background:rgba(248,250,252,.97)}
+  .pv .atbl th{position:sticky;top:0;z-index:2;font-weight:800;font-size:0.625rem;text-transform:uppercase;letter-spacing:.06em;color:#94a3b8;background:rgba(248,250,252,.97)}
   .dark .pv .atbl th{background:rgba(15,23,42,.97)}
   .pv .atbl td:first-child,.pv .atbl th:first-child{position:sticky;left:0;z-index:3;text-align:left}
   .pv .atbl th:first-child{z-index:4}

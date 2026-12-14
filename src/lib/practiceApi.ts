@@ -3,6 +3,8 @@
 //   GET /test-generator/ncert-question-stats?subject&class_grade  → chapters with totals + question types
 //   GET /test-generator/ncert-questions?class_grade&subject&chapter&question_type&limit&offset → one page
 // No new API. The backend hides rows marked duplicate/junk and merges subject spellings (Physics-I/II …).
+// Practice is textbook-only (source=ncert): the table also holds CBSE PYQs in English and Hindi, whose answer keys
+// are not reviewed for students yet.
 // When the backend can't answer (local dev without it, a cold start timing out, an outage) the same data is read
 // straight from ncert_questions (RLS: readable by everyone), with the same visibility filter and subject spellings.
 import { useQuery, useMutation, keepPreviousData } from "@tanstack/react-query";
@@ -60,6 +62,7 @@ export const hasQuestions = (cls: string) => (SUBJECTS_BY_CLASS[cls] ?? []).leng
 export const TYPE_LABEL: Record<string, string> = {
   exercise: "Exercise", intext: "In-text", example: "Solved example", activity: "Activity", mcq: "MCQ",
   fillblank: "Fill in the blank", diagram: "Diagram", hots: "HOTS",
+  short_answer: "Short answer", long_answer: "Long answer", case_study: "Case study",
 };
 export const typeLabel = (t: string | null | undefined) => (t && TYPE_LABEL[t]) || (t ? t[0].toUpperCase() + t.slice(1) : "Question");
 
@@ -422,6 +425,19 @@ const applyLanguageFilter = <T extends { or: (filters: string) => T; ilike: (col
   q: T,
   lang: PracticeLanguage,
 ): T => (lang === "hi" ? q.ilike("language", "hi") : q.or(LANGUAGE_OR_EN));
+/** false once the table turns out not to have the `source` column yet (before backend migration 37). */
+let hasSourceColumn = true;
+const isMissingColumn = (e: unknown) => (e as { code?: string })?.code === "42703";
+
+/** Runs a direct read limited to textbook rows; without the `source` column every row is a textbook row. */
+async function textbookOnly<R extends { error: unknown }>(run: (onlyNcert: boolean) => PromiseLike<R>): Promise<R> {
+  if (hasSourceColumn) {
+    const r = await run(true);
+    if (!isMissingColumn(r.error)) return r;
+    hasSourceColumn = false;
+  }
+  return run(false);
+}
 const isAbort = (e: unknown) => (e as Error)?.name === "AbortError" || /AbortError/.test(String((e as Error)?.message ?? ""));
 const dbFail = (e: unknown): never => {
   if (isAbort(e)) { const a = new Error("aborted"); a.name = "AbortError"; throw a; }
@@ -564,17 +580,20 @@ export async function questionsFromDb(
 ): Promise<QuestionPage> {
   const lang = normalizePracticeLanguage(p.language);
   const from = p.page * SET_SIZE;
-  let q = applyLanguageFilter(
-    supabase.from("ncert_questions")
-      .select("id, question_number, question_text, question_type, difficulty, answer, options, image_url, question_table, section, language, pair_id", { count: "exact" })
-      .eq("class_grade", p.cls).in("subject", spellings(p.subject)).eq("chapter", p.chapter).or(VISIBLE),
-    lang,
-  );
-  if (p.type) q = q.eq("question_type", p.type);
-  if (p.difficulty) q = q.ilike("difficulty", p.difficulty);
-  let r = q.order("id").range(from, from + SET_SIZE - 1);
-  if (signal) r = r.abortSignal(signal);
-  const { data, error, count } = await r;
+  const { data, error, count } = await textbookOnly((onlyNcert) => {
+    let q = applyLanguageFilter(
+      supabase.from("ncert_questions")
+        .select("id, question_number, question_text, question_type, difficulty, answer, options, image_url, question_table, section, language, pair_id", { count: "exact" })
+        .eq("class_grade", p.cls).in("subject", spellings(p.subject)).eq("chapter", p.chapter).or(VISIBLE),
+      lang,
+    );
+    if (onlyNcert) q = q.eq("source", "ncert");
+    if (p.type) q = q.eq("question_type", p.type);
+    if (p.difficulty) q = q.ilike("difficulty", p.difficulty);
+    let r = q.order("id").range(from, from + SET_SIZE - 1);
+    if (signal) r = r.abortSignal(signal);
+    return r;
+  });
   if (error) dbFail(error);
   const total = count ?? 0;
   return parseQuestions({ questions: data ?? [], total, hasMore: from + SET_SIZE < total });
@@ -621,7 +640,7 @@ export async function fetchChapterStats(
   if (lang === "hi") {
     return statsFromDb(cls, subject, signal, lang);
   }
-  const q = new URLSearchParams({ subject, class_grade: cls, language: lang });
+  const q = new URLSearchParams({ subject, class_grade: cls, language: lang, source: "ncert" });
   const timeoutMs = isLocalBackend() ? 2_500 : 12_000;
   return withFallback(
     async () => {
@@ -706,6 +725,7 @@ export async function fetchQuestionPage(
   }
   const q = new URLSearchParams({
     class_grade: p.cls, subject: p.subject, chapter: p.chapter, language: lang, limit: String(SET_SIZE), offset: String(p.page * SET_SIZE),
+    source: "ncert",
   });
   if (p.type) q.set("question_type", p.type);
   const timeoutMs = isLocalBackend() ? 2_500 : 12_000;

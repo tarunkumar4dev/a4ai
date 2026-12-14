@@ -2043,18 +2043,18 @@ export default function HODAttendanceDashboard({
           ) : (
             <>
               <div style={{ overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.75rem" }}>
                   <thead>
                     <tr style={{ borderBottom: "2px solid #f1f5f9" }}>
-                      <th style={{ textAlign: "left", padding: "8px 8px", color: "#94a3b8", fontWeight: 700, fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em", whiteSpace: "nowrap" }}>#</th>
-                      <th style={{ textAlign: "left", padding: "8px 8px", color: "#94a3b8", fontWeight: 700, fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em" }}>Student</th>
+                      <th style={{ textAlign: "left", padding: "8px 8px", color: "#94a3b8", fontWeight: 700, fontSize: "0.625rem", textTransform: "uppercase", letterSpacing: "0.06em", whiteSpace: "nowrap" }}>#</th>
+                      <th style={{ textAlign: "left", padding: "8px 8px", color: "#94a3b8", fontWeight: 700, fontSize: "0.625rem", textTransform: "uppercase", letterSpacing: "0.06em" }}>Student</th>
                       {pivotData.subjects.map((sub) => (
-                        <th key={sub.code} style={{ textAlign: "center", padding: "8px 4px", color: "#94a3b8", fontWeight: 700, fontSize: 10, textTransform: "uppercase", letterSpacing: "0.04em", minWidth: 60 }}>
+                        <th key={sub.code} style={{ textAlign: "center", padding: "8px 4px", color: "#94a3b8", fontWeight: 700, fontSize: "0.625rem", textTransform: "uppercase", letterSpacing: "0.04em", minWidth: 60 }}>
                           <span style={{ display: "block" }}>{sub.code}</span>
-                          <span style={{ display: "block", fontWeight: 400, fontSize: 9, color: "#cbd5e1", textTransform: "none", letterSpacing: 0 }}>{sub.name.slice(0, 10)}</span>
+                          <span style={{ display: "block", fontWeight: 400, fontSize: "0.5625rem", color: "#cbd5e1", textTransform: "none", letterSpacing: 0 }}>{sub.name.slice(0, 10)}</span>
                         </th>
                       ))}
-                      <th style={{ textAlign: "center", padding: "8px 8px", color: "#94a3b8", fontWeight: 700, fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em", minWidth: 64 }}>Overall</th>
+                      <th style={{ textAlign: "center", padding: "8px 8px", color: "#94a3b8", fontWeight: 700, fontSize: "0.625rem", textTransform: "uppercase", letterSpacing: "0.06em", minWidth: 64 }}>Overall</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2065,7 +2065,7 @@ export default function HODAttendanceDashboard({
                           <td style={{ padding: "8px 8px", color: "#94a3b8", fontWeight: 700 }}>{idx + 1}</td>
                           <td style={{ padding: "8px 8px" }}>
                             <p style={{ fontWeight: 700, color: "#1e293b", whiteSpace: "nowrap" }}>{stu.name}</p>
-                            {stu.rollNo && <p style={{ fontSize: 10, color: "#94a3b8" }}>{stu.rollNo}</p>}
+                            {stu.rollNo && <p style={{ fontSize: "0.625rem", color: "#94a3b8" }}>{stu.rollNo}</p>}
                           </td>
                           {pivotData.subjects.map((sub) => {
                             const d = pivotData.map.get(`${stu.id}_${sub.code}`);
@@ -2077,7 +2077,7 @@ export default function HODAttendanceDashboard({
                                 {d && d.totalHeld > 0 ? (
                                   <>
                                     <span style={{ fontWeight: 800, color: pct >= 75 ? "#16a34a" : pct >= 50 ? "#d97706" : "#dc2626", display: "block" }}>{pct}%</span>
-                                    <span style={{ fontSize: 10, color: "#94a3b8" }}>{d.totalPresent}/{d.totalHeld}</span>
+                                    <span style={{ fontSize: "0.625rem", color: "#94a3b8" }}>{d.totalPresent}/{d.totalHeld}</span>
                                   </>
                                 ) : (
                                   <span style={{ color: "#e2e8f0" }}>—</span>
@@ -2091,7 +2091,7 @@ export default function HODAttendanceDashboard({
                               return totalH > 0 ? (
                                 <>
                                   <span style={{ fontWeight: 800, color: op >= 75 ? "#16a34a" : op >= 50 ? "#d97706" : "#dc2626", display: "block" }}>{op}%</span>
-                                  <span style={{ fontSize: 10, color: "#94a3b8" }}>{totalH - totalA}/{totalH}</span>
+                                  <span style={{ fontSize: "0.625rem", color: "#94a3b8" }}>{totalH - totalA}/{totalH}</span>
                                 </>
                               ) : (
                                 <span style={{ color: "#e2e8f0" }}>—</span>
@@ -2119,10 +2119,10 @@ export default function HODAttendanceDashboard({
                 if (low.length === 0) return null;
                 return (
                   <div style={{ marginTop: 12, padding: "10px 14px", background: "#fef2f2", borderLeft: "3px solid #fca5a5", borderRadius: "0 8px 8px 0" }}>
-                    <p style={{ fontSize: 12, fontWeight: 700, color: "#dc2626", marginBottom: 4 }}>
+                    <p style={{ fontSize: "0.75rem", fontWeight: 700, color: "#dc2626", marginBottom: 4 }}>
                       ⚠ Below 75% overall attendance ({low.length} students)
                     </p>
-                    <p style={{ fontSize: 11, color: "#ef4444" }}>{low.map((s) => s.name).join(", ")}</p>
+                    <p style={{ fontSize: "0.6875rem", color: "#ef4444" }}>{low.map((s) => s.name).join(", ")}</p>
                   </div>
                 );
               })()}

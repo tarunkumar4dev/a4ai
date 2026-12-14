@@ -1,0 +1,93 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`paperQuestionPayload (buildQuestionsPayload) > bilingual item: the old fields + en / hi blocks 1`] = `
+{
+  "chapter": "Electricity",
+  "correctAnswer": "B",
+  "difficulty": "easy",
+  "en": {
+    "answer": "B",
+    "options": [
+      "volt",
+      "ampere",
+      "ohm",
+      "watt",
+    ],
+    "text": "The SI unit of current is",
+  },
+  "explanation": "",
+  "format": "mcq",
+  "hi": {
+    "answer": "B",
+    "options": [
+      "वोल्ट",
+      "ऐम्पियर",
+      "ओम",
+      "वाट",
+    ],
+    "text": "विद्युत धारा का SI मात्रक है",
+  },
+  "id": "10",
+  "imageUrl": undefined,
+  "image_url": undefined,
+  "isManual": false,
+  "marks": 1,
+  "options": [
+    "volt",
+    "ampere",
+    "ohm",
+    "watt",
+  ],
+  "question_table": undefined,
+  "section": "A",
+  "subParts": undefined,
+  "text": "The SI unit of current is",
+  "validationStatus": "valid",
+}
+`;
+
+exports[`paperQuestionPayload (buildQuestionsPayload) > bilingual item: the old fields + en / hi blocks 2`] = `
+{
+  "chapter": "Electricity",
+  "correctAnswer": "",
+  "difficulty": "easy",
+  "en": {
+    "answer": "",
+    "options": [
+      "volt",
+      "ampere",
+      "ohm",
+      "watt",
+    ],
+    "text": "The SI unit of current is",
+  },
+  "explanation": "",
+  "format": "mcq",
+  "hi": {
+    "answer": "",
+    "options": [
+      "वोल्ट",
+      "ऐम्पियर",
+      "ओम",
+      "वाट",
+    ],
+    "text": "विद्युत धारा का SI मात्रक है",
+  },
+  "id": "10",
+  "imageUrl": undefined,
+  "image_url": undefined,
+  "isManual": false,
+  "marks": 1,
+  "options": [
+    "volt",
+    "ampere",
+    "ohm",
+    "watt",
+  ],
+  "question_table": undefined,
+  "section": "A",
+  "subParts": undefined,
+  "text": "The SI unit of current is",
+  "validationStatus": "valid",
+}
+`;

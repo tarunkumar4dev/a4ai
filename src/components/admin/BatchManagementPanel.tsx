@@ -311,7 +311,7 @@ export default function BatchManagementPanel({ instituteId }: { instituteId: str
       {/* Toast */}
       <div style={{ position: "fixed", top: 16, right: 16, zIndex: 9999, display: "flex", flexDirection: "column", gap: 8 }}>
         {toasts.map(t => (
-          <div key={t.id} style={{ background: t.ok ? "#1E293B" : "#7F1D1D", color: "#fff", borderRadius: 12, padding: "10px 16px", fontSize: 13, fontWeight: 600 }}>
+          <div key={t.id} style={{ background: t.ok ? "#1E293B" : "#7F1D1D", color: "#fff", borderRadius: 12, padding: "10px 16px", fontSize: "0.8125rem", fontWeight: 600 }}>
             {t.ok ? "✓" : "⚠"} {t.msg}
           </div>
         ))}

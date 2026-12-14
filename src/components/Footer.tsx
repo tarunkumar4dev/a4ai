@@ -80,7 +80,7 @@ const Footer = () => {
               />
               <span
                 className="font-bold tracking-tight text-[#1B1B1B]"
-                style={{ fontSize: "20px", lineHeight: "1.2" }}
+                style={{ fontSize: "1.25rem", lineHeight: "1.2" }}
               >
                 a4ai
               </span>

@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { ExternalLink, Flame, MessageCircle, X } from "lucide-react";
-import { shortDate, type StudentRow } from "@/lib/teacherAnalytics";
+import { ASSESSMENT_KIND_LABEL, shortDate, type StudentRow } from "@/lib/teacherAnalytics";
 import { useBackToClose } from "@/hooks/useBackToClose";
 import { openWhatsApp } from "@/lib/whatsapp";
 import { Avatar, Ring } from "./kit";
@@ -162,7 +162,7 @@ export function StudentDrawer({ row, m, onClose }: { row: StudentRow | null; m: 
                         <div className="h-2 rounded-full" style={{ width: `${Math.max(2, r.pct)}%`, backgroundColor: scoreColor(r.pct, m.pass) }} />
                       </div>
                       <span className="shrink-0 whitespace-nowrap text-right text-[10px] font-semibold text-slate-500">
-                        {r.kind === "copies" ? "Copy check" : "Assignment"} · {shortDate(r.date)}
+                        {ASSESSMENT_KIND_LABEL[r.kind]} · {shortDate(r.date)}
                       </span>
                     </div>
                   </li>

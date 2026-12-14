@@ -16,6 +16,8 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
+import { FontSizeMenu } from "@/components/FontSizeMenu";
+import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
 import { customStyles, Icons } from "@/pages/institute/dashboardTheme";
@@ -183,6 +185,7 @@ export default function HODDashboardPage() {
   // shell
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [isDarkMode, setIsDarkMode] = useState(false);
+  const { fontSize, setFontSize } = useFontSize();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   useSetVoiceAgentObstructed(mobileMenuOpen);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -824,6 +827,13 @@ export default function HODDashboardPage() {
             <button onClick={() => setIsDarkMode(true)} className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-full text-[12px] font-bold transition-all ${isDarkMode ? "bg-white shadow-sm text-slate-800" : "text-slate-400"}`}><Icons.Moon /> Dark</button>
             <button onClick={() => setIsDarkMode(false)} className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-full text-[12px] font-bold transition-all ${!isDarkMode ? "bg-white shadow-sm text-slate-800" : "text-slate-400"}`}><Icons.Sun /> Light</button>
           </div>
+          <div role="radiogroup" aria-label="Text size" className="mt-2 flex items-center justify-between bg-slate-50 p-1.5 rounded-full">
+            {FONT_SIZE_OPTIONS.map((opt) => (
+              <button key={opt.value} role="radio" aria-checked={fontSize === opt.value} title={`${opt.label} text`} onClick={() => setFontSize(opt.value)} className={`flex-1 flex items-baseline justify-center gap-1 py-2 rounded-full text-[12px] font-bold transition-all ${fontSize === opt.value ? "bg-white shadow-sm text-slate-800" : "text-slate-400"}`}>
+                <span className="font-black leading-none" style={{ fontSize: `${opt.px - 2}px` }}>A</span> {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </aside>
 
@@ -849,6 +859,7 @@ export default function HODDashboardPage() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <FontSizeMenu className="h-auto w-auto p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" iconClassName="h-5 w-5" />
             <button
               onClick={() => setIsDarkMode(!isDarkMode)}
               aria-label="Toggle dark mode"

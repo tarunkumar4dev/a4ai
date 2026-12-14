@@ -647,6 +647,115 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - Known after v2: question-wise data isn't refetched by Refresh (re-open the tab); Students list renders 50 rows at a
   time; still not checked with a real teacher login.
 
+- [x] Check Copies on the server queue (6 Dec, branch testchecker/ui, uncommitted; backend worktree
+  /home/deepin/RAG branch testchecker/ui off origin/main 5ee80dc, uncommitted). Before: the browser waited 1-3 min
+  for the marking scheme and checked copies itself (3 parallel) → closing the tab stopped everything. Now both are
+  check_jobs rows run by the same worker as assignment-link copies. `46_check_copies_background.sql` (+ rollback, NOT
+  applied): request_check_rubric(session, force) → job `srubric:<session>`; enqueue_check_sheets(ids ≤ 200) → job
+  `copy:<sheet>` each; a copy waits for its scheme without using retries; scheme failure fails its copies (KEY_MISSING),
+  Retry on the scheme reopens them; trigger check_jobs_direct_sync shows sweep-failed jobs on the copy / session.
+  Backend: job_worker `_session_rubric_job` (test source = saved answers, no AI) / `_direct_copy` (one call, ≤ 30 pages,
+  files only from `<teacher>/<session>/sheets/<sheet>/`), job_store `COPY_JOB_SQL` (daily limit counts direct copies),
+  chain kick when a run is out of time. 12 integration tests (`tests/integration/test_check_copies_pg.py`).
+  Frontend: copyCheckerApi requestRubric / enqueueChecks (fall back to the old blocking calls on PGRST202, i.e. without
+  46) + sessionJobs; NewCheckSession no longer waits for the scheme; CheckSessionView has no browser queue / beforeunload
+  — polls session + checking copies + check_jobs every 5 s (60 s when only daily-limit copies are left), copies can be
+  sent before the scheme is ready, "Checks tomorrow" for blocked_quota, Done with nobody left → add-student form
+  (individual teachers), "checking" without a server job for 6 min → failed + Retry. e2e `tests/e2e/check-copies.spec.ts` (5).
+- [ ] Deploy order: run 46 + VERIFY on live → merge/deploy backend testchecker/ui (RAG) → deploy frontend.
+  (Frontend first also works — it falls back to the old in-browser checking until 46 exists.)
+- [x] Check Copies actions (6 Dec, same branch, uncommitted, no migration — owner RLS of 12 already allows these):
+  `ActionsMenu.tsx` (⋯ menu) + `useEditDialog.tsx` (form in AlertDialog). List of checks: ⋯ Rename / Delete (Delete hidden
+  for assignment-link checks). Open check: ✎ next to the title, ⋯ Rename / Retry N failed / Export (phones) / Delete,
+  "Retry N failed" button (side column / phone dock; not while the scheme itself failed). Student row + leaderboard row:
+  ⋯ Edit name & roll no / Check this copy / Check again (confirm: replaces marks, one more AI check) / Retry /
+  Mark as not approved (status checked, final_marks + approved_at null) / Remove. Open copy: tap the name to edit,
+  buttons Edit name / Check again / Mark as not approved / Remove student. deleteCheckSession deletes the row first
+  (sheets + jobs cascade), then the photos (removeFiles in chunks of 500). e2e check-copies.spec.ts now 10.
+- [x] Check Copies: final marks + grace (6 Dec, same branch, uncommitted). "Mark as not approved", Approve / Approve all,
+  ✎ per question (overrideMarks) and the Final-marks box are GONE: the AI's marks can't be edited. `47_check_copies_final_grace.sql`
+  (+ rollback, NOT applied): check_sheets.grace_marks (0-100, half steps); trigger check_sheets_final on direct copies
+  (submission_id null): checked + ai_result → approved at once, final_marks = AI marks (ai_result.teacher_total ?? ai_marks)
+  + grace, grace that takes the total above max_marks = error 22023 for the app (a re-check lowers it instead); backfill
+  checked → approved. Assignment-link copies untouched. 46 edited: enqueue_check_sheets also accepts approved copies
+  (Check again). Frontend: checkerExport isChecked / graceOf / baseTotal / sheetTotal / marksText ("27+2*", shown on the
+  leaderboard, the copy, the marked PDF, toasts; Excel has Marks + Grace Marks + Total columns); ⋯ Give / Change grace
+  marks (setGraceMarks → server returns final_marks), ⋯ Download checked copy (only checked copies with page images);
+  leaderboard + Add student come before the marking scheme (phones: scheme card order-6; failed / building scheme
+  under the list). copyCheckerApi.removeSheetOutputs also deletes a copy's norm/ + rendered/ files on Remove / Delete.
+  Backend worktree tests updated for 47 (+2 grace tests). e2e check-copies.spec.ts 13, vitest 702.
+- [ ] Run 46 → 47 (+ both VERIFY blocks) on live before/with the backend deploy. Without 47: grace can't be saved
+  (friendly error), copies stay 'checked' in the DB, so Teacher / Institute Analytics (approved + final_marks) miss them.
+- Known after the server queue: a direct copy is graded in one AI call (no chunking like assignment copies); the
+  daily-limit message comes from the worker (job.error); FloatingMic overlaps the bottom dock on phones (pre-existing).
+- [x] Check Copies: big PDF auto-compress (6 Dec, same branch, uncommitted; frontend only — no migration, no backend change).
+  A PDF over 15 MB (answer-sheets bucket limit) is rebuilt in the browser before upload: `src/lib/pdfCompress.ts` (pdf.js draws
+  each page at 150 dpi, long edge ≤ 2000 px = the backend's preprocess.py; JPEG q .8, stepped down per page to fit a 14 MB
+  budget; jsPDF keeps page sizes + order). `prepareUpload` in copyCheckerApi (copy: max 30 pages, paper/key: max 60);
+  NewCheckSession prepares the files BEFORE it creates the check. A typed PDF loses its text layer (pages become images).
+  Not on the backend on purpose: Vercel takes ≤ 4.5 MB request bodies and the original would still have to be uploaded.
+  Tests: pdfCompress.test.ts (13), e2e "a PDF over 15 MB is compressed…" (23.3 MB → 0.7 MB; RAG normalize_sources reads it).
+  Known: the student upload link (/s/:token, 10 MB limit) still refuses big PDFs instead of compressing them.
+
+- [x] Attendance & Marks (8 Dec, branch feat/attendance-marks, uncommitted). Teacher tab "Attendance" → "Attendance & Marks":
+  on the sheet tick "Test on this day", test name (default "<weekday> test"), "Out of", a marks box next to P/A/L
+  (Enter = next student). One Save: attendance first (unchanged path, offline queue), then `save_class_test`. Blank +
+  Absent/Leave = absent for the test; blank + Present = nothing entered. Marks are NOT kept offline (attendance queued →
+  "marks need a connection", they stay on screen). Unticking a saved test asks, deleted on Save. A failed marks load
+  blocks the sheet (same rule as attendance); missing tables (before 49) hide the tick. Data: `src/lib/classTests.ts`.
+  `49_class_test_marks.sql` (+ rollback, NOT applied): class_tests (one per batch + subject + date, max_marks ≤ 1000),
+  class_test_marks (marks 0..max or absent), class_test_edit_log; RLS select = a4_can_view_batch, no client writes;
+  save_class_test / delete_class_test (writer = save_class_attendance's role block via internal a4_class_writer_kind;
+  NO edit window — copies are checked days later; every change logged), get_student_test_marks (a4_can_view_student).
+  Report card (StudentProfilePage, teacher + institute): "Test Marks" card (per subject scored/possible, every test,
+  absent) + chip + printed report card section; printed HTML now escapes every field. Analytics (teacher + institute):
+  class tests = 3rd marks source (kind "test", absent ≠ 0, not in question-wise), "N class tests", Excel "Class tests".
+  Tests: `supabase/tests/49_class_test_marks_test.py` 48/48, vitest 734, e2e `tests/e2e/attendance-marks.spec.ts` 7.
+- [x] 49 (class test marks) applied on live (8 Dec; written as 48, renumbered 49 because main's
+  48_checker_advanced.sql took 48 — same SQL) + VERIFY: rls_on true, 2 policies, anon read / direct insert / direct update / anon save /
+  helper execute all false, teacher save true. (Human runs `notify pgrst, 'reload schema';` after it.)
+- [ ] Merge PR → deploy frontend. Test: teacher marks a test on the sheet, admin opens that student's report card.
+- Known after Attendance & Marks: student portal doesn't show test marks yet; "Notify Parents" sends attendance only;
+  a never-saved attendance day older than the teacher's 2-day window can't get marks either (attendance save fails
+  first). `tests/e2e/institute-dashboard.spec.ts` has 4 stale tests (look for "Departments"/"Batches" nav, gone since
+  CLASS_SUBJECT_BATCH_ENABLED) — fail on main too.
+
+- [x] Marks for students, parents, institute (9 Dec, branch feat/student-marks, uncommitted; needs 49).
+  `50_student_test_marks.sql` (+ rollback, NOT applied): internal a4_student_test_marks_json (own results + class
+  avg / highest / count, class numbers only when ≥ 5 students have marks — fewer would reveal classmates' marks);
+  get_portal_test_marks(code) = a4_code_gate (wrong-code limits, same as verify_access_code), anon + authenticated;
+  get_my_test_marks() for a signed-in student (students.user_id). Local test `supabase/tests/50_student_test_marks_test.py`
+  17/17 (a4_code_gate is a stand-in there; the real gate is covered by supabase/tests/upload_flow).
+  /student portal: "Marks" view + "Latest test marks" on Home (`src/components/student/TestMarksView.tsx`; phone bar
+  = 6 short labels); missing function → "Marks aren't available yet". /student/dashboard: "School test marks" only when
+  the account is linked and has results. WhatsApp to parents: `src/components/attendance/TestMarksNotifyModal.tsx`
+  (saved marks only; sheet button "Send marks to parents" after a save, hidden while edits are unsaved; institute
+  register "Send to parents"); report card "Share with parent" (attendance % + subject-wise + latest 5 tests).
+  Institute: nav + heading "Attendance & Marks", `src/components/institute/ClassTestsPanel.tsx` (lazy) = tests by class
+  + period, open one → every student's marks, %, rank (ties share), Excel, WhatsApp; data `src/lib/classTestRegister.ts`.
+  Tests: vitest 743, e2e attendance-marks 14 + student dashboard 2 + institute-dashboard 8 (4 stale ones unchanged).
+- [x] 50 applied on live (9 Dec) + VERIFY: portal_anon true, dashboard_auth true, dashboard_anon false, helper_open false,
+  wrong_code_refused true (so a4_code_gate exists on live).
+- [ ] Merge PR → deploy frontend. Test: student code → Marks tab; teacher "Send marks to parents"; institute register.
+- Known after student marks: `tests/e2e/student.spec.ts` "school portal is for access codes…" expects `/signup` but the
+  portal links `/signup?role=student` (stale on main too). Marks message is English only (attendance one too).
+
+- [x] English grammar book in the Test Builder (11 Dec, branch `ingestion` in RAG, uncommitted). "A New Method
+  English Grammar" (Class IX–X ONLY, Assam; scanned, Hindi-medium) → RAG `scripts/grammar_extract.py` (Gemini reads
+  page images, PYQ ingestion keys only) → reviewed JSON `data/grammar/new_method_english_grammar/ch_NN.json` →
+  `scripts/grammar_load.py --apply` (DATABASE_URL, one transaction, `--rehearse` = rollback run). One row per exercise
+  item, subject `English`, chapter `Grammar: <topic>`, source ncert, language NULL, stored once per class 9 and 10
+  (default `--classes 9,10`), pair_id `grammar-<sha1>` (re-run updates in place, never deletes). APPLIED on live:
+  19 chapters (Ch 14 p214–233 + Ch 16 p260–269 from their `.partial.json`, typos fixed IN the partial files) →
+  2,048 questions per class in 9 and 10. 12 Dec: the rest (Ch 14 p230–241, Ch 16 p270–281, Ch 20–23) read page by
+  page by Claude (no API key; sources + builder in `data/grammar/new_method_english_grammar/manual/`) → ALL 23
+  chapters live, 3,343 questions per class in 9 and 10, all with answers. Same day: a Gemini check of the 186 pages
+  with no exercise found no missed exercise but 5 skipped word lists (verb forms, group verbs, synonyms, antonyms) →
+  +387 → 3,730 per class in 9 and 10.
+  Copies first loaded for 11 + 12 (mistake) are HIDDEN: quality_status 'junk',
+  quality_flags.grammar_book_classes "9,10" (4,096 rows). No frontend change (Class 9/10 already list English).
+  'duplicate' needs duplicate_of (table check) — hide with 'junk'. Runbook: RAG `docs/grammar-ingestion.md`.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

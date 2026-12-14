@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { BarChart3, CalendarCheck, Download, LayoutDashboard, RefreshCw, Users } from "lucide-react";
-import { type TimeRange } from "@/lib/teacherAnalytics";
+import { ASSESSMENT_KIND_LABEL, type TimeRange } from "@/lib/teacherAnalytics";
 import { loadRoster } from "@/lib/teacherAnalyticsData";
 import { loadInstituteAttendance, loadInstituteMarks } from "@/lib/instituteAnalyticsData";
 import { ErrorBox } from "@/components/teacher/analytics/kit";
@@ -131,7 +131,7 @@ export default function InstituteAnalyticsTab({ instituteId, batches, onNavigate
       })), "Students");
       add((m.att?.trend ?? []).map((t) => ({ Date: t.date, Marked: t.marked, Attendance_Percent: t.rate })), "Attendance by date");
       add((m.marks?.assessments ?? []).map((a) => ({
-        Assessment: a.title, Type: a.kind === "copies" ? "Copy check" : "Assignment", Date: a.date.slice(0, 10),
+        Assessment: a.title, Type: ASSESSMENT_KIND_LABEL[a.kind], Date: a.date.slice(0, 10),
         Results: a.n, Average_Percent: a.avg, Lowest_Percent: a.min, Highest_Percent: a.max, [`At_Or_Above_${pass}%`]: a.passed,
       })), "Assessments");
       XLSX.writeFile(wb, `a4ai_institute_analytics_${new Date().toISOString().slice(0, 10)}.xlsx`);

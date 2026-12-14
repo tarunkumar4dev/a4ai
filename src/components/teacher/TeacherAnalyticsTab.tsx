@@ -10,7 +10,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom";
 import { BarChart3, CalendarCheck, Download, LayoutDashboard, RefreshCw, Users } from "lucide-react";
 import { useMyScope } from "@/hooks/useMyScope";
-import { type TimeRange } from "@/lib/teacherAnalytics";
+import { ASSESSMENT_KIND_LABEL, type TimeRange } from "@/lib/teacherAnalytics";
 import { loadAttendance, loadMarks, loadRoster } from "@/lib/teacherAnalyticsData";
 import { ErrorBox } from "./analytics/kit";
 import { useIsDark } from "./analytics/theme";
@@ -132,6 +132,7 @@ export default function TeacherAnalyticsTab({ user, onNavigateTab }: TeacherAnal
         { Metric: `Results at or above ${pass}%`, Value: m.marks?.passRate ?? "—" },
         { Metric: "Assignments given", Value: m.assignmentsGiven },
         { Metric: "Copy checks", Value: m.copyChecks },
+        { Metric: "Class tests", Value: m.classTests },
         { Metric: "Awaiting marks", Value: m.pending },
         { Metric: "Generated on", Value: new Date().toLocaleString("en-IN") },
       ], "Summary");
@@ -146,7 +147,7 @@ export default function TeacherAnalyticsTab({ user, onNavigateTab }: TeacherAnal
       })), "Students");
       add((m.att?.trend ?? []).map((t) => ({ Date: t.date, Marked: t.marked, Attendance_Percent: t.rate })), "Attendance by date");
       add((m.marks?.assessments ?? []).map((a) => ({
-        Assessment: a.title, Type: a.kind === "copies" ? "Copy check" : "Assignment", Date: a.date.slice(0, 10),
+        Assessment: a.title, Type: ASSESSMENT_KIND_LABEL[a.kind], Date: a.date.slice(0, 10),
         Results: a.n, Average_Percent: a.avg, Lowest_Percent: a.min, Highest_Percent: a.max, [`At_Or_Above_${pass}%`]: a.passed,
       })), "Assessments");
       add(m.tracker.map((a) => ({
@@ -278,7 +279,8 @@ export default function TeacherAnalyticsTab({ user, onNavigateTab }: TeacherAnal
         <p className="px-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
           <strong className="font-bold">How it's counted:</strong> attendance = present + late out of every marked student (leave stays in the
           total), only for classes you conducted — the same rule as the monthly attendance report. Marks = approved copy checks + published
-          assignment results, one attempt per student per assignment. "vs previous" compares the same number of days just before this period.
+          assignment results (one attempt per student per assignment) + class tests from Attendance &amp; Marks (absent students
+          aren't counted as 0). "vs previous" compares the same number of days just before this period.
         </p>
       )}
 
