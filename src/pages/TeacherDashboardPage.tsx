@@ -256,6 +256,21 @@ const Icons = {
 };
 
 /* ------------------- THEME COLORS ------------------- */
+const HI_LABELS: Record<string, string> = {
+  "Welcome": "स्वागत है",
+  "Here's what's happening in your classes.": "आपकी कक्षाओं में आज क्या चल रहा है।",
+  "Language": "भाषा",
+  "Dashboard": "डैशबोर्ड",
+  "Calendar": "कैलेंडर",
+  "Assignments": "असाइनमेंट",
+  "Attendance": "उपस्थिति",
+  "Students": "छात्र",
+  "Modules": "मॉड्यूल",
+  "Test History": "टेस्ट इतिहास",
+  "Analytics": "एनालिटिक्स",
+  "AI Tools": "AI टूल्स",
+};
+
 const COLOR_SCHEMES = {
   orange: { start: '#FF6B35', end: '#E85A28', shadow: 'rgba(255,107,53,0.35)' },
   black: { start: '#333333', end: '#000000', shadow: 'rgba(0,0,0,0.4)' },
@@ -1528,6 +1543,15 @@ export default function TeacherDashboardPage() {
 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
+  const [showLanguage, setShowLanguage] = useState(false);
+  const [lang, setLang] = useState<"en" | "hi">(() => {
+    try { return localStorage.getItem("a4ai_teacher_lang") === "hi" ? "hi" : "en"; } catch { return "en"; }
+  });
+  const pickLang = (l: "en" | "hi") => {
+    setLang(l);
+    try { localStorage.setItem("a4ai_teacher_lang", l); } catch { /* private mode: still works for this visit */ }
+  };
+  const t = (en: string) => (lang === "hi" && HI_LABELS[en]) || en;
   const { fontSize, setFontSize } = useFontSize();
   const [isNotifOpen, setIsNotifOpen] = useState(false);
 
@@ -1629,16 +1653,16 @@ export default function TeacherDashboardPage() {
   };
 
   const navItems = [
-    { id: "dashboard", Icon: Icons.Grid, label: "Dashboard", color: "text-blue-500" },
-    { id: "calendar", Icon: Icons.Calendar, label: "Calendar", color: "text-indigo-500" },
-    { id: "assignments", Icon: Icons.FileText, label: "Assignments", color: "text-sky-500" },
-    { id: "attendance", Icon: Icons.Clock, label: "Attendance & Marks", color: "text-violet-500" },
-    { id: "students", Icon: Icons.Users, label: "Students", color: "text-orange-500" },
+    { id: "dashboard", Icon: Icons.Grid, label: t("Dashboard"), color: "text-blue-500" },
+    { id: "calendar", Icon: Icons.Calendar, label: t("Calendar"), color: "text-indigo-500" },
+    { id: "assignments", Icon: Icons.FileText, label: t("Assignments"), color: "text-sky-500" },
+    { id: "attendance", Icon: Icons.Clock, label: t("Attendance & Marks"), color: "text-violet-500" },
+    { id: "students", Icon: Icons.Users, label: t("Students"), color: "text-orange-500" },
     ...(isProctor && PROCTOR_UI_ENABLED ? [{ id: "section", Icon: Icons.Grid, label: "My Section", color: "text-teal-500" }] : []),
-    { id: "modules", Icon: Icons.FolderOpen, label: "Modules", color: "text-purple-500" },
-    { id: "tests", Icon: Icons.History, label: "Test History", color: "text-rose-500" },
-    { id: "analytics", Icon: Icons.Chart, label: "Analytics", color: "text-emerald-500" },
-    { id: "ai-tools", Icon: Icons.Sparkles, label: "AI Tools", color: "text-amber-500" },
+    { id: "modules", Icon: Icons.FolderOpen, label: t("Modules"), color: "text-purple-500" },
+    { id: "tests", Icon: Icons.History, label: t("Test History"), color: "text-rose-500" },
+    { id: "analytics", Icon: Icons.Chart, label: t("Analytics"), color: "text-emerald-500" },
+    { id: "ai-tools", Icon: Icons.Sparkles, label: t("AI Tools"), color: "text-amber-500" },
     ...(access && access.primary_role !== "none" ? [{ id: "agent", Icon: Icons.Sparkles, label: "a4ai Agent", color: "text-violet-500" }] : []),
   ];
 
@@ -1771,10 +1795,10 @@ export default function TeacherDashboardPage() {
 
               <div className="hidden lg:flex flex-col min-w-0 w-full lg:w-auto">
                 <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-[#1B1B1B] dark:text-white tracking-[-0.02em] truncate">
-                  Welcome, {getFirstName()}
+                  {t("Welcome")}, {getFirstName()}
                 </h1>
                 <p className="text-slate-600 dark:text-slate-400 text-sm sm:text-base mt-1 sm:mt-2 font-medium truncate">
-                  Here's what's happening in your classes.
+                  {t("Here's what's happening in your classes.")}
                 </p>
               </div>
 
@@ -1885,16 +1909,33 @@ export default function TeacherDashboardPage() {
                           </div>
                         </button>
 
-                        <button
-                          className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 rounded-[24px] sm:rounded-[28px] transition-colors group"
-                        >
-                          <div className="flex items-center gap-3">
-                            <Icons.Globe /> Language
-                          </div>
-                          <div className="text-slate-400 transition-transform">
-                            <Icons.ChevronRight />
-                          </div>
-                        </button>
+                        <div className="flex flex-col rounded-[24px] sm:rounded-[28px] overflow-hidden">
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setShowLanguage(!showLanguage); }}
+                            className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 transition-colors group w-full"
+                          >
+                            <div className="flex items-center gap-3">
+                              <Icons.Globe /> {t("Language")}
+                            </div>
+                            <div className="text-slate-400 transition-transform duration-200" style={{ transform: showLanguage ? "rotate(180deg)" : "rotate(0deg)" }}>
+                              <Icons.ChevronDown />
+                            </div>
+                          </button>
+                          {showLanguage && (
+                            <div className="px-4 sm:px-5 pb-3 pt-1 flex flex-col gap-1 bg-black/5 dark:bg-white/5">
+                              {([["en", "English"], ["hi", "हिंदी"]] as const).map(([code, name]) => (
+                                <button
+                                  key={code}
+                                  onClick={(e) => { e.stopPropagation(); pickLang(code); }}
+                                  className="flex items-center justify-between px-2 py-2 text-sm font-bold text-slate-700 dark:text-slate-200 rounded-xl hover:bg-black/5 dark:hover:bg-white/10"
+                                >
+                                  {name}
+                                  {lang === code && <span aria-label="selected">✓</span>}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
 
                         <div className="flex flex-col rounded-[24px] sm:rounded-[28px] overflow-hidden">
                           <button
@@ -1983,10 +2024,10 @@ export default function TeacherDashboardPage() {
             {/* MOBILE GREETING */}
             <div className="lg:hidden mb-6 sm:mb-8 px-1" style={{ animationDelay: "150ms" }}>
               <h1 className="text-2xl sm:text-3xl font-bold text-[#1B1B1B] dark:text-white tracking-[-0.02em] truncate">
-                Welcome, {getFirstName()}
+                {t("Welcome")}, {getFirstName()}
               </h1>
               <p className="text-slate-600 dark:text-slate-400 text-sm sm:text-base font-medium mt-1 truncate">
-                Here's what's happening in your classes.
+                {t("Here's what's happening in your classes.")}
               </p>
             </div>
 
@@ -2196,7 +2237,7 @@ export default function TeacherDashboardPage() {
                         Icon: Icons.Search,
                         title: "PYQ Question Bank",
                         desc: "Search, filter & assign verified Previous Year Questions with step-by-step marking rubrics.",
-                        action: () => navigate("/practice/zone"),
+                        action: () => navigate("/practice"),
                         badge: "10 YRS",
                         badgeClass: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20",
                         btnLabel: "Browse PYQs",
@@ -2534,7 +2575,7 @@ export default function TeacherDashboardPage() {
                       title: "PYQ Question Bank",
                       tagline: "Past 10-year board questions",
                       desc: "Search, filter, and assign verified Previous Year Questions with official marking rubrics and step-by-step solutions.",
-                      action: () => navigate("/practice/zone"),
+                      action: () => navigate("/practice"),
                       badge: "EXAM BANK",
                       badgeClass: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20",
                       btnLabel: "Browse PYQs",
