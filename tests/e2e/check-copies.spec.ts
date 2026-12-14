@@ -111,7 +111,7 @@ class Db {
     if (req.method() === "GET" && p.startsWith("/object/page/")) {
       return route.fulfill({ status: 200, headers: { ...cors, "content-type": "image/png" }, body: PNG });
     }
-    if (req.method() === "GET" && p.startsWith("/object/file/")) {
+    if (req.method() === "GET" && (p.startsWith("/object/file/") || p.startsWith("/object/sign/answer-sheets/"))) {
       const name = url.searchParams.get("download") || "copy.pdf";
       return route.fulfill({ status: 200, headers: { ...cors, "content-type": "application/pdf", "content-disposition": `attachment; filename="${name}"` }, body: "%PDF-1.4" });
     }
@@ -142,6 +142,11 @@ class Db {
     const one = (req.headers()["accept"] || "").includes("vnd.pgrst.object");
     const q = url.searchParams;
 
+    if (path === "rpc/create_parent_pdf_link") return this.json(route, body.p_sheet.padStart(22, "a"));
+    if (path === "rpc/resolve_parent_pdf_link") {
+      const item = this.uploads.find(f => body.p_token.endsWith(f.path.split("/")[5]));
+      return this.json(route, item ? { path: item.path.split("/answer-sheets/")[1], signature: "t" } : null);
+    }
     if (path === "rpc/get_my_access") return this.json(route, [access]);
     if (this.noMigration46 && (path === "rpc/enqueue_check_sheets" || path === "rpc/request_check_rubric")) {
       return this.json(route, { code: "PGRST202", message: `Could not find the function public.${path.slice(4)} in the schema cache` }, 404);
@@ -668,7 +673,8 @@ test("parents: individual WhatsApp chats use only that student's marked PDF and 
   expect(message).toContain("80%");
   expect(message).toContain("1 grace");
   expect(message).not.toContain("Ravi");
-  expect(message).toMatch(/sh-1\/rendered\/parent_[a-f0-9]{64}\.pdf\?token=t/);
+  expect(message).toContain("http://localhost:4173/p/" + "sh-1".padStart(22, "a"));
+  expect(message).not.toMatch(/token=|supabase|rendered/);
   expect(message).not.toMatch(/\.jpg|\/paper\/|\/key\//);
   expect(db.linkLifetimes).toEqual([604800]);
   expect(db.uploads).toHaveLength(1);
@@ -681,7 +687,7 @@ test("parents: individual WhatsApp chats use only that student's marked PDF and 
   await expect.poll(() => chats.length).toBe(3);
   expect(chats[2].pathname).toBe("/918123456789");
   expect(chats[2].searchParams.get("text")).toContain("0/5");
-  expect(chats[2].searchParams.get("text")).toContain("/sh-2/rendered/");
+  expect(chats[2].searchParams.get("text")).toContain("/p/" + "sh-2".padStart(22, "a"));
   expect(chats[2].searchParams.get("text")).not.toContain("Asha");
   expect(db.uploads).toHaveLength(2);
   await dialog.getByLabel("Hide opened").check();
@@ -874,4 +880,21 @@ test("parents: a missing page stops sharing, retry sends all 30 marked pages plu
   expect(db.uploads).toHaveLength(1);
   expect(db.uploads[0].size).toBeLessThan(15 * 1024 * 1024);
   expect(db.uploads[0].body.match(/\/Type \/Page\b/g)).toHaveLength(31);
+});
+
+test("parents: branded short link downloads one PDF on request and handles expiry", async ({ page }) => {
+  const db = readyDb();
+  addParentCopy(db, "Asha", "9876543210");
+  const { dialog } = await openParents(page, db, true);
+  await dialog.getByRole("button", { name: "WhatsApp Asha's parent" }).click();
+  const href = await dialog.getByRole("link", { name: "Open WhatsApp" }).getAttribute("href");
+  const url = new URL(href!).searchParams.get("text")!.match(/http:\/\/localhost:4173\/p\/[\w-]{22}/)![0];
+  await page.goto(url);
+  expect(db.rpc("resolve_parent_pdf_link")).toHaveLength(0);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download checked PDF" }).click();
+  expect((await download).suggestedFilename()).toBe("checked-answer-sheet.pdf");
+  await page.goto("/p/" + "x".repeat(22));
+  await page.getByRole("button").click();
+  await expect(page.getByRole("status")).toContainText("invalid or expired");
 });

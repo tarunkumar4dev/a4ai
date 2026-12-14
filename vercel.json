@@ -5,6 +5,10 @@
       "destination": "/api/$1"
     },
     {
+      "source": "/p/:token",
+      "destination": "/p.html"
+    },
+    {
       "source": "/s/:token",
       "destination": "/s.html"
     },

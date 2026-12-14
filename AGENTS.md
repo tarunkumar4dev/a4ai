@@ -784,6 +784,11 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   including a 1,001-student roster and a 30-page copy with a failed page load and retry.
   Deployment, live role checks and real-device WhatsApp verification pending.
 
+- [x] Short parent PDF links (14 Dec, bugs). Apply 52_parent_pdf_links.sql BEFORE deploying the
+  frontend. /p/<22-character token> opens standalone p.html with no analytics. Download resolves
+  the signed PDF only on click. Links use the current origin and expire after 7 days. Local
+  Postgres checks, production build and 9 mocked parent-sharing Chrome tests passed. Live run pending.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

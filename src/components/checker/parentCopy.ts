@@ -129,7 +129,12 @@ async function pdfLink(session: CheckSession, sheet: CheckSheet, teacherId: stri
   signal.throwIfAborted();
   const { data, error } = await store.createSignedUrl(path, LINK_DAYS * 86400, { download: "checked-answer-sheet.pdf" });
   if (error || !data?.signedUrl) throw new Error("Couldn't create a PDF link. Please retry.");
-  return data.signedUrl;
+  const signature = new URL(data.signedUrl).searchParams.get("token");
+  const { data: token, error: linkError } = await supabase.rpc("create_parent_pdf_link", {
+    p_sheet: sheet.id, p_name: name, p_signature: signature,
+  }).abortSignal(signal);
+  if (linkError || !/^[\w-]{22}$/.test(token || "")) throw new Error("Couldn't create a short PDF link. Please retry.");
+  return new URL("/p/" + token, window.location.origin).href;
 }
 
 export type PreparedCopy = { kind: "whatsapp"; href: string } | { kind: "file"; file: File; text: string };
