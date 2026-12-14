@@ -30,6 +30,7 @@ import { humanError } from "./checkerFetch";
 import { downloadMarkedCopy, markedCopyPages } from "./markedCopyExport";
 import { downloadAdvancedReport } from "./advancedReportExport";
 import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
+import CheckLeaderboard from "./CheckLeaderboard";
 import StudentPicker from "./StudentPicker";
 import ParentCopiesDialog from "./ParentCopiesDialog";
 import { isTest } from "./parentCopy";
@@ -836,7 +837,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
                     </button>
                   </div>
                 )}
-                <Leaderboard sheets={sheets} paperMax={session?.rubric ? countedTotal(session.rubric) : null} nameOf={nameOf} onOpen={setOpenId} actions={studentActions} />
+                <CheckLeaderboard sheets={sheets} paperMax={session?.rubric ? countedTotal(session.rubric) : null} nameOf={nameOf} onOpen={setOpenId} actions={studentActions} checkBatchId={session.batch_id}
+                  shareTitle={session.title} shareMeta={[session.class_grade && `Class ${session.class_grade}`, session.subject].filter(Boolean).join(" · ")} />
                 {notChecked.length > 0 && (
                   <div className="space-y-2">
                     <h3 className="ck-eyebrow px-1 pt-1">Not checked yet · {notChecked.length}</h3>
@@ -1074,89 +1076,6 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
         />
       )}
     </div>
-  );
-}
-
-/* ── Leaderboard: checked copies ranked by score (AI marks + grace marks, shown as 27+2*) ── */
-const MEDAL: Record<number, string> = {
-  1: "!bg-amber-100 !text-amber-900 !border-amber-300",
-  2: "!bg-slate-100 !text-slate-700 !border-slate-300",
-  3: "!bg-orange-100 !text-orange-900 !border-orange-300",
-};
-const round1 = (n: number) => Math.round(n * 10) / 10;
-
-function Leaderboard({ sheets, paperMax, nameOf, onOpen, actions }: {
-  sheets: CheckSheet[];
-  paperMax: number | null;
-  /** how to show a student (blind mode masks names) */
-  nameOf: (s: CheckSheet) => string;
-  onOpen: (sheetId: string) => void;
-  /** the ⋯ menu of a student */
-  actions: (s: CheckSheet) => (Action | false)[];
-}) {
-  const rows = sheets
-    .filter(isChecked)
-    .map(s => ({ s, total: sheetTotal(s), pct: percentOf(s, paperMax), max: paperMax ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null), rank: 0 }))
-    .filter(r => r.total != null)
-    .sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.total! - a.total! || nameOf(a.s).localeCompare(nameOf(b.s), undefined, { numeric: true }));
-  // equal scores share a rank: 1, 2, 2, 4
-  rows.forEach((r, i) => {
-    const prev = rows[i - 1];
-    r.rank = prev && prev.pct === r.pct && prev.total === r.total ? prev.rank : i + 1;
-  });
-  const pcts = rows.map(r => r.pct).filter((p): p is number => p != null);
-  const avg = pcts.length ? round1(pcts.reduce((a, b) => a + b, 0) / pcts.length) : null;
-  const anyGrace = rows.some(r => graceOf(r.s) > 0);
-
-  return (
-    <section aria-labelledby="ck-leaderboard-title" className="ck-panel ck-reveal overflow-hidden rounded-2xl">
-      <div className="flex items-center gap-3 border-b border-gray-100 px-4 py-3.5 sm:px-5">
-        <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800 ring-1 ring-inset ring-amber-200"><Trophy size={18} /></span>
-        <div className="min-w-0 flex-1">
-          <h3 id="ck-leaderboard-title" className="text-[15px] font-extrabold tracking-tight text-gray-900">Leaderboard</h3>
-          <p className="text-xs font-medium text-gray-600">{rows.length} checked{avg != null && ` · class average ${avg}%`}</p>
-        </div>
-      </div>
-      <ol className="divide-y divide-gray-100">
-        {rows.map(({ s, pct, max, rank }) => {
-          const unsure = s.ai_result?.needs_review_count || 0;
-          const grace = graceOf(s);
-          return (
-            <li key={s.id} className="relative">
-              <button onClick={() => onOpen(s.id)} className="ck-row flex min-h-[68px] w-full items-center gap-3 py-3 pl-3.5 pr-14 text-left sm:pl-5 sm:pr-16">
-                <span className={`ck-num h-9 w-9 text-sm ${MEDAL[rank] || ""}`}>
-                  <span className="sr-only">Rank </span>{rank}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-bold text-gray-900">{nameOf(s)}</span>
-                  <span className="mt-1.5 flex items-center gap-2">
-                    <span className="ck-bar h-1.5 max-w-[11rem] flex-1" aria-hidden="true"><span style={{ "--p": Math.min(1, (pct ?? 0) / 100) } as React.CSSProperties} /></span>
-                    {pct != null && <span className="text-[11px] font-bold tabular-nums text-gray-600">{Math.round(pct)}%</span>}
-                  </span>
-                </span>
-                <span className="shrink-0 text-right">
-                  <span className="block text-base font-extrabold tabular-nums leading-tight text-gray-900"
-                    title={grace ? `${baseTotal(s)} by the AI + ${grace} grace` : undefined}>
-                    {marksText(s)}{max != null && <span className="text-xs font-bold text-gray-500">/{max}</span>}
-                  </span>
-                  <span className={`block text-[11px] font-bold ${unsure ? "text-amber-700" : "text-emerald-700"}`}>
-                    {unsure ? `AI unsure on ${unsure}` : "Checked"}
-                  </span>
-                </span>
-              </button>
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 sm:right-3">
-                <ActionsMenu label={`Actions for ${nameOf(s)}`} actions={actions(s)} />
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-      {anyGrace && (
-        <p className="border-t border-gray-100 px-4 py-2.5 text-[11.5px] font-medium text-gray-600 sm:px-5">
-          <b className="font-extrabold text-gray-900">*</b> grace marks you added on top of the AI's marks
-        </p>
-      )}
-    </section>
   );
 }
 
