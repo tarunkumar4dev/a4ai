@@ -19,6 +19,7 @@ import PaperBrandingControls from "./PaperBrandingControls";
 import { useTestGenerator } from "@/hooks/useTestGenerator";
 import { useAuth } from "@/providers/AuthProvider";
 import { loadDraft, saveDraft } from "@/lib/testGenDraft";
+import { describeFormErrors } from "@/lib/formErrors";
 import { generationStage } from "@/lib/paperQuality";
 import { canonicalizeClassGrade, isSyncedMathsClass } from "@/lib/syllabus";
 import {
@@ -49,17 +50,6 @@ const CLASS_OPTIONS = ["Class 9", "Class 10", "Class 11", "Class 12"];
 // The generate call returns one response when the paper is finished. There is no progress feed,
 // so the stage text is driven by elapsed time only (generationStage): no percentage, no invented estimate.
 // ═══════════════════════════════════════
-
-// Collects every validation message (nested rows included) so the teacher sees what to fix after a failed submit.
-function collectMessages(node: unknown, out: string[] = []): string[] {
-  if (!node || typeof node !== "object") return out;
-  const rec = node as Record<string, unknown>;
-  if (typeof rec.message === "string" && rec.message && !out.includes(rec.message)) out.push(rec.message);
-  for (const key of Object.keys(rec)) {
-    if (key !== "message" && key !== "ref" && key !== "type") collectMessages(rec[key], out);
-  }
-  return out;
-}
 
 function useElapsedSeconds(isRunning: boolean) {
   const [seconds, setSeconds] = useState(0);
@@ -764,11 +754,11 @@ function GeneratorForm({
         )}
 
         {/* VALIDATION SUMMARY: a failed submit used to fail silently */}
-        {methods.formState.submitCount > 0 && collectMessages(methods.formState.errors).length > 0 && (
+        {methods.formState.submitCount > 0 && describeFormErrors(methods.formState.errors).length > 0 && (
           <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-bold">Fill in these fields to generate the paper:</p>
             <ul className="mt-1 list-disc pl-5">
-              {collectMessages(methods.formState.errors).slice(0, 6).map((m) => (
+              {describeFormErrors(methods.formState.errors).slice(0, 8).map((m) => (
                 <li key={m}>{m}</li>
               ))}
             </ul>
