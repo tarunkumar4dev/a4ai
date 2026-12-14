@@ -102,6 +102,7 @@ export function countedTotal(rubric: Rubric): number {
 
 export interface CheckSession {
   id: string; title: string; source: "test" | "upload"; test_id: string | null; batch_id: string | null;
+  assignment_id?: string | null;
   subject: string | null; class_grade: string | null; strictness: Strictness;
   report_level: ReportLevel;
   qp_paths: string[]; key_paths: string[];
@@ -112,6 +113,7 @@ export interface CheckSession {
 
 export interface CheckSheet {
   id: string; session_id: string; student_id: string | null; student_name: string; roll_no: string | null;
+  submission_id?: string | null; checked_at?: string | null;
   pages: string[]; status: SheetStatus; ai_result: AiResult | null; ai_marks: number | null; max_marks: number | null;
   final_marks: number | null; feedback: string | null; error: string | null; created_at: string; updated_at: string;
   /** teacher's grace marks on top of the AI's (migration 47; missing before it) */
@@ -131,6 +133,36 @@ export const DEFAULT_REPORT_LEVEL: ReportLevel = "advanced";
 export const MAX_PAGES = 30;   // backend hard cap; very large photos may still be refused by size (it says how many fit)
 export const BUCKET = "answer-sheets";
 const API = backendUrl("/v1/copy-checker");
+
+/** Page full answer data in a stable order. One unbounded select silently drops
+ * everything past the PostgREST limit, including students in the parent list. */
+export async function sessionSheets(sessionId: string): Promise<CheckSheet[]> {
+  const rows: CheckSheet[] = [];
+  const size = 200;
+  for (let start = 0; ; start += size) {
+    const { data, error } = await supabase.from("check_sheets").select("*").eq("session_id", sessionId)
+      .order("roll_no", { nullsFirst: false }).order("created_at").order("id").range(start, start + size - 1);
+    if (error) throw new Error(humanError(error));
+    rows.push(...data as CheckSheet[]);
+    if (data.length < size) return rows;
+  }
+}
+
+/** Bound the length of the GET URL even when a whole class finishes together.
+ * A failed chunk stays pending for the next poll. */
+type AdviceRow = Pick<CheckSheet, "id" | "advice" | "advice_status">;
+export function pollSheets(ids: string[], columns: "*"): Promise<CheckSheet[]>;
+export function pollSheets(ids: string[], columns: "id,advice,advice_status"): Promise<AdviceRow[]>;
+export async function pollSheets(ids: string[], columns: string) {
+  const rows: AdviceRow[] = [];
+  for (let start = 0; start < ids.length; start += 100) {
+    const table = supabase.from("check_sheets");
+    const query = columns === "*" ? table.select("*") : table.select("id,advice,advice_status");
+    const { data } = await query.in("id", ids.slice(start, start + 100));
+    if (data) rows.push(...data as AdviceRow[]);
+  }
+  return rows;
+}
 
 const post = (path: string, body?: unknown) => checkerFetch(`${API}${path}`, "POST", body);
 
@@ -189,12 +221,18 @@ export interface CheckJob {
 }
 /** The copy jobs (copy:<sheet>) and the marking-scheme job (srubric:<session>) of a check. null = could not read. */
 export async function sessionJobs(sessionId: string): Promise<CheckJob[] | null> {
-  const { data, error } = await supabase.from("check_jobs")
-    .select("sheet_id,state,error,idempotency_key").eq("session_id", sessionId).limit(1000);
-  if (error) return null;
-  return (data as CheckJob[]).filter(j =>
-    j.idempotency_key.startsWith("copy:") || j.idempotency_key.startsWith("srubric:")
-    || j.idempotency_key.startsWith("solutions:") || j.idempotency_key.startsWith("advice:"));
+  const rows: CheckJob[] = [];
+  // Advice jobs have the same sheet_id. They mustn't overwrite an active copy
+  // job in the map or crowd it out of the first page for a large class.
+  for (let start = 0; ; start += 1000) {
+    const { data, error } = await supabase.from("check_jobs")
+      .select("sheet_id,state,error,idempotency_key").eq("session_id", sessionId)
+      .or("idempotency_key.like.copy:*,idempotency_key.like.srubric:*")
+      .order("idempotency_key").range(start, start + 999);
+    if (error) return null;
+    rows.push(...data as CheckJob[]);
+    if (data.length < 1000) return rows;
+  }
 }
 
 /** Grace marks on top of the AI's (the AI's own marks are not edited). The server (migration 47) keeps

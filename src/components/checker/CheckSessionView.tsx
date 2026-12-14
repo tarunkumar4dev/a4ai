@@ -13,14 +13,14 @@ import MathText from "../MathText";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ArrowLeft, Trash2, BarChart3, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, ClipboardList, Download, Eye, EyeOff, FileText, FileUp, Gauge, KeyRound, Loader2, Pencil, Plus, RotateCw, ScanSearch, Sparkles, Trophy, UserPlus, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Trash2, BarChart3, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, ClipboardList, Download, Eye, EyeOff, FileText, FileUp, Gauge, KeyRound, Loader2, MessageCircle, Pencil, Plus, RotateCw, ScanSearch, Sparkles, Trophy, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
 import { AiQuestionList, AdviceSummary, CopyReliabilitySummary, QuestionAdvice, type Advice, type GradedQuestion, type Solutions } from "./AiGradeBreakdown";
 import {
   compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession,
-  requestRubric, sessionJobs, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
+  requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
   countedTotal,
@@ -31,6 +31,8 @@ import { downloadMarkedCopy, markedCopyPages } from "./markedCopyExport";
 import { downloadAdvancedReport } from "./advancedReportExport";
 import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import StudentPicker from "./StudentPicker";
+import ParentCopiesDialog from "./ParentCopiesDialog";
+import { isTest } from "./parentCopy";
 import CheckSteps, { currentStep } from "./CheckSteps";
 import { useConfirm } from "./useConfirm";
 import { useEditDialog } from "./useEditDialog";
@@ -112,6 +114,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** Institute teacher without any assigned class: no way to add students until an admin / HOD assigns one. */
   const noClassAssigned = !scope.loading && inInstitute && scope.batches.length === 0;
   const [picking, setPicking] = useState(false);
+  const [showParents, setShowParents] = useState(false);
+  const openedChats = useRef(new Set<string>());
   const { ask, dialog } = useConfirm();
   const { edit, dialog: editDialog } = useEditDialog();
   const [pickAll, setPickAll] = useState(false);
@@ -119,6 +123,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const [session, setSession] = useState<CheckSession | null>(null);
   const [sheets, setSheets] = useState<CheckSheet[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [showScheme, setShowScheme] = useState(false);
@@ -138,6 +143,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   // Phone / browser Back closes the open copy / student picker instead of leaving the check.
   useBackToClose(!!openId, () => setOpenId(null), "ck-copy");
   useBackToClose(picking, () => { setPicking(false); setPickAll(false); }, "ck-picker");
+  useBackToClose(showParents, () => setShowParents(false), "ck-parents");
 
   /** server queue state of this check; null until read (or when it cannot be read) */
   const [jobs, setJobs] = useState<Jobs | null>(null);
@@ -154,14 +160,20 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   }, [sessionId]);
 
   const load = useCallback(async () => {
-    const [{ data: s }, { data: sh }, j] = await Promise.all([
-      supabase.from("check_sessions").select("*").eq("id", sessionId).single(),
-      supabase.from("check_sheets").select("*").eq("session_id", sessionId).order("roll_no", { nullsFirst: false }).order("created_at"),
-      readJobs(),
-    ]);
-    setSession(s as CheckSession);
-    setSheets(unstick((sh || []) as CheckSheet[], j));
-    setLoading(false);
+    setLoadFailed(false);
+    try {
+      const [{ data: s }, sh, j] = await Promise.all([
+        supabase.from("check_sessions").select("*").eq("id", sessionId).single(),
+        sessionSheets(sessionId),
+        readJobs(),
+      ]);
+      if (!s) throw new Error("Check unavailable");
+      setSession(s as CheckSession);
+      setSheets(unstick(sh, j));
+      setLoading(false);
+    } catch {
+      setLoadFailed(true);
+    }
   }, [sessionId, readJobs]);
 
   useEffect(() => { load(); }, [load]);
@@ -187,13 +199,13 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       sessionCols.length
         ? supabase.from("check_sessions").select(sessionCols.join(",")).eq("id", sessionId).maybeSingle()
         : Promise.resolve({ data: null }),
-      ids.length ? supabase.from("check_sheets").select("*").in("id", ids) : Promise.resolve({ data: null }),
-      adviceIds.length ? supabase.from("check_sheets").select("id,advice,advice_status").in("id", adviceIds) : Promise.resolve({ data: null }),
+      pollSheets(ids, "*"),
+      pollSheets(adviceIds, "id,advice,advice_status"),
       readJobs(),
     ]);
     if (sRes.data) setSession(prev => prev && { ...prev, ...(sRes.data as Partial<CheckSession>) });
-    const fresh = new Map(((shRes.data || []) as CheckSheet[]).map(d => [d.id, d]));
-    const advice = new Map(((adRes.data || []) as Pick<CheckSheet, "id" | "advice" | "advice_status">[]).map(d => [d.id, d]));
+    const fresh = new Map(shRes.map(d => [d.id, d]));
+    const advice = new Map(adRes.map(d => [d.id, d]));
     // only copies still "checking" are replaced whole: a copy open in the camera keeps its local pages;
     // checked copies only get their advice fields
     setSheets(prev => unstick(prev.map(s => {
@@ -213,7 +225,12 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const pollEvery = activeWaiting > 0 || schemeBuilding || advancedPending ? POLL_MS : anyChecking ? POLL_SLOW_MS : null;
   useEffect(() => {
     if (!pollEvery) return;
-    const tick = () => { if (!document.hidden) void refresh(); };
+    let running = false;
+    const tick = () => {
+      if (document.hidden || running) return;
+      running = true;
+      void refresh().finally(() => { running = false; });
+    };
     const t = setInterval(tick, pollEvery);
     // back on the tab (phone unlocked, other app closed): read at once instead of waiting for the next tick
     document.addEventListener("visibilitychange", tick);
@@ -498,6 +515,13 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     else setAdding(true);
   }
 
+  if (loadFailed) return (
+    <div role="alert" className="space-y-3 py-8 text-center text-sm text-gray-700">
+      <p>Couldn’t load the full list of copies. Check your connection and try again.</p>
+      <button className="ck-btn ck-btn-secondary mr-2 min-h-11 px-4" onClick={onBack}>Back to checks</button>
+      <button className="ck-btn ck-btn-primary min-h-11 px-4" onClick={() => void load()}>Retry</button>
+    </div>
+  );
   if (loading || !session) return (
     <div className="space-y-4 py-1" aria-label="Loading check session" aria-busy="true">
       <div className="flex items-center gap-3">
@@ -801,6 +825,17 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           <div className="order-2 min-w-0 space-y-3">
             {phase === "results" ? (
               <>
+                {isTest(session) && user && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3">
+                    <span className="text-xs font-semibold text-emerald-900">
+                      {blind ? "Turn off Hide student names to share results." : "Score & checked answer sheet (PDF)"}
+                    </span>
+                    <button type="button" disabled={blind} onClick={() => setShowParents(true)}
+                      className="ck-btn ck-btn-success min-h-11 w-full px-4 text-sm sm:w-auto">
+                      <MessageCircle size={16} aria-hidden="true" /> Send to parents
+                    </button>
+                  </div>
+                )}
                 <Leaderboard sheets={sheets} paperMax={session?.rubric ? countedTotal(session.rubric) : null} nameOf={nameOf} onOpen={setOpenId} actions={studentActions} />
                 {notChecked.length > 0 && (
                   <div className="space-y-2">
@@ -991,6 +1026,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             </div>
           </div>
         </div>
+      )}
+
+      {showParents && !blind && user && isTest(session) && (
+        <ParentCopiesDialog session={session} sheets={sheets} teacherId={user.id} allowManual={canAddByName}
+          opened={openedChats.current} onClose={() => setShowParents(false)} />
       )}
 
       {picking && (

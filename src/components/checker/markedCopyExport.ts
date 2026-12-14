@@ -12,6 +12,7 @@
 // filename — never a blob: URL (the Android WebView app can't save those).
 
 import { supabase } from "@/lib/supabaseClient";
+import { pageBudget, TARGET_BYTES } from "@/lib/pdfCompress";
 import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
 import { effectiveTotal } from "./AiGradeBreakdown";
@@ -44,12 +45,24 @@ function loadFont(): Promise<boolean> {
   return _fontReady;
 }
 
-function loadImage(url: string): Promise<HTMLImageElement> {
+function loadImage(url: string, signal?: AbortSignal): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", fail);
+      img.onload = img.onerror = null;
+    };
+    const fail = () => {
+      cleanup();
+      img.removeAttribute("src");
+      reject(new Error("Couldn't load a page of this copy. Check your connection and retry."));
+    };
+    const timer = setTimeout(fail, 30_000);
+    signal?.addEventListener("abort", fail, { once: true });
     img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = reject;
+    img.onload = () => { cleanup(); resolve(img); };
+    img.onerror = fail;
     img.src = url;
   });
 }
@@ -113,7 +126,8 @@ function whiteBacking(ctx: CanvasRenderingContext2D, r: Rect, s: number, alpha =
   ctx.fillStyle = "#FFFFFF";
   const p = 4 * s;
   ctx.beginPath();
-  ctx.roundRect ? ctx.roundRect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p, 8 * s) : ctx.rect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p);
+  if (ctx.roundRect) ctx.roundRect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p, 8 * s);
+  else ctx.rect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p);
   ctx.fill();
   ctx.restore();
 }
@@ -350,6 +364,7 @@ export interface MarkedCopyOptions {
   urls: Record<string, string>;
   /** When true, the student's name appears nowhere in the PDF (content or file name). */
   blind: boolean;
+  signal?: AbortSignal;
 }
 
 /** Storage paths of the page images the grader's positions refer to. */
@@ -396,22 +411,35 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     });
 
   // with grace marks: "27+2*/40" on the copy, and the * explained on the summary page (suppressed for assignments)
-  const paperMax = session.rubric ? countedTotal(session.rubric) : r.max_marks;
+  const paperMax = session.rubric ? countedTotal(session.rubric) : r.max_marks ?? sheet.max_marks;
   const totalText = assignmentMode ? null : `${marksText(sheet) ?? effectiveTotal(r)}/${paperMax}`;
   const summaryTotal = assignmentMode || !totalText ? null : (graceOf(sheet) ? `${totalText}  (* grace marks)` : totalText);
   const notes = sheetNotes(r.sheet_flags);
   let pdf: InstanceType<typeof jsPDF> | null = null;
-  const addCanvas = (canvas: HTMLCanvasElement) => {
+  // Leave room for the summary. Budget noisy scans as we go instead of building
+  // a second (potentially very large) PDF to fit the private bucket's limit.
+  let used = 0;
+  const addCanvas = (canvas: HTMLCanvasElement, remaining: number) => {
     const pdfW = 210;
     const pdfH = Math.round((canvas.height / canvas.width) * pdfW);
-    if (!pdf) pdf = new jsPDF({ orientation: "p", unit: "mm", format: [pdfW, pdfH] });
-    else pdf.addPage([pdfW, pdfH], "p");
-    pdf.addImage(canvas.toDataURL("image/jpeg", 0.85), "JPEG", 0, 0, pdfW, pdfH);
+    const orientation = pdfW > pdfH ? "l" : "p";
+    if (!pdf) pdf = new jsPDF({ orientation, unit: "mm", format: [pdfW, pdfH] });
+    else pdf.addPage([pdfW, pdfH], orientation);
+    const budget = pageBudget(used, remaining, TARGET_BYTES);
+    let jpeg = canvas.toDataURL("image/jpeg", 0.85);
+    for (const quality of [0.72, 0.6, 0.5]) {
+      if (jpeg.length * 0.75 <= budget) break;
+      jpeg = canvas.toDataURL("image/jpeg", quality);
+    }
+    canvas.width = canvas.height = 0;
+    used += jpeg.length * 0.75 + 4096;
+    pdf.addImage(jpeg, "JPEG", 0, 0, pdfW, pdfH);
   };
 
   let nextMarker = 1;                          // ①, ② … count on across the whole copy
   for (let i = 0; i < pages.length; i++) {
-    const img = await loadImage(urls[pages[i]]);
+    options.signal?.throwIfAborted();
+    const img = await loadImage(urls[pages[i]], options.signal);
     const qs = (byPage.get(i) || []).map(q => ({ ...q, prefY: ((q.y_start ?? 500) / 1000) * img.naturalHeight }));
     const footer = `${options.blind ? "" : `${sheet.student_name} · `}${i + 1}/${pages.length}`;
     const { canvas, markersUsed } = renderPage(img, qs, {
@@ -420,9 +448,10 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
       assignmentMode,
     });
     nextMarker += markersUsed;
-    addCanvas(canvas);
+    addCanvas(canvas, pages.length - i + 1);
   }
-  for (const c of renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title, assignmentMode)) addCanvas(c);
+  const summary = renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title, assignmentMode);
+  summary.forEach((c, index) => addCanvas(c, summary.length - index));
 
   return pdf!.output("blob");
 }
