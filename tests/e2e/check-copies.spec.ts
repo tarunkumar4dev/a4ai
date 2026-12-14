@@ -48,6 +48,11 @@ class Db {
     rubric: null, rubric_status: "building", rubric_error: null, total_marks: null, created_at: "2026-12-01T10:00:00Z", updated_at: now(),
   };
   sheets: Sheet[] = [];
+  students: { id: string; name: string; parent_phone: string | null; is_active?: boolean }[] = [];
+  contactBatches: string[][] = [];
+  linkLifetimes: number[] = [];
+  failSign = false;
+  failContacts = false;
   /** live DB without migration 46: the RPCs do not exist yet */
   noMigration46 = false;
   sessionDeleted = false;
@@ -99,6 +104,8 @@ class Db {
       return this.json(route, (body.paths as string[]).map(path => ({ path, signedURL: `/object/page/${path}?token=t`, error: null })));
     }
     if (req.method() === "POST" && p.startsWith("/object/sign/answer-sheets/")) {
+      this.linkLifetimes.push(body.expiresIn);
+      if (this.failSign) return this.json(route, { message: "Storage unavailable" }, 503);
       return this.json(route, { signedURL: `/object/file/${p.slice("/object/sign/answer-sheets/".length)}?token=t` });
     }
     if (req.method() === "GET" && p.startsWith("/object/page/")) {
@@ -108,7 +115,10 @@ class Db {
       const name = url.searchParams.get("download") || "copy.pdf";
       return route.fulfill({ status: 200, headers: { ...cors, "content-type": "application/pdf", "content-disposition": `attachment; filename="${name}"` }, body: "%PDF-1.4" });
     }
-    if (p.startsWith("/object/list/")) return this.json(route, []);
+    if (p.startsWith("/object/list/")) {
+      const found = this.uploads.filter(f => f.path.endsWith(`/${body.prefix}/${body.search}`));
+      return this.json(route, found.map(() => ({ name: body.search })));
+    }
     if (req.method() === "DELETE") return this.json(route, []);
     if (req.method() === "POST" && p.startsWith("/object/answer-sheets/")) {
       const buf = req.postDataBuffer();
@@ -152,12 +162,18 @@ class Db {
       return this.json(route, one ? this.session : [this.session]);
     }
     if (path === "check_jobs") return this.json(route, this.jobs);
+    if (path === "students") {
+      if (this.failContacts) return this.json(route, { message: "Unavailable" }, 503);
+      const ids = q.get("id")?.slice(4, -1).split(",") || [];
+      this.contactBatches.push(ids);
+      return this.json(route, this.students.filter(s => ids.includes(s.id) && s.is_active !== false));
+    }
     if (path === "check_sheets") {
       if (req.method() === "POST") {
         const s = this.addSheet(body.student_name, body.roll_no);
         return this.json(route, one ? s : [s], 201);
       }
-      const idEq = q.get("id")?.replace("eq.", "");
+      const idEq = q.get("id")?.match(/^eq\.(.+)$/)?.[1];
       if (req.method() === "PATCH") {
         const s = this.sheets.find(x => x.id === idEq)!;
         if ("grace_marks" in body) {                     // trigger of 47: final = AI marks + grace, never above max
@@ -178,7 +194,12 @@ class Db {
       }
       const idIn = q.get("id")?.match(/^in\.\((.*)\)$/)?.[1]?.split(",").map(v => v.replace(/"/g, ""));
       const rows = idIn ? this.sheets.filter(s => idIn.includes(s.id)) : this.sheets;
-      return this.json(route, JSON.parse(JSON.stringify(rows)));
+      if (idEq) {
+        const row = rows.find(s => s.id === idEq);
+        return this.json(route, row ? [{ ...row, student: this.students.find(s => s.id === row.student_id) ?? null, exam: this.session }] : []);
+      }
+      const offset = Number(q.get("offset") || 0);
+      return this.json(route, rows.slice(offset, offset + Number(q.get("limit") || 1000)));
     }
     return this.json(route, one ? {} : []);
   }
@@ -590,3 +611,267 @@ for (const width of [1366, 375]) {
     }
   });
 }
+
+/* Teacher handoff only. Intercept even the popup's first navigation. No real WhatsApp messages. */
+function addParentCopy(db: Db, name: string, phone: string | null, fields: Sheet = {}) {
+  const id = `student-${db.sheets.length + 1}`;
+  db.students.unshift({ id, name, parent_phone: phone });
+  return db.addSheet(name, String(db.sheets.length + 1), {
+    student_id: id, pages: [`${USER}/${SID}/sheets/sh-${db.sheets.length + 1}/1.jpg`],
+    checked_at: now(), ...checkedFields(3, 1), ...fields,
+  });
+}
+
+async function openParents(page: Page, db: Db, blockPopup = false) {
+  const chats: URL[] = [];
+  await page.context().route("https://wa.me/**", route => {
+    chats.push(new URL(route.request().url()));
+    return route.fulfill({ body: "WhatsApp preview", contentType: "text/html" });
+  });
+  if (blockPopup) await page.addInitScript(() => { window.open = () => null; });
+  await openCheck(page, db);
+  await page.getByRole("button", { name: "Send to parents" }).click();
+  const dialog = page.getByRole("dialog", { name: "Send to parents" });
+  await expect(dialog).toBeVisible();
+  return { dialog, chats };
+}
+
+test("parents: individual WhatsApp chats use only that student's marked PDF and saved result", async ({ page }) => {
+  const db = readyDb();
+  Object.assign(db.session, { report_level: "advanced" });
+  addParentCopy(db, "Asha Verma", "+91 98765 43210");
+  addParentCopy(db, "Ravi Kumar", "08123456789", {
+    ...checkedFields(0), pages: [`${USER}/${SID}/sheets/sh-2/file.pdf`],
+    ai_result: { ...aiResult(0), norm_pages: [{ index: 0, path: `${USER}/${SID}/sh-2/norm/p0.jpg` }] },
+  });
+  addParentCopy(db, "Missing", "123");
+  addParentCopy(db, "Unassigned", "9123456789");
+  db.students.shift(); // RLS did not return this student
+  db.addSheet("Unfinished", "5", { status: "failed", ai_result: aiResult(4) });
+  const { dialog, chats } = await openParents(page, db);
+  const asha = dialog.getByRole("button", { name: "WhatsApp Asha Verma's parent" });
+  await expect(asha).toBeEnabled();
+  expect(db.storage).toHaveLength(0);
+  await expect(dialog).toContainText("••••3210");
+  await expect(dialog).not.toContainText("98765");
+  await expect(dialog).not.toContainText("Unfinished");
+  await expect(dialog).toContainText("Add a valid parent number");
+  await expect(dialog).toContainText("Student record unavailable");
+  await expect(dialog.getByRole("button", { name: /^WhatsApp .+'s parent/ })).toHaveCount(2);
+  await asha.click();
+  await expect.poll(() => chats.length).toBe(1);
+  const message = chats[0].searchParams.get("text")!;
+  expect(chats[0].pathname).toBe("/919876543210");
+  expect(message).toContain("Biology unit test");
+  expect(message).toContain("Asha Verma");
+  expect(message).toContain("4/5");
+  expect(message).toContain("80%");
+  expect(message).toContain("1 grace");
+  expect(message).not.toContain("Ravi");
+  expect(message).toMatch(/sh-1\/rendered\/parent_[a-f0-9]{64}\.pdf\?token=t/);
+  expect(message).not.toMatch(/\.jpg|\/paper\/|\/key\//);
+  expect(db.linkLifetimes).toEqual([604800]);
+  expect(db.uploads).toHaveLength(1);
+  expect(db.uploads[0].body).toContain("%PDF-");
+  await expect(asha).toHaveText("Reopen");
+  await asha.click();
+  await expect.poll(() => chats.length).toBe(2);
+  expect(db.uploads).toHaveLength(1);
+  await dialog.getByRole("button", { name: "WhatsApp Ravi Kumar's parent" }).click();
+  await expect.poll(() => chats.length).toBe(3);
+  expect(chats[2].pathname).toBe("/918123456789");
+  expect(chats[2].searchParams.get("text")).toContain("0/5");
+  expect(chats[2].searchParams.get("text")).toContain("/sh-2/rendered/");
+  expect(chats[2].searchParams.get("text")).not.toContain("Asha");
+  expect(db.uploads).toHaveLength(2);
+  await dialog.getByLabel("Hide opened").check();
+  await expect(asha).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Send to parents" }).click();
+  await expect(dialog).toContainText("2 chats opened");
+});
+
+test("parents: phone layout, storage retry, blocked popup and changed recipients/results fail closed", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 780 });
+  const db = readyDb();
+  const row = addParentCopy(db, "Asha Verma", "+919876543210");
+  db.failContacts = true;
+  const { dialog, chats } = await openParents(page, db, true);
+  await expect(dialog.getByRole("alert")).toContainText("load parent numbers");
+  db.failContacts = false;
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  const btn = dialog.getByRole("button", { name: "WhatsApp Asha Verma's parent" });
+  await expect(btn).toBeEnabled();
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  db.failSign = true;
+  await btn.click();
+  await expect(dialog.getByRole("alert")).toContainText("create a PDF link");
+  db.failSign = false;
+  db.students[0].parent_phone = "9123456789";
+  await btn.click();
+  await expect(dialog.getByRole("alert")).toContainText("Parent number changed");
+  await dialog.getByLabel("Refresh parent numbers").click();
+  await expect(dialog).toContainText("••••6789");
+  row.status = "checking";
+  await btn.click();
+  await expect(dialog.getByRole("alert")).toContainText("result changed");
+  expect(chats).toHaveLength(0);
+  row.status = "approved";
+  await btn.click();
+  const link = dialog.getByRole("link", { name: "Open WhatsApp" });
+  await expect(link).toHaveAttribute("href", /^https:\/\/wa.me\/919123456789\?text=/);
+  await expect(dialog).toContainText("0 chats opened");
+  expect(db.uploads).toHaveLength(1);
+  await link.click();
+  await expect.poll(() => chats.length).toBe(1);
+  await expect(dialog).toContainText("1 chats opened");
+});
+
+test("parents: only the chosen PDF is passed to native file sharing and quick-add requires a mobile", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha", "1", { pages: [`${USER}/${SID}/sheets/sh-1/a.jpg`], ...checkedFields(4) });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "canShare", { value: () => true });
+    Object.defineProperty(navigator, "share", { value: async ({ files, text }: ShareData) => {
+      const file = files![0];
+      document.body.dataset.testShare = JSON.stringify([files!.length, file.name, file.type, await file.slice(0, 5).text(), text]);
+    } });
+  });
+  const { dialog, chats } = await openParents(page, db);
+  await dialog.getByRole("button", { name: "Share PDF file" }).click();
+  const btn = dialog.getByRole("button", { name: "Prepare PDF for Asha's parent" });
+  await expect(btn).toBeDisabled();
+  await dialog.getByLabel("Parent mobile for Asha").fill("9876543210");
+  await btn.click();
+  await dialog.getByRole("button", { name: "Share PDF", exact: true }).click();
+  await expect.poll(() => page.locator("body").getAttribute("data-test-share")).toBeTruthy();
+  expect(JSON.parse((await page.locator("body").getAttribute("data-test-share"))!)).toEqual(
+    [1, "Biology unit test_Asha_marked.pdf", "application/pdf", "%PDF-", expect.stringContaining("4/5")]);
+  expect(chats).toHaveLength(0);
+  expect(db.uploads).toHaveLength(0);
+});
+
+test("parents: large class pages the roster and fetches no PDF until a row is clicked", async ({ page }) => {
+  const db = readyDb();
+  for (let i = 1; i <= 1001; i++) addParentCopy(db, `Student ${i}`, "9876543210");
+  const { dialog } = await openParents(page, db, true);
+  const buttons = dialog.getByRole("button", { name: /^WhatsApp Student/ });
+  await expect(buttons).toHaveCount(50);
+  expect(db.contactBatches.map(ids => ids.length)).toEqual([...Array(10).fill(100), 1]);
+  await dialog.getByLabel("Find student").fill("Student 1001");
+  await expect(buttons).toHaveCount(1);
+  expect(db.storage).toHaveLength(0);
+  await buttons.click();
+  await expect(dialog.getByRole("link", { name: "Open WhatsApp" })).toBeVisible();
+  expect(db.uploads).toHaveLength(1);
+  expect(db.uploads[0].path).toContain("/sh-1001/rendered/");
+});
+
+test("parents: rapid clicks share once, a change in grace creates a fresh marked PDF", async ({ page }) => {
+  const db = readyDb();
+  addParentCopy(db, "Asha", "9876543210", { ...checkedFields(3) });
+  addParentCopy(db, "Ravi", "9123456789");
+  const { dialog, chats } = await openParents(page, db);
+  const btn = dialog.getByRole("button", { name: "WhatsApp Asha's parent" });
+  await btn.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
+  await expect.poll(() => chats.length).toBe(1);
+  await expect(dialog).toContainText("1 chats opened");
+  expect(chats[0].searchParams.get("text")).toContain("3/5");
+  expect(db.linkLifetimes).toHaveLength(1);
+  await dialog.getByLabel("Close", { exact: true }).click();
+  await rowMenu(page, "Asha").click();
+  await page.getByRole("menuitem", { name: "Give grace marks" }).click();
+  const edit = page.getByRole("alertdialog");
+  await edit.getByLabel(/Grace marks/).fill("1.5");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("3+1.5*").first()).toBeVisible();
+  await page.getByRole("button", { name: "Send to parents" }).click();
+  await expect(btn).toBeEnabled();
+  await expect(dialog).toContainText("0 chats opened");
+  await btn.click();
+  await expect.poll(() => chats.length).toBe(2);
+  expect(chats[1].searchParams.get("text")).toContain("4.5/5");
+  expect(db.uploads).toHaveLength(2);
+  expect(db.uploads[0].path).not.toEqual(db.uploads[1].path);
+});
+
+test("parents: closing while a page is loading cancels the handoff and allows a retry", async ({ page }) => {
+  const db = readyDb();
+  addParentCopy(db, "Asha", "9876543210");
+  addParentCopy(db, "Ravi", "9123456789");
+  const { dialog, chats } = await openParents(page, db);
+  let release: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const path = "**/storage/v1/object/page/**";
+  await page.route(path, async route => { await gate; await route.fallback(); }, { times: 1 });
+  const btn = dialog.getByRole("button", { name: "WhatsApp Asha's parent" });
+  const requested = page.waitForRequest(path);
+  await btn.click();
+  await requested;
+  await expect(dialog.getByRole("button", { name: "WhatsApp Ravi's parent" })).toBeDisabled();
+  await dialog.getByLabel("Close", { exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  release!();
+  await page.getByRole("button", { name: "Send to parents" }).click();
+  await expect(btn).toBeEnabled();
+  expect(chats).toHaveLength(0);
+  expect(db.uploads).toHaveLength(0);
+  await btn.click();
+  await expect.poll(() => chats.length).toBe(1);
+  expect(db.uploads).toHaveLength(1);
+});
+
+test("parents: blind mode and assignment-link checks cannot initiate sharing", async ({ page }) => {
+  const db = readyDb();
+  addParentCopy(db, "Asha", "9876543210");
+  await openCheck(page, db);
+  await page.getByRole("switch", { name: "Hide student names" }).check();
+  const send = page.getByRole("button", { name: "Send to parents" });
+  await expect(send).toBeDisabled();
+  await page.getByRole("button", { name: "Back to your checks" }).click();
+  Object.assign(db.session, { assignment_id: "a1", source: "assignment" });
+  await page.getByRole("button", { name: /^Biology unit test/ }).click();
+  await expect(page.getByRole("heading", { name: "Leaderboard" })).toBeVisible();
+  await expect(send).toHaveCount(0);
+  expect(db.contactBatches).toHaveLength(0);
+});
+
+test("parents: a missing page stops sharing, retry sends all 30 marked pages plus the summary", async ({ page }) => {
+  const db = readyDb();
+  const norm_pages = Array.from({ length: 30 }, (_, index) => ({ index, path: `${USER}/${SID}/sh-1/norm/p${index}.jpg` }));
+  addParentCopy(db, "Asha", "9876543210", {
+    pages: [`${USER}/${SID}/sheets/sh-1/long.pdf`], ai_result: { ...aiResult(3), norm_pages },
+  });
+  const { dialog } = await openParents(page, db, true);
+  const scan = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 1240;
+    c.height = 1754;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, c.width, c.height);
+    for (let y = 100; y < c.height; y += 60) {
+      ctx.fillStyle = "#bed2ed";
+      ctx.fillRect(0, y, c.width, 2);
+      ctx.fillStyle = "#204692";
+      ctx.font = "30px cursive";
+      ctx.fillText("Photosynthesis converts light energy to chemical energy.", 80, y - 6);
+    }
+    return c.toDataURL("image/jpeg", 0.85).split(",")[1];
+  });
+  const photo = Buffer.from(scan, "base64");
+  await page.route("**/storage/v1/object/page/**", route => route.fulfill({
+    status: 200, headers: { ...cors, "content-type": "image/jpeg" }, body: photo,
+  }));
+  await page.route("**/norm/p1.jpg?*", route => route.abort(), { times: 1 });
+  const btn = dialog.getByRole("button", { name: "WhatsApp Asha's parent" });
+  await btn.click();
+  await expect(dialog.getByRole("alert")).toContainText("load a page");
+  expect(db.uploads).toHaveLength(0);
+  await btn.click();
+  await expect(dialog.getByRole("link", { name: "Open WhatsApp" })).toBeVisible({ timeout: 60_000 });
+  expect(db.uploads).toHaveLength(1);
+  expect(db.uploads[0].size).toBeLessThan(15 * 1024 * 1024);
+  expect(db.uploads[0].body.match(/\/Type \/Page\b/g)).toHaveLength(31);
+});
