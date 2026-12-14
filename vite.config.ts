@@ -59,6 +59,20 @@ export default defineConfig(({ mode }): UserConfig => {
       chunkSizeWarningLimit: 2000,
       rollupOptions: {
         input: { main: path.resolve(__dirname, "index.html"), link: path.resolve(__dirname, "s.html") },
+        output: {
+          manualChunks(id) {
+            if (!id.includes("node_modules")) return undefined;
+            if (id.includes("react-dom") || id.includes("react-router") || /[\\/]react[\\/]/.test(id)) {
+              return "vendor-react";
+            }
+            if (id.includes("@supabase")) return "vendor-supabase";
+            if (id.includes("@tanstack/react-query")) return "vendor-query";
+            if (id.includes("framer-motion")) return "vendor-motion";
+            if (id.includes("lucide-react")) return "vendor-icons";
+            if (id.includes("@radix-ui")) return "vendor-radix";
+            return undefined;
+          },
+        },
       },
     },
     define: {

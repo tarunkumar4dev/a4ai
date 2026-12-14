@@ -24,9 +24,9 @@ describe("student badge (what the student sees)", () => {
 describe("teacher side", () => {
   it("labels review reasons in plain English", () => {
     expect(REVIEW_LABEL).toEqual({
-      empty_answer: "Empty answer", illegible: "Hard to read", low_confidence: "AI not sure",
+      empty_answer: "Empty answer", illegible: "Hard to read", low_confidence: "Not sure",
       key_missing: "Answer key missing", blank_pages: "Blank pages", bad_scan: "Poor photo",
-      fallback_model: "Backup AI model",
+      fallback_model: "Secondary check",
     });
   });
 
@@ -55,7 +55,7 @@ describe("fix/checker-p0: backup model badge + review gate", () => {
     expect(markedByBackupModel({ model_version: PRIMARY_CHECKER_MODEL, needs_review_reasons: ["low_confidence"] })).toBe(false);
     expect(markedByBackupModel({ model_version: null })).toBe(false);
     expect(markedByBackupModel(null)).toBe(false);
-    expect(REVIEW_LABEL.fallback_model).toBe("Backup AI model");
+    expect(REVIEW_LABEL.fallback_model).toBe("Secondary check");
   });
 
   it("a flagged copy waits for review until approved or edited", () => {

@@ -332,3 +332,28 @@ test("Back closes an open modal and stays on the page; closing with Cancel leave
   await page.goBack(); // straight to the previous tab, not a dead "modal" entry
   await expect(page).toHaveURL(/\/institute$/);
 });
+
+test("admin saves the daily attendance report as an image", async ({ page }) => {
+  const db = new Db();
+  await openDashboard(page, db);
+  const reply = (body: unknown) => (route: Route) => route.request().method() === "OPTIONS"
+    ? route.fulfill({ status: 204, headers: cors })
+    : route.fulfill({ status: 200, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(body) });
+  await page.route(`${MOCK}/rest/v1/class_sessions*`, reply([{ id: "cs-1", batch_id: "b-1", subject_id: "sub-1", teacher_id: "user-t1", marked_at: "2026-12-05T04:00:00Z", created_at: null }]));
+  await page.route(`${MOCK}/rest/v1/attendance_records*`, reply([
+    { id: "r1", session_id: "cs-1", status: "present", students: { name: "Navya", roll_no: "1" } },
+    { id: "r2", session_id: "cs-1", status: "absent", students: { name: "Asmi", roll_no: "2" } },
+  ]));
+
+  await nav(page, "Attendance").click();
+  await page.getByRole("button", { name: "Daily report (image)" }).click();
+  const dialog = page.getByRole("dialog", { name: "Daily attendance report" });
+  await expect(dialog.getByRole("img", { name: "Attendance report, page 1" })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("daily-report.png") });
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Save image" }).click();
+  expect((await download).suggestedFilename()).toMatch(/^Attendance_\d{4}-\d{2}-\d{2}\.png$/);
+  await page.goBack();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/tab=attendance/);
+});

@@ -1,6 +1,7 @@
 // src/lib/api.ts
 
 import { backendUrl } from "@/lib/apiBase";
+import type { MathsSyllabusPayload } from "./syllabus";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -207,6 +208,9 @@ export const api = {
     ncertChapters?: string[];
     userId?: string;
     cbsePattern?: boolean;
+    course?: "041" | "241";
+    includeFormative?: boolean;
+    includeOutOfSyllabus?: boolean;
   }, requestId?: string): Promise<GenerateTestResponse> {
     // Idempotency-Key: the backend reserves one quota unit under it, so a resend of the same attempt (lost
     // response on a weak network) answers 409 instead of generating and charging a second paper.
@@ -214,6 +218,31 @@ export const api = {
       "/api/v1/test-generator/generate-frontend",
       { method: "POST", body: JSON.stringify(payload), headers: requestId ? { "Idempotency-Key": requestId } : {} }
     );
+  },
+
+  /**
+   * Fetch canonical CBSE 2026-27 Mathematics syllabus (units, chapters, subtopics).
+   * GET /api/v1/syllabus/maths
+   */
+  async getMathsSyllabus(params?: {
+    classGrade?: string;
+    course?: string | null;
+    includeFormative?: boolean;
+    includeOutOfSyllabus?: boolean;
+    signal?: AbortSignal;
+  }): Promise<MathsSyllabusPayload> {
+    const qs = new URLSearchParams();
+    if (params?.classGrade) {
+      const classNum = params.classGrade.replace(/\D/g, "") || params.classGrade;
+      qs.set("class", classNum);
+    }
+    if (params?.course) qs.set("course", params.course);
+    if (params?.includeFormative) qs.set("include_formative", "true");
+    if (params?.includeOutOfSyllabus) qs.set("include_out_of_syllabus", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiFetch<MathsSyllabusPayload>(`/api/v1/syllabus/maths${suffix}`, {
+      signal: params?.signal,
+    });
   },
 
   /**

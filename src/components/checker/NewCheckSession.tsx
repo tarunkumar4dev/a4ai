@@ -2,8 +2,8 @@
 // Step 1 of "Check Copies": which paper (Test History or photos of the paper + key), which class,
 // how strict. The marking scheme is prepared ONCE here, before any student copy is added.
 
-import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, BookOpen, Camera, Check, FileText, Image as ImageIcon, Images } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, BookOpen, Camera, Check } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
@@ -11,6 +11,7 @@ import { useMyScope } from "@/hooks/useMyScope";
 import { humanError } from "./checkerFetch";
 import { buildRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, type Strictness } from "./copyCheckerApi";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
+import FilePicker from "./FilePicker";
 
 /** A usable check name from a question-paper file, or "" for camera / chat names like IMG_2031.jpg. */
 export function titleFromFile(file?: File): string {
@@ -45,10 +46,6 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
   const [batchId, setBatchId] = useState("");
   const [strictness, setStrictness] = useState<Strictness>("medium");
   const [busy, setBusy] = useState<string | null>(null);
-  const qpCam = useRef<HTMLInputElement>(null);
-  const qpPick = useRef<HTMLInputElement>(null);
-  const keyCam = useRef<HTMLInputElement>(null);
-  const keyPick = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -85,12 +82,6 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
       setTitle(qpFiles.length ? (titleFromFile(qpFiles[0]) || `Check – ${todayLabel()}`) : "");
     }
   }, [source, chosenTest, qpFiles, titleEdited]);
-
-  const addFiles = (setter: React.Dispatch<React.SetStateAction<File[]>>) => (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = "";
-    setter(prev => [...prev, ...files].slice(0, MAX_PAGES));
-  };
 
   const canCreate = !!title.trim() && (source === "test" ? !!testId : qpFiles.length > 0) && !busy;
 
@@ -136,33 +127,6 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
   const chip = (active: boolean) =>
     `flex-1 py-3 rounded-xl text-sm font-bold border transition-all ${active ? "bg-[#111827] text-white border-[#111827]" : "bg-white text-gray-600 border-gray-200"}`;
 
-  const FilePicker = ({ label, files, setFiles, cam, pick, optional }: {
-    label: string; files: File[]; setFiles: React.Dispatch<React.SetStateAction<File[]>>;
-    cam: React.RefObject<HTMLInputElement>; pick: React.RefObject<HTMLInputElement>; optional?: boolean;
-  }) => (
-    <div className="rounded-2xl border border-gray-200 bg-white p-4">
-      <div className="flex items-center justify-between mb-2">
-        <p className="text-sm font-bold text-gray-800">{label}{optional && <span className="text-gray-400 font-medium"> (optional)</span>}</p>
-        {files.length > 0 && <button className="text-xs text-red-500 font-semibold" onClick={() => setFiles([])}>Clear</button>}
-      </div>
-      {files.length > 0 && (
-        <div className="flex flex-wrap gap-2 mb-3">
-          {files.map((f, i) => (
-            <span key={i} className="text-xs bg-gray-100 rounded-lg px-2 py-1 text-gray-700 max-w-[160px] truncate">
-              {f.type === "application/pdf" ? <FileText size={12} className="inline -mt-0.5" /> : <ImageIcon size={12} className="inline -mt-0.5" />} {i + 1}. {f.name}
-            </span>
-          ))}
-        </div>
-      )}
-      <div className="grid grid-cols-2 gap-2">
-        <button type="button" onClick={() => cam.current?.click()} className="py-3 rounded-xl bg-gray-900 text-white text-sm font-bold active:scale-[0.98] inline-flex items-center justify-center gap-1.5"><Camera size={16} /> Take photo</button>
-        <button type="button" onClick={() => pick.current?.click()} className="py-3 rounded-xl bg-gray-100 text-gray-800 text-sm font-bold active:scale-[0.98] inline-flex items-center justify-center gap-1.5"><Images size={16} /> Gallery / PDF</button>
-      </div>
-      <input ref={cam} type="file" accept="image/*" capture="environment" className="hidden" onChange={addFiles(setFiles)} />
-      <input ref={pick} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={addFiles(setFiles)} />
-    </div>
-  );
-
   return (
     <div className="max-w-xl mx-auto space-y-4 pb-28">
       <div className="flex items-center gap-3">
@@ -202,8 +166,8 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
           </div>
         ) : (
           <>
-            <FilePicker label="Question paper" files={qpFiles} setFiles={setQpFiles} cam={qpCam} pick={qpPick} />
-            <FilePicker label="Answer key" files={keyFiles} setFiles={setKeyFiles} cam={keyCam} pick={keyPick} optional />
+            <FilePicker label="Question paper" files={qpFiles} setFiles={setQpFiles} maxFiles={MAX_PAGES} />
+            <FilePicker label="Answer key" files={keyFiles} setFiles={setKeyFiles} maxFiles={MAX_PAGES} optional />
             {keyFiles.length === 0 && qpFiles.length > 0 && (
               <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
                 No answer key: AI will write the answers itself. Check the marking scheme before adding copies.

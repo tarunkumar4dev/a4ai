@@ -48,6 +48,7 @@ const loadBatchStudents = () => import("@/components/institute/BatchStudentsModa
 const BatchStudentsModal = lazy(loadBatchStudents);
 const loadInstituteAnalytics = () => import("@/components/institute/InstituteAnalyticsTab");
 const InstituteAnalyticsTab = lazy(loadInstituteAnalytics);
+const DailyReportModal = lazy(() => import("@/pages/institute/DailyReportModal"));
 // keyed by nav tab id; preload the analytics tab (heavy — Recharts + the sub-views)
 const PRELOAD: Record<string, () => Promise<unknown>> = { attendance: loadAttendance, analytics: loadInstituteAnalytics };
 
@@ -293,7 +294,10 @@ export default function InstituteDashboardPage() {
   const [editingName, setEditingName] = useState(false);
   const [editNameValue, setEditNameValue] = useState("");
 
+  const [showDailyReport, setShowDailyReport] = useState(false);
+
   // Phone / browser Back closes whatever is open instead of leaving the page
+  useBackToClose(showDailyReport, () => setShowDailyReport(false), "dailyReport");
   useBackToClose(mobileMenuOpen, () => setMobileMenuOpen(false), "menu");
   useBackToClose(showAddBatch, () => setShowAddBatch(false), "addBatch");
   useBackToClose(showAddStudent, () => setShowAddStudent(false), "addStudent");
@@ -1712,9 +1716,17 @@ export default function InstituteDashboardPage() {
           {/* ── ATTENDANCE TAB ── */}
           {activeTab === "attendance" && (
             <div className="anim-entrance" style={{ animationDelay: "0.05s" }}>
-              <div className="mb-4 sm:mb-6">
-                <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Attendance</h2>
-                <p className="text-sm text-slate-400 mt-1">Monitor teacher marking status and export monthly reports</p>
+              <div className="mb-4 sm:mb-6 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-2xl sm:text-3xl font-black text-slate-800">Attendance</h2>
+                  <p className="text-sm text-slate-400 mt-1">Monitor teacher marking status and export monthly reports</p>
+                </div>
+                {!isHod && (
+                  <button onClick={() => setShowDailyReport(true)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-bold">
+                    Daily report (image)
+                  </button>
+                )}
               </div>
               <LazySection label="Attendance">
                 <HODAttendanceDashboard
@@ -2162,6 +2174,16 @@ export default function InstituteDashboardPage() {
           </LazySection>
         );
       })()}
+
+      {showDailyReport && !isHod && (
+        <LazySection label="Daily report" fallback={
+          <div className="fixed inset-0 z-[300] bg-slate-900/40 flex items-center justify-center p-4">
+            <div className="w-full max-w-lg"><SectionSkeleton label="daily report" rows={5} /></div>
+          </div>
+        }>
+          <DailyReportModal instituteId={institute.id} instituteName={institute.name} onClose={() => setShowDailyReport(false)} />
+        </LazySection>
+      )}
 
       {showBulkUpload && (
         <LazySection label="Bulk upload" fallback={

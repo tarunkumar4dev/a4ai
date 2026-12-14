@@ -129,7 +129,7 @@ export default function ReviewDrawer({ attempt, student, onClose, onChanged }: {
                 {student?.name || "Student"}{student?.guest ? " (guest)" : ""} · Upload-{attempt.attempt_no}
                 <ToneChip badge={teacherBadge(attempt.status)} />
                 {attempt.is_late && <Chip tone="amber">Late</Chip>}
-                {markedByBackupModel(attempt.sheet) && attempt.sheet?.model_version && <Chip tone="red">AI: {attempt.sheet.model_version}</Chip>}
+                {markedByBackupModel(attempt.sheet) && <Chip tone="red">Please verify</Chip>}
               </SheetTitle>
               <SheetDescription>
                 {fmtIST(attempt.submitted_at)} · {attempt.files.length} file
