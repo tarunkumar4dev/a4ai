@@ -1179,13 +1179,14 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
 
   async function downloadMarked() {
     setDownloadBusy(true);
+    // The "still analysing" spinner must be dismissed even when the wait ends in an error, or it sits on top
+    // of the report for the rest of the session (15 Dec: a scheme that failed left it spinning for ever).
+    let t: string | number | undefined;
     try {
       if (session.report_level === "advanced") {   // never the simple copy for an advanced check (see downloadChecked)
-        let t: string | number | undefined;
         const parts = await freshAdvancedParts(session.id, sheet.id, {
           onWait: () => { t = toast.loading("AI is still analysing the answers — about a minute…"); },
         });
-        if (t !== undefined) toast.dismiss(t);
         onChange({ advice: parts.advice, advice_status: parts.advice_status });
         await downloadAdvancedReport(session, sheet, (parts.solutions as unknown as Solutions | null) ?? null,
           (parts.advice as unknown as Advice | null) ?? null, { urls, blind });
@@ -1194,8 +1195,10 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
       }
     } catch (e: any) {
       toast.error(`Download failed: ${humanError(e)}`);
+    } finally {
+      if (t !== undefined) toast.dismiss(t);
+      setDownloadBusy(false);
     }
-    setDownloadBusy(false);
   }
 
   const locked = sheet.status === "checking";
