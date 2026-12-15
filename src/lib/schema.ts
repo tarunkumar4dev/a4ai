@@ -93,6 +93,9 @@ const baseFormSchema = z.object({
   course: z.enum(["041", "241"]).default("041"),
   includeFormative: z.boolean().default(false),
 
+  // Teacher's own instructions / advice to the AI for this paper (free text, optional).
+  customInstructions: z.string().max(500).optional().default(""),
+
   // Data Arrays
   simpleData: z.array(simpleRowSchema),
 

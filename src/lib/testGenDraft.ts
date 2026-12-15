@@ -36,6 +36,7 @@ const FIELDS = {
   watermarkText: z.string().max(60),
   watermarkLogo: z.boolean(),
   shuffleQuestions: z.boolean(),
+  customInstructions: z.string().max(500),
 } as const;
 
 export type DraftValues = Partial<{ -readonly [K in keyof typeof FIELDS]: z.infer<(typeof FIELDS)[K]> }>;

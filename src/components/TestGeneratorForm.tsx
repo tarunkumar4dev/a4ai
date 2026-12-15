@@ -265,6 +265,7 @@ function GeneratorForm({
       ncertChapters: [],
       course: "041" as const,
       includeFormative: false,
+      customInstructions: "",
       ...draft,
     };
   });
@@ -710,6 +711,31 @@ function GeneratorForm({
           ) : (
             <TestRowEditor isCbseMode={false} />
           )}
+        </motion.div>
+
+        {/* Teacher's own instructions / advice to the AI (optional, applies to this whole paper). */}
+        <motion.div
+          variants={itemVariants}
+          className="bg-white rounded-2xl sm:rounded-[24px] p-4 sm:p-6 shadow-[0_4px_20px_rgba(0,0,0,0.03)] sm:shadow-[0_8px_30px_rgba(0,0,0,0.04)] border border-white/50"
+        >
+          <label htmlFor="customInstructions" className="block text-[13px] sm:text-sm font-bold text-[#111827]">
+            Your instructions for the AI <span className="text-gray-400 font-medium">(optional)</span>
+          </label>
+          <p className="text-[11px] sm:text-xs text-gray-400 mt-0.5 mb-2.5">
+            Tell the AI anything specific for this paper — e.g. "focus on numericals", "add real-life examples",
+            "avoid diagram questions", "keep language simple".
+          </p>
+          <textarea
+            id="customInstructions"
+            {...methods.register("customInstructions")}
+            rows={2}
+            maxLength={500}
+            placeholder="e.g. More application-based questions; avoid proofs; include at least 2 word problems."
+            className="w-full text-sm text-gray-800 bg-[#F9FAFB] border border-gray-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-gray-300 resize-none"
+          />
+          <p className="text-[10px] text-gray-400 mt-1 text-right">
+            {(methods.watch("customInstructions") || "").length}/500
+          </p>
         </motion.div>
 
         {/* 3. DIFFICULTY MIX & STATS */}
