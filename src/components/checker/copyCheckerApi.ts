@@ -342,11 +342,20 @@ export async function renameCheckSession(sessionId: string, title: string) {
   if (error) throw new Error(humanError(error));
 }
 
-/** Upgrade a simple session to advanced (queues solutions + advice for already-checked copies). */
+/** Upgrade a simple session to advanced (queues the session's model answers). */
 export async function upgradeCheckSession(sessionId: string): Promise<{ status: string; advice_queued: number }> {
   const { data, error } = await supabase.rpc("upgrade_check_session", { p_session_id: sessionId });
   if (error) throw new Error(humanError(error));
   return data as { status: string; advice_queued: number };
+}
+
+/** Ask the server to build this copy's advice (migration 54: it is built on demand, not for every copy —
+ *  it is the single most expensive part of an advanced check and most reports are never opened).
+ *  Idempotent: a copy that already has its advice, or is already building it, costs nothing. */
+export async function requestAdvice(sheetId: string): Promise<AdviceStatus> {
+  const { data, error } = await supabase.rpc("request_advice", { p_sheet_id: sheetId });
+  if (error) throw new Error(humanError(error));
+  return ((data as { status?: string } | null)?.status as AdviceStatus) ?? "building";
 }
 
 /** What the advanced report of one copy needs, read fresh from the server (the copy's row in memory may be from
@@ -360,15 +369,17 @@ const ADVANCED_POLL_MS = 3_000;
 /** Advice usually lands 15–60 s after a copy is checked. */
 export const ADVANCED_WAIT_MS = 75_000;
 
-/** Reads the model answers + this copy's advice. While either is still being prepared ("building") it reads again
- *  every few seconds, up to `waitMs`; `onWait` is called once when it starts waiting. Never throws for "not ready":
- *  the caller builds the advanced report with whatever is there. */
+/** Reads the model answers + this copy's advice. Advice is built on demand (migration 54), so a copy whose
+ *  advice has never been built ("none") is requested once here. While either part is still being prepared it
+ *  reads again every few seconds, up to `waitMs`; `onWait` is called once when it starts waiting. Never throws
+ *  for "not ready": the caller builds the advanced report with whatever is there. */
 export async function freshAdvancedParts(sessionId: string, sheetId: string,
   opts: { waitMs?: number; onWait?: () => void; sleep?: (ms: number) => Promise<void> } = {}): Promise<AdvancedParts> {
   const waitMs = opts.waitMs ?? ADVANCED_WAIT_MS;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
   const started = Date.now();
   let waited = false;
+  let asked = false;
   for (;;) {
     const [{ data: s, error: se }, { data: sh, error: she }] = await Promise.all([
       supabase.from("check_sessions").select("solutions,solutions_status").eq("id", sessionId).maybeSingle(),
@@ -381,6 +392,16 @@ export async function freshAdvancedParts(sessionId: string, sheetId: string,
       advice: (sh?.advice as Record<string, unknown> | null) ?? null,
       advice_status: (sh?.advice_status as AdviceStatus) ?? "none",
     };
+    // Not built yet: ask once, then fall through to the normal wait. A server that has not run
+    // migration 54 has no request_advice, so a failure here is not fatal — the report is still built.
+    if (!asked && parts.advice_status === "none" && !parts.advice) {
+      asked = true;
+      try {
+        parts.advice_status = await requestAdvice(sheetId);
+      } catch {
+        return parts;
+      }
+    }
     const pending = parts.advice_status === "building" || parts.solutions_status === "building";
     if (!pending || Date.now() - started >= waitMs) return parts;
     if (!waited) { waited = true; opts.onWait?.(); }
