@@ -162,6 +162,8 @@ export function useTestGenerator(): UseTestGeneratorReturn {
         cbsePattern: isCbse,
         ...(formData.course ? { course: formData.course } : {}),
         ...(formData.includeFormative ? { includeFormative: true } : {}),
+        // Teacher's own advice to the AI (optional free text) — shaped into the generation prompt server-side.
+        ...(formData.customInstructions?.trim() ? { customInstructions: formData.customInstructions.trim() } : {}),
       };
 
       // Step 3: Call backend

@@ -222,6 +222,8 @@ export const api = {
     course?: "041" | "241";
     includeFormative?: boolean;
     includeOutOfSyllabus?: boolean;
+    /** Teacher's free-text instructions / advice for the AI (optional). */
+    customInstructions?: string;
   }, requestId?: string): Promise<GenerateTestResponse> {
     // Idempotency-Key: the backend reserves one quota unit under it, so a resend of the same attempt (lost
     // response on a weak network) answers 409 instead of generating and charging a second paper.

@@ -462,6 +462,7 @@ const VerdictPanel = ({ question, onAcceptFix }: { question: QuestionWithStatus;
 
 export const QuestionCard = ({
   question, index, showAnswer, isAssignment = false, onStatusChange, onEdit, onSaveEdit, onAcceptFix,
+  onRegenerate, isRegenerating = false,
 }: {
   question: QuestionWithStatus;
   index: number;
@@ -471,6 +472,8 @@ export const QuestionCard = ({
   onEdit: (id: string, field: string, value: any) => void;
   onSaveEdit: (id: string) => void;
   onAcceptFix: (id: string) => void;
+  onRegenerate?: (id: string) => void;
+  isRegenerating?: boolean;
 }) => {
   const [expanded, setExpanded] = useState(false);
   const labels = ["A", "B", "C", "D", "E", "F"];
@@ -595,6 +598,14 @@ export const QuestionCard = ({
               className={`p-1.5 rounded-lg transition-all ${question.status === "rejected" ? "bg-red-500 text-white" : "bg-gray-100 text-gray-400 hover:bg-red-100 hover:text-red-600"}`}
               title="Reject"
             ><X size={14} /></button>
+            {onRegenerate && (
+              <button
+                onClick={() => onRegenerate(question.id)}
+                disabled={isRegenerating || isEditing}
+                className={`p-1.5 rounded-lg transition-all ${isRegenerating ? "bg-violet-500 text-white" : "bg-gray-100 text-gray-400 hover:bg-violet-100 hover:text-violet-600"} disabled:opacity-50 disabled:cursor-not-allowed`}
+                title="Regenerate this question (new AI question, same chapter & type)"
+              >{isRegenerating ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}</button>
+            )}
           </div>
         </div>
 
@@ -965,6 +976,7 @@ const GeneratedTestView = ({
 
   const [showAnswers, setShowAnswers] = useState(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
+  const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -1293,6 +1305,43 @@ const GeneratedTestView = ({
       toast.error("Failed to regenerate questions");
     } finally {
       setIsRegenerating(false);
+    }
+  };
+
+  // Regenerate ONE question in place (keeps its position, id, marks and format). One AI call for a single
+  // question of the same chapter / difficulty / format — the teacher clicks it only on a question they dislike.
+  const handleRegenerateOne = async (id: string) => {
+    if (regeneratingId) return;
+    const target = questions.find((q) => q.id === id);
+    if (!target) return;
+    if (!target.chapter) { toast.error("This question has no chapter to regenerate from."); return; }
+    setRegeneratingId(id);
+    try {
+      const regen = await api.generateTest({
+        examTitle: result.examTitle,
+        board: result.meta?.board || "CBSE",
+        classGrade: result.meta?.classGrade || "Class 10",
+        subject: result.meta?.subject || "Science",
+        simpleData: [{
+          topic: target.chapter,
+          quantity: 1,
+          marks: Number(target.marks) || 1,
+          difficulty: target.difficulty || "Medium",
+          format: (target as any).format || "mcq",
+        }],
+      });
+      const fresh = regen.ok && regen.questions.length > 0 ? regen.questions[0] : null;
+      if (!fresh) { toast.error("Couldn't regenerate this question. Please try again."); return; }
+      // Replace the content but keep this row's id, marks and position; back to pending for a fresh review.
+      setQuestions((prev) => prev.map((q) => q.id === id
+        ? { ...fresh, id: q.id, marks: q.marks, status: "pending" as QuestionStatus, editData: undefined, verification: undefined }
+        : q));
+      toast.success("Question regenerated");
+    } catch (err) {
+      console.error("Single regenerate failed:", err);
+      toast.error("Failed to regenerate this question");
+    } finally {
+      setRegeneratingId(null);
     }
   };
 
@@ -1743,6 +1792,8 @@ const GeneratedTestView = ({
                       onEdit={handleEdit}
                       onSaveEdit={handleSaveEdit}
                       onAcceptFix={handleAcceptFix}
+                      onRegenerate={handleRegenerateOne}
+                      isRegenerating={regeneratingId === q.id}
                     />
                   ))}
                 </div>
@@ -1759,6 +1810,8 @@ const GeneratedTestView = ({
                 onEdit={handleEdit}
                 onSaveEdit={handleSaveEdit}
                 onAcceptFix={handleAcceptFix}
+                onRegenerate={handleRegenerateOne}
+                isRegenerating={regeneratingId === q.id}
               />
             ))
           )}
