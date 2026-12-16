@@ -16,8 +16,10 @@ describe("Parent copies", () => {
     const message = parentMessage(session, sheet, score, "https://example.com/file?token=t");
     expect(message).toContain("Riya · Roll 11");
     expect(message).toContain("Ratios & percentages · Maths · Class 8");
+    // 5.5 from the marking + 1 the teacher awarded = 6.5, sent as one number. The parent is told the
+    // score, not which part of it was a concession; the split stays in the teacher's view.
     expect(message).toContain("6.5/8");
-    expect(message).toContain("1 grace");
+    expect(message).not.toMatch(/\bgrace\b/i);
     expect(message).toContain("https://example.com/file?token=t");
     expect(message).not.toContain("Internal notes");
     expect(parentMessage(session, sheet, score)).not.toContain("https://");
