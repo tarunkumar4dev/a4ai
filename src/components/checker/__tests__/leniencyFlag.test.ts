@@ -24,7 +24,7 @@ afterEach(() => {
 const question = (q_no: string): GradedQuestion => ({
   q_no, max_marks: 3, marks_awarded: 1, student_answer_summary: "what the student wrote",
   key_concepts_found: [], key_concepts_missed: [], feedback: "", confidence: "high",
-  legibility_issue: false, not_attempted: false, points: [],
+  legibility_issue: false, not_attempted: false, points: [], has_subparts: false, subpart_grades: [],
 });
 
 const mount = (props: Parameters<typeof AiQuestionList>[0]) =>
