@@ -179,6 +179,13 @@ const get = (path: string) => checkerFetch(`${API}${path}`, "GET");
 /** What giving one question to the whole class would change, before anything is changed (migration 56).
  *  Counts every copy of this teacher's graded against the same paper and the same marking points —
  *  other batches included, other teachers never. */
+/** Mirrors AMBIGUITY_LENIENCY_ENABLED on the server. Both must be on: the server 404s the endpoints when
+ *  its own flag is off, and this one keeps the button from appearing at all meanwhile. Off also means the
+ *  frontend reads nothing from migration 56, so this code is safe to ship before the migration is applied.
+ *  Set VITE_AMBIGUITY_LENIENCY=true (Vercel env, then redeploy) once the migration is in. */
+export const LENIENCY_ENABLED =
+  String(import.meta.env.VITE_AMBIGUITY_LENIENCY ?? "false").toLowerCase() === "true";
+
 export type LeniencyPlan = {
   sub_id: string; copies: number; approved: number; links_dropped: number;
   parents_to_resend: number; skipped_other_hash: number;
