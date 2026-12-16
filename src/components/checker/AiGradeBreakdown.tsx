@@ -159,6 +159,13 @@ export type AiResult = {
   norm_pages?: NormPage[];
   sheet_flags?: SheetFlag[];
   reliability?: CopyReliability;
+  /** Teacher-facing review record. `blocking` holds the codes that held this copy back from a student or
+   *  parent (migration 55) and is empty on a copy that went out normally; `integrity` is the counts those
+   *  codes were decided from (answers attempted, blank pages, pages that reached the grader). */
+  review?: {
+    reasons?: string[]; by_question?: Record<string, string[]>;
+    blocking?: string[]; integrity?: Record<string, number | null>;
+  };
 };
 
 export type NormPage = {

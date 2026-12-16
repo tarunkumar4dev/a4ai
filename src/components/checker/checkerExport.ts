@@ -10,6 +10,29 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 /** A copy with its result: final at once (migration 47 turns "checked" into "approved"; before 47 it stays "checked"). */
 export const isChecked = (s: CheckSheet) => s.status === "checked" || s.status === "approved";
 
+/** A copy a student or parent may be shown. Migration 55 holds a copy the check could not grade safely at
+ *  "checked" with review_blocked set, so isChecked() alone is no longer enough to publish: on 15 Dec a
+ *  parent was sent 0 out of 86 for a copy that turned out to be the question paper. Teacher-facing views
+ *  keep using isChecked() — the teacher is exactly who needs to see a held-back copy. */
+export const isPublishable = (s: CheckSheet) => isChecked(s) && !s.review_blocked;
+
+/** The codes behind a held-back copy, in the order the checker put them. */
+export const blockReasons = (s: CheckSheet): string[] => s.ai_result?.review?.blocking ?? [];
+
+/** Each code in a teacher's words. Deliberately cautious: these are signals the checker can see, not
+ *  proof of what happened — a copy really can be blank, and a teacher may well decide to publish it. */
+export const BLOCK_REASON: Record<string, string> = {
+  no_answers_found: "No answer to any question was found on this copy.",
+  pages_have_ink_but_no_answers:
+    "The pages have writing on them, but none of it matched a question — this may not be the answer sheet.",
+  almost_nothing_attempted: "Almost none of the paper was attempted, and nothing scored.",
+  upload_incomplete: "Some pages never reached the checker.",
+  upload_telemetry_missing: "The checker could not confirm that every page was read.",
+  fallback_model: "A backup system checked this copy.",
+  bad_scan: "The photos were hard to read.",
+  blank_pages: "One or more pages were blank.",
+};
+
 /** Grace marks the teacher added on top of the AI's marks (0 before migration 47). */
 export const graceOf = (s: CheckSheet) => Math.max(0, Number(s.grace_marks ?? 0) || 0);
 

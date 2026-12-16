@@ -20,12 +20,15 @@ import { useAuth } from "@/providers/AuthProvider";
 import { AiQuestionList, AdviceSummary, CopyReliabilitySummary, QuestionAdvice, type Advice, type GradedQuestion, type Solutions } from "./AiGradeBreakdown";
 import {
   compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession,
+  approveCheckedCopy,
   requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
   countedTotal,
 } from "./copyCheckerApi";
-import { baseTotal, exportSessionResults, graceOf, isChecked, marksText, sheetTotal } from "./checkerExport";
+import {
+  BLOCK_REASON, baseTotal, blockReasons, exportSessionResults, graceOf, isChecked, marksText, sheetTotal,
+} from "./checkerExport";
 import { humanError } from "./checkerFetch";
 import { downloadMarkedCopy, markedCopyPages } from "./markedCopyExport";
 import { downloadAdvancedReport } from "./advancedReportExport";
@@ -412,6 +415,26 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       const next = { ...s, grace_marks: Number(row.grace_marks ?? g), final_marks: row.final_marks, status: row.status };
       patchSheet(s.id, { grace_marks: next.grace_marks, final_marks: next.final_marks, status: next.status });
       toast.success(g ? `${nameOf(s)}: ${marksText(next)}${max != null ? `/${max}` : ""}` : `${nameOf(s)}: grace marks removed`);
+    } catch (e) {
+      toast.error(humanError(e));
+    }
+  }
+
+  /** Release a copy the check held back (migration 55). The marks are not touched: the teacher is saying
+   *  they have seen it and it may go to the student and parent. */
+  async function approveCopy(s: CheckSheet) {
+    if (!(await ask({
+      title: `Publish ${nameOf(s)}'s copy?`,
+      description: "The checker could not confirm this copy was gradeable, so it is held back from the "
+        + "student and parent. Publishing keeps the marks exactly as they are. If the wrong file was "
+        + "uploaded, add the right pages and check the copy again instead.",
+      confirmLabel: "Publish",
+    }))) return;
+    try {
+      const row = await approveCheckedCopy(s.id);
+      if (!row.changed) return toast.success(`${nameOf(s)}: already published`);
+      patchSheet(s.id, { status: row.status, review_blocked: false });
+      toast.success(`${nameOf(s)}: published`);
     } catch (e) {
       toast.error(humanError(e));
     }
@@ -1072,6 +1095,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           onEdit={() => void editStudent(open)}
           onRecheck={() => void recheckStudent(open)}
           onGrace={() => void giveGrace(open)}
+          onApprove={() => void approveCopy(open)}
           onRemove={() => void removeStudent(open)}
         />
       )}
@@ -1146,7 +1170,7 @@ function SchemeList({ session }: { session: CheckSession }) {
 }
 
 /* ── One student's copy: camera → pages → check → review → approve ── */
-function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onRemove }: {
+function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onApprove, onRemove }: {
   sheet: CheckSheet; displayName: string; blind: boolean; session: CheckSession; userId: string;
   /** while "checking": what the copy waits for (scheme / server / daily limit) */
   checkingNote: string;
@@ -1158,7 +1182,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   nextIsNew?: boolean;
   onChange: (f: Partial<CheckSheet>) => void; onCheck: () => void;
   /** student actions — the dialogs (confirm / edit) live in the class view */
-  onEdit: () => void; onRecheck: () => void; onGrace: () => void; onRemove: () => void;
+  onEdit: () => void; onRecheck: () => void; onGrace: () => void; onApprove: () => void; onRemove: () => void;
 }) {
   const cam = useRef<HTMLInputElement>(null);
   const pick = useRef<HTMLInputElement>(null);
@@ -1439,6 +1463,27 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                   <p className="mt-3 flex items-start gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold leading-5 text-amber-800 ring-1 ring-inset ring-amber-200">
                     <Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> The AI was unsure about {r.needs_review_count} answer{r.needs_review_count === 1 ? "" : "s"} (marked below). Have a look — add grace marks or check the copy again if needed.
                   </p>
+                )}
+                {sheet.review_blocked && (
+                  <div className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 text-xs leading-5 text-red-900 ring-1 ring-inset ring-red-200">
+                    <p className="flex items-start gap-1.5 font-bold">
+                      <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                      Held back from the student and parent until you have seen it.
+                    </p>
+                    <ul className="mt-1.5 list-disc space-y-0.5 pl-6 font-semibold">
+                      {blockReasons(sheet).map(code => (
+                        <li key={code}>{BLOCK_REASON[code] ?? code.replace(/_/g, " ")}</li>
+                      ))}
+                    </ul>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <button onClick={onApprove} className="ck-btn ck-btn-secondary min-h-[40px] rounded-xl px-3.5 text-[13px]">
+                        <Check size={15} aria-hidden="true" /> Marks are right — publish
+                      </button>
+                      <button onClick={onRecheck} className="ck-btn ck-btn-secondary min-h-[40px] rounded-xl px-3.5 text-[13px]">
+                        <RotateCw size={15} aria-hidden="true" /> Check again
+                      </button>
+                    </div>
+                  </div>
                 )}
                 <button onClick={onGrace} className="ck-btn ck-btn-secondary mt-3.5 min-h-[44px] w-full rounded-xl px-4 text-[13px] sm:w-auto">
                   <CirclePlus size={15} aria-hidden="true" /> {grace ? `Change grace marks (+${grace})` : "Give grace marks"}

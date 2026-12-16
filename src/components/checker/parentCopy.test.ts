@@ -39,6 +39,18 @@ describe("Parent copies", () => {
     expect(isTest({ ...session, rubric: { questions: [], total_questions: 0, total_marks: 0, document_type: "assignment" } })).toBe(false);
   });
 
+  it("refuses a copy the check held back, until a teacher approves it", () => {
+    // 15 Dec: a parent was sent 0 out of 86 for what turned out to be the question paper. A held-back copy
+    // has no parent score, so there is no message, no PDF and no link to build (migration 55).
+    const held = { ...sheet, status: "checked" as const, review_blocked: true };
+    expect(copyScore(held, 8)).toBeNull();
+    expect(copyScore({ ...held, status: "approved" as const }, 8)).toBeNull();
+    // approve_checked_copy clears the flag; the score comes back with the same marks it always had
+    expect(copyScore({ ...held, review_blocked: false }, 8)).toEqual({ total: 6.5, max: 8, percent: 81.3 });
+    // rows written before 55 have no column at all and must keep working
+    expect(copyScore({ ...sheet, review_blocked: undefined }, 8)).toEqual({ total: 6.5, max: 8, percent: 81.3 });
+  });
+
   it("never uses an answer key, a partial copy, another student's page, or an external URL", () => {
     expect(hasCopyPages(sheet, "me")).toBe(true);
     expect(hasCopyPages(sheet, "someone-else")).toBe(false);

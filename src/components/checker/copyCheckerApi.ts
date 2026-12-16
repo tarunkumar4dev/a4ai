@@ -118,6 +118,11 @@ export interface CheckSheet {
   final_marks: number | null; feedback: string | null; error: string | null; created_at: string; updated_at: string;
   /** teacher's grace marks on top of the AI's (migration 47; missing before it) */
   grace_marks?: number | null;
+  /** Migration 55: the check found something that may make this copy ungradeable (no answer found
+   *  anywhere, pages that carry writing but no answers, pages that never reached the grader, a backup
+   *  model, a bad scan). The copy stays at "checked" and nothing is shown to a student or parent until
+   *  a teacher approves it. Missing on rows written before 55. */
+  review_blocked?: boolean | null;
   advice: Record<string, unknown> | null; advice_status: AdviceStatus;
 }
 
@@ -248,6 +253,17 @@ export async function setGraceMarks(sheetId: string, grace: number): Promise<Pic
     throw new Error(humanError(error));
   }
   return data as Pick<CheckSheet, "status" | "final_marks" | "grace_marks">;
+}
+
+/** Approve a copy the check held back (migration 55). The marks are not changed — the teacher is saying
+ *  they have looked at it and it may be shown to the student and parent. It is the only way to clear
+ *  review_blocked: the column is not writable from here, and the server checks that this teacher owns
+ *  both the copy and its session. Approving twice is harmless (`changed: false` the second time). */
+export async function approveCheckedCopy(sheetId: string): Promise<{ status: SheetStatus; changed: boolean }> {
+  const { data, error } = await supabase.rpc("approve_checked_copy", { p_sheet_id: sheetId });
+  if (error) throw new Error(humanError(error));
+  const row = data as { status?: string; changed?: boolean } | null;
+  return { status: (row?.status as SheetStatus) ?? "approved", changed: !!row?.changed };
 }
 
 export interface PreparedUpload { blob: Blob; ext: string; type: string; name: string }
