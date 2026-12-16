@@ -1235,17 +1235,8 @@ export default function TeacherDashboardPage() {
             {/* ===== DASHBOARD TAB ===== */}
             {activeTab === "dashboard" && (
               <div className="space-y-6 sm:space-y-8">
-                <div>
-                  <InstituteTeacherPanel
-                    userId={user?.id}
-                    userEmail={user?.email}
-                    onSelectBatch={(batchId) => {
-                      setSelectedBatchForStudents(batchId);
-                      setActiveTab("students");
-                    }}
-                  />
-                </div>
-
+                {/* Create Test Paper hero: moved above InstituteTeacherPanel so it's the first thing a teacher
+                    sees on /dashboard, no scroll needed. */}
                 <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5 sm:gap-8">
                   <div className="glass-panel rounded-[32px] sm:rounded-[40px] p-6 sm:p-10 lg:p-12 relative overflow-hidden flex flex-col justify-center group">
                     <div className="absolute top-0 right-0 w-full h-full bg-gradient-to-br from-white/30 to-transparent pointer-events-none rounded-[48px]" />
@@ -1263,7 +1254,7 @@ export default function TeacherDashboardPage() {
                         Pick chapters, set marks — get a section-wise paper with answer key, ready to print.
                       </p>
                       <GlossyButton
-                        label="Create Test"
+                        label="Create & Check Test Paper"
                         icon={Icons.Zap}
                         onClick={() => navigate("/dashboard/test-generator")}
                         primary
@@ -1329,6 +1320,17 @@ export default function TeacherDashboardPage() {
                       />
                     </div>
                   </div>
+                </div>
+
+                <div>
+                  <InstituteTeacherPanel
+                    userId={user?.id}
+                    userEmail={user?.email}
+                    onSelectBatch={(batchId) => {
+                      setSelectedBatchForStudents(batchId);
+                      setActiveTab("students");
+                    }}
+                  />
                 </div>
 
                 <div
