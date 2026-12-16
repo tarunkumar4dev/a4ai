@@ -49,12 +49,23 @@ export function sheetTotal(s: CheckSheet): number | null {
   return b == null ? null : round1(b + graceOf(s));
 }
 
-/** "27+2*" with grace marks (the * marks them), "27" without. null = not checked. */
+/** "27+2*" with grace marks (the * marks them), "27" without. null = not checked.
+ *  Teacher-facing only — the split is the teacher's own working. Use publishedMarksText() for anything a
+ *  student or parent reads. */
 export function marksText(s: CheckSheet): string | null {
   const b = baseTotal(s);
   if (b == null) return null;
   const g = graceOf(s);
   return g ? `${round1(b)}+${round1(g)}*` : `${round1(b)}`;
+}
+
+/** The one number a student and their parent see: "29", never "27+2*". A total that arrives as a sum
+ *  invites the question the asterisk raises — how much of this did I actually earn — and the teacher has
+ *  already answered it by awarding the marks. The breakdown stays in the teacher's view and in
+ *  check_sheets.grace_marks; nothing is hidden from them. null = not checked. */
+export function publishedMarksText(s: CheckSheet): string | null {
+  const t = sheetTotal(s);
+  return t == null ? null : `${t}`;
 }
 
 export function questionNumbers(session: CheckSession, sheets: CheckSheet[]): string[] {

@@ -16,7 +16,7 @@ import { pageBudget, TARGET_BYTES } from "@/lib/pdfCompress";
 import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
 import { effectiveTotal } from "./AiGradeBreakdown";
-import { graceOf, marksText } from "./checkerExport";
+import { publishedMarksText } from "./checkerExport";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Note, type Rect, type Tick,
@@ -410,10 +410,11 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
       return `${qMarksText(q, assignmentMode)}${c ? ` — ${c}` : ""} (answer not located on the pages)`;
     });
 
-  // with grace marks: "27+2*/40" on the copy, and the * explained on the summary page (suppressed for assignments)
+  // One final total, "29/40" — never "27+2*" with a footnote. This copy goes to the student and their
+  // parent; the split between earned and awarded marks is the teacher's working and stays in their view.
   const paperMax = session.rubric ? countedTotal(session.rubric) : r.max_marks ?? sheet.max_marks;
-  const totalText = assignmentMode ? null : `${marksText(sheet) ?? effectiveTotal(r)}/${paperMax}`;
-  const summaryTotal = assignmentMode || !totalText ? null : (graceOf(sheet) ? `${totalText}  (* grace marks)` : totalText);
+  const totalText = assignmentMode ? null : `${publishedMarksText(sheet) ?? effectiveTotal(r)}/${paperMax}`;
+  const summaryTotal = assignmentMode ? null : totalText;
   const notes = sheetNotes(r.sheet_flags);
   let pdf: InstanceType<typeof jsPDF> | null = null;
   // Leave room for the summary. Budget noisy scans as we go instead of building
