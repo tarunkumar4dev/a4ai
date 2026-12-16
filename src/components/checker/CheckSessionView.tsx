@@ -21,6 +21,7 @@ import { AiQuestionList, AdviceSummary, CopyReliabilitySummary, QuestionAdvice, 
 import {
   compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession,
   approveCheckedCopy,
+  applyLeniency, leniencyPlan, type LeniencyPlan,
   requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
@@ -440,6 +441,52 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     }
   }
 
+  /** Give one question to the whole class, or take it back (migration 56).
+   *
+   *  The decision is about the QUESTION, so it reaches every copy of this paper the teacher has checked,
+   *  other batches included — and no other teacher's, even with a byte-identical paper. The dialog shows
+   *  the real counts first, because copies that were already approved go back for review and the parent
+   *  links they were sent with stop working. */
+  async function giveQuestionToClass(qNo: string, given: boolean) {
+    if (!session) return;
+    let plan: LeniencyPlan;
+    try {
+      ({ plan } = await leniencyPlan(session.id, qNo));
+    } catch (e) {
+      return toast.error(humanError(e));
+    }
+    if (!given && !plan.copies) return toast.success(`Q${qNo}: every copy already has full marks here`);
+
+    const where = plan.sessions.length > 1
+      ? plan.sessions.map(s => `· ${s.title || "Untitled"} — ${s.copies} ${s.copies === 1 ? "copy" : "copies"}`).join("\n")
+      : "";
+    const consequences = [
+      given ? null : `${plan.copies} ${plan.copies === 1 ? "copy" : "copies"} will go to full marks on Q${qNo}.`,
+      plan.approved ? `${plan.approved} already approved — ${plan.approved === 1 ? "it goes" : "they go"} back for you to approve again.` : null,
+      plan.parents_to_resend ? `${plan.parents_to_resend} parent ${plan.parents_to_resend === 1 ? "link" : "links"} will stop working; send the new result again.` : null,
+      plan.skipped_other_hash ? `${plan.skipped_other_hash} left out — you edited this question's marking there.` : null,
+      where,
+    ].filter(Boolean).join("\n");
+
+    if (!(await ask({
+      title: given ? `Take Q${qNo} back from the class?` : `Give everyone full marks on Q${qNo}?`,
+      description: given
+        ? `Every copy goes back to the marks the checking gave it. ${consequences}`
+        : `Anyone who attempted Q${qNo} gets full marks for it. A blank answer stays blank, and no other question changes.\n\n${consequences}`,
+      confirmLabel: given ? "Take it back" : "Give the question",
+    }))) return;
+
+    try {
+      const out = await applyLeniency(session.id, qNo, given);
+      await load();
+      toast.success(out.copies_changed
+        ? `Q${qNo}: ${out.copies_changed} ${out.copies_changed === 1 ? "copy" : "copies"} updated`
+        : `Q${qNo}: nothing to change`);
+    } catch (e) {
+      toast.error(humanError(e));
+    }
+  }
+
   /** The checked copy with the AI's ticks, marks and comments on each page, as a PDF. */
   async function downloadChecked(s: CheckSheet) {
     if (!session) return;
@@ -519,6 +566,10 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** Copies sent for checking that the server is working on (activeWaiting) or holds until tomorrow (daily limit). */
   const waiting = activeWaiting;
   const quotaHeld = sheets.filter(s => s.status === "checking" && jobs?.copies.get(s.id)?.state === "blocked_quota").length;
+  // Questions already given to the whole class, read back from the copies themselves rather than kept
+  // in their own state: the ruling lives on the server, and load() after an apply is the single refresh.
+  const givenToClass = useMemo(() => new Set(
+    sheets.flatMap(s => (s.leniency_audit || []).filter(e => !e.undone_at).map(e => e.sub_id))), [sheets]);
   const scored = sheets.filter(s => isChecked(s) && sheetTotal(s) != null).length;
   const phase: "setup" | "checking" | "results" = waiting > 0 ? "checking" : scored > 0 ? "results" : "setup";
   const failedCount = sheets.filter(s => s.status === "failed").length;
@@ -1096,6 +1147,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           onRecheck={() => void recheckStudent(open)}
           onGrace={() => void giveGrace(open)}
           onApprove={() => void approveCopy(open)}
+          onGiveToClass={(qNo, given) => void giveQuestionToClass(qNo, given)}
+          givenToClass={givenToClass}
           onRemove={() => void removeStudent(open)}
         />
       )}
@@ -1170,7 +1223,7 @@ function SchemeList({ session }: { session: CheckSession }) {
 }
 
 /* ── One student's copy: camera → pages → check → review → approve ── */
-function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onApprove, onRemove }: {
+function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onApprove, onRemove, onGiveToClass, givenToClass }: {
   sheet: CheckSheet; displayName: string; blind: boolean; session: CheckSession; userId: string;
   /** while "checking": what the copy waits for (scheme / server / daily limit) */
   checkingNote: string;
@@ -1183,6 +1236,9 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   onChange: (f: Partial<CheckSheet>) => void; onCheck: () => void;
   /** student actions — the dialogs (confirm / edit) live in the class view */
   onEdit: () => void; onRecheck: () => void; onGrace: () => void; onApprove: () => void; onRemove: () => void;
+  /** Give one question to the whole class, or take it back (migration 56). Absent when the flag is off. */
+  onGiveToClass?: (qNo: string, given: boolean) => void;
+  givenToClass?: Set<string>;
 }) {
   const cam = useRef<HTMLInputElement>(null);
   const pick = useRef<HTMLInputElement>(null);
@@ -1505,7 +1561,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
               {sheetAdvice && <AdviceSummary advice={sheetAdvice} />}
               <div className="ck-panel overflow-hidden rounded-2xl">
                 {r.reliability && <div className="border-b border-gray-100 px-3 py-2.5 sm:px-6"><CopyReliabilitySummary r={r.reliability} /></div>}
-                <AiQuestionList questions={r.graded_questions || []} />
+                <AiQuestionList questions={r.graded_questions || []}
+                  onGiveToClass={onGiveToClass} givenToClass={givenToClass} />
               </div>
               {(sessionSolutions || sheetAdvice) && (
                 <AdvancedDetails questions={r.graded_questions || []} solutions={sessionSolutions} advice={sheetAdvice} />

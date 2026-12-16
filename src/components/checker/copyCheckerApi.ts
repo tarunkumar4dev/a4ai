@@ -123,6 +123,10 @@ export interface CheckSheet {
    *  model, a bad scan). The copy stays at "checked" and nothing is shown to a student or parent until
    *  a teacher approves it. Missing on rows written before 55. */
   review_blocked?: boolean | null;
+  /** Migration 56: the questions this copy had given to the whole class, with the marks the checking
+   *  originally gave so they can be restored exactly. Teacher-side only — the student's report shows no
+   *  trace. Missing on rows written before 56. */
+  leniency_audit?: { sub_id: string; original_marks: number; adjusted_marks: number; undone_at?: string }[] | null;
   advice: Record<string, unknown> | null; advice_status: AdviceStatus;
 }
 
@@ -170,6 +174,24 @@ export async function pollSheets(ids: string[], columns: string) {
 }
 
 const post = (path: string, body?: unknown) => checkerFetch(`${API}${path}`, "POST", body);
+const get = (path: string) => checkerFetch(`${API}${path}`, "GET");
+
+/** What giving one question to the whole class would change, before anything is changed (migration 56).
+ *  Counts every copy of this teacher's graded against the same paper and the same marking points —
+ *  other batches included, other teachers never. */
+export type LeniencyPlan = {
+  sub_id: string; copies: number; approved: number; links_dropped: number;
+  parents_to_resend: number; skipped_other_hash: number;
+  sessions: { session_id: string; title: string | null; copies: number; approved: number; links_dropped: number }[];
+};
+export const leniencyPlan = (sessionId: string, subId: string) =>
+  get(`/sessions/${sessionId}/leniency/${encodeURIComponent(subId)}/plan`) as Promise<{ plan: LeniencyPlan }>;
+
+/** Give the question to the class, or (undo: true) take it back. The marks the marking gave are kept in
+ *  check_sheets.leniency_audit, so undo restores them exactly. Applying twice changes nothing. */
+export const applyLeniency = (sessionId: string, subId: string, undo = false) =>
+  post(`/sessions/${sessionId}/leniency`, { sub_id: subId, undo }) as
+    Promise<{ copies_changed: number; were_approved: number; undone: boolean }>;
 
 /** Old direct calls: the browser waits for the result. Used only while the server has no migration 46. */
 const buildRubric = (sessionId: string, force = false) =>
