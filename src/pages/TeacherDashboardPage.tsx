@@ -317,7 +317,7 @@ const GlossyButton = ({
     className={`relative flex items-center justify-start gap-3 rounded-[22px] ${disabled
       ? "opacity-60 cursor-not-allowed filter grayscale"
       : ""
-      } ${primary ? `!bg-[#111111] !border-[#111111] !text-white hover:!bg-[#222222] shadow-sm !rounded-xl${small ? "" : " !h-[50px] !min-h-[50px] !py-0"}` : isStartupsStyle ? "btn-startups" : "btn-glossy-theme"
+      } ${primary ? `!bg-[#111111] !border-[#111111] !text-white hover:!bg-[#222222] shadow-sm !rounded-xl${small ? "" : " !h-[58px] !min-h-[58px] !py-0"}` : isStartupsStyle ? "btn-startups" : "btn-glossy-theme"
       } ${fullWidth ? "w-full" : "w-auto"
       } ${small
         ? "px-4 sm:px-5 py-2.5 sm:py-3 min-h-[44px] sm:min-h-[48px]"
@@ -1255,7 +1255,6 @@ export default function TeacherDashboardPage() {
                       </p>
                       <GlossyButton
                         label="Create & Check Test Paper"
-                        icon={Icons.Zap}
                         onClick={() => navigate("/dashboard/test-generator")}
                         primary
                       />

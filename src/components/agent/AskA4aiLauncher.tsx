@@ -105,10 +105,7 @@ export default function AskA4aiLauncher() {
       <LazyFloatingMic
         uid={user?.id ?? null}
         onOpen={() => { setOpen(true); setHistory(false); }}
-        /* Teacher dashboard has no bottom nav, so dock the mic to the right of the help bot
-           instead of the Institute / HOD centre-of-nav position (where it would overlap page
-           CTAs like "Create Test"). */
-        dockVariant={pathname.startsWith("/dashboard") ? "right" : "center"}
+        dockVariant="center"
       />
       <button ref={btn} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} data-testid="ask-a4ai"
         title={`Ask a4ai (${OPEN_SHORTCUT})`}

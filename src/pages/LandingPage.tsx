@@ -5,6 +5,7 @@ import Footer from "@/components/Footer";
 import Partners from "@/components/landing/Partners";
 import GooglePlayButton from "@/components/landing/GooglePlayButton";
 import { Link } from "react-router-dom";
+import { useAuth } from "@/providers/AuthProvider";
 import {
   ArrowRight,
   Check,
@@ -699,6 +700,7 @@ const FAQ = memo(function FAQ() {
 
 /** 10. Final CTA */
 const FinalCTA = memo(function FinalCTA() {
+  const { session } = useAuth();
   return (
     <section className="py-16 sm:py-20 lg:py-24 bg-[#F7F8FA] border-t border-[#E5E7EB]">
       <div className="mx-auto max-w-[800px] px-4 sm:px-6 lg:px-8 text-center">
@@ -714,11 +716,11 @@ const FinalCTA = memo(function FinalCTA() {
 
         <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 sm:gap-4 mb-6">
           <Link
-            to="/dashboard/test-generator"
+            to={session ? "/dashboard" : "/dashboard/test-generator"}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#111111] px-8 py-3.5 text-[15px] font-bold text-white hover:bg-[#222222]"
             style={{ minHeight: 48 }}
           >
-            <span>Try for FREE</span>
+            <span>{session ? "My Dashboard" : "Try for FREE"}</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
           <Link
