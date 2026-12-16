@@ -21,7 +21,7 @@ import { AiQuestionList, AdviceSummary, CopyReliabilitySummary, QuestionAdvice, 
 import {
   compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession,
   approveCheckedCopy,
-  applyLeniency, leniencyPlan, type LeniencyPlan,
+  applyLeniency, leniencyPlan, LENIENCY_ENABLED, type LeniencyPlan,
   requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
@@ -568,6 +568,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const quotaHeld = sheets.filter(s => s.status === "checking" && jobs?.copies.get(s.id)?.state === "blocked_quota").length;
   // Questions already given to the whole class, read back from the copies themselves rather than kept
   // in their own state: the ruling lives on the server, and load() after an apply is the single refresh.
+  // `leniency_audit` is simply absent from the row until migration 56 is applied, so this reads [] and
+  // the flag-off build never depends on the migration being in.
   const givenToClass = useMemo(() => new Set(
     sheets.flatMap(s => (s.leniency_audit || []).filter(e => !e.undone_at).map(e => e.sub_id))), [sheets]);
   const scored = sheets.filter(s => isChecked(s) && sheetTotal(s) != null).length;
@@ -1147,7 +1149,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           onRecheck={() => void recheckStudent(open)}
           onGrace={() => void giveGrace(open)}
           onApprove={() => void approveCopy(open)}
-          onGiveToClass={(qNo, given) => void giveQuestionToClass(qNo, given)}
+          onGiveToClass={LENIENCY_ENABLED ? ((qNo, given) => void giveQuestionToClass(qNo, given)) : undefined}
           givenToClass={givenToClass}
           onRemove={() => void removeStudent(open)}
         />
