@@ -22,6 +22,16 @@ describe("rankSheets", () => {
     expect(rows.map(r => r.tied)).toEqual([false, true, true, false, false]);
   });
 
+  it("leaves out a copy the check held back, here and so in the shared poster too", () => {
+    // The poster is built from this ranking, so a copy that may not be gradeable must not reach a parent
+    // through it either (migration 55).
+    const rows = rankSheets([
+      sheet("a", 25), sheet("b", 28, { review_blocked: true }), sheet("c", 20, { review_blocked: false }),
+    ], 30, name);
+    expect(ids(rows)).toEqual(["a", "c"]);
+    expect(rows.map(r => r.rank)).toEqual([1, 2]);
+  });
+
   it("counts grace marks, leaves out copies that are not checked, orders ties by name like before", () => {
     // an approved copy's final_marks already holds the grace marks: 25 from the AI + 2 grace = 27
     const rows = rankSheets([

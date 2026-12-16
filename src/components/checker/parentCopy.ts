@@ -3,7 +3,7 @@
 import { supabase } from "@/lib/supabaseClient";
 import { indianMobile10, waLink } from "@/lib/parentNotify";
 import { shrinkPdf, UPLOAD_LIMIT_BYTES } from "@/lib/pdfCompress";
-import { graceOf, isChecked, sheetTotal } from "./checkerExport";
+import { graceOf, isPublishable, sheetTotal } from "./checkerExport";
 import { BUCKET, countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 import { buildMarkedCopyPdf, markedCopyFileName, markedCopyPages } from "./markedCopyExport";
 
@@ -17,7 +17,7 @@ export function isTest(session: CheckSession) {
 }
 
 export function copyScore(sheet: CheckSheet, paperMax?: number): CopyScore | null {
-  if (!isChecked(sheet) || !sheet.ai_result || sheet.submission_id) return null;
+  if (!isPublishable(sheet) || !sheet.ai_result || sheet.submission_id) return null;
   const total = sheetTotal(sheet);
   const max = Number(paperMax ?? sheet.ai_result.max_marks ?? sheet.max_marks);
   if (total == null || !Number.isFinite(total) || !Number.isFinite(max) || max <= 0 || total < 0 || total > max) return null;
@@ -76,6 +76,7 @@ async function verifyRecipient(session: CheckSession, sheet: CheckSheet, phone: 
   const { data, error } = await supabase.from("check_sheets").select(`
     id, session_id, submission_id, student_id, student_name, roll_no, status, checked_at, ai_marks, final_marks, max_marks,
     ${sheet.grace_marks !== undefined ? "grace_marks," : ""}
+    ${sheet.review_blocked !== undefined ? "review_blocked," : ""}
     student:students!student_id(id,parent_phone,is_active),
     exam:check_sessions!session_id(id,title,subject,class_grade,total_marks,rubric_status,source,assignment_id,kind:rubric->>document_type)
   `).eq("id", sheet.id).eq("session_id", session.id).abortSignal(signal).maybeSingle();
@@ -83,7 +84,7 @@ async function verifyRecipient(session: CheckSession, sheet: CheckSheet, phone: 
   const current = data as unknown as (CheckSheet & { student: ParentContact | null; exam: (CheckSession & { kind?: string }) | null }) | null;
   const exam = current?.exam;
   if (!current || !exam || current.id !== sheet.id || current.session_id !== session.id || exam.id !== session.id
-    || !isChecked(current) || current.submission_id || current.student_id !== sheet.student_id
+    || !isPublishable(current) || current.submission_id || current.student_id !== sheet.student_id
     || current.student_name !== sheet.student_name || current.roll_no !== sheet.roll_no
     || current.checked_at !== sheet.checked_at || current.final_marks !== sheet.final_marks
     || current.ai_marks !== sheet.ai_marks || current.max_marks !== sheet.max_marks || graceOf(current) !== graceOf(sheet)

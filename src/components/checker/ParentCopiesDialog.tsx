@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, FileText, Loader2, MessageCircle, RefreshCw, Search, X } from "lucide-react";
 import { indianMobile10, maskParentPhone, WA_WINDOW } from "@/lib/parentNotify";
-import { isChecked } from "./checkerExport";
+import { isPublishable } from "./checkerExport";
 import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 import { copyScore, hasCopyPages, LINK_DAYS, parentContacts, prepareParentCopy, type ParentContact, type PreparedCopy } from "./parentCopy";
 
@@ -60,7 +60,7 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
   const active = useRef<Task | null>(null);
   const [progress, setProgress] = useState(() => new Set(opened));
 
-  const checked = useMemo(() => sheets.filter(s => isChecked(s) && !!s.ai_result && !s.submission_id), [sheets]);
+  const checked = useMemo(() => sheets.filter(s => isPublishable(s) && !!s.ai_result && !s.submission_id), [sheets]);
   // Advice polling can replace the sheets array without changing the student list.
   const ids = checked.flatMap(s => s.student_id ? [s.student_id] : []).join(",");
   useEffect(() => {
