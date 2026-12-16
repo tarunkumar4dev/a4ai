@@ -12,6 +12,8 @@ import { openWhatsApp as openWa } from "@/lib/whatsapp";
 import { indianMobile10, maskParentPhone, toStoredParentPhone } from "@/lib/parentNotify";
 import { HOD_ENABLED } from "@/config/features";
 import { displayBatchId, inBatch, mergeRosterRows } from "@/lib/teacherRoster";
+import TeacherStudentEditModal from "./TeacherStudentEditModal";
+import type { TeacherEditPatch } from "@/lib/teacherStudentEdit";
 import {
   Users,
   Search,
@@ -155,6 +157,18 @@ export default function TeacherStudentsTab({
   const [removingBatchId, setRemovingBatchId] = useState<string | null>(null);
   /** Not assigned anywhere yet (no teaching batch, not a proctor) → dedicated empty state. */
   const noScope = !scope.loading && !scope.isAdmin && batches.length === 0 && scope.proctorSectionIds.length === 0;
+
+  /** Every detail of a student can be edited by who may change the list of one of their batches, or by their class
+   *  teacher (teacher_edit_student, migration 56: the same rule on the server). */
+  const [editStudent, setEditStudent] = useState<StudentRecord | null>(null);
+  const canEditStudent = (s: StudentRecord) =>
+    rosterBatches.some((b) => inBatch(s, b.id)) || !!(s.section_id && scope.proctorSectionIds.includes(s.section_id));
+  /** The saved values show at once; the list is read again from the server right after. */
+  function onStudentEdited(id: string, patch: TeacherEditPatch) {
+    setStudents((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+    setSelectedStudent((prev) => (prev && prev.id === id ? { ...prev, ...patch } : prev));
+    loadData(true);
+  }
 
   /** Mirrors RLS stu_update: admin, the department's HOD, or this student's class teacher. */
   const canEditGuardian = (s: StudentRecord) =>
@@ -1566,6 +1580,14 @@ export default function TeacherStudentsTab({
               )}
 
               <div className="flex items-center gap-2">
+                {canEditStudent(selectedStudent) && (
+                  <button
+                    onClick={() => setEditStudent(selectedStudent)}
+                    className="px-4 py-2.5 rounded-xl border border-blue-200 dark:border-blue-500/30 text-blue-600 dark:text-blue-400 text-xs font-bold hover:bg-blue-50 dark:hover:bg-blue-500/10"
+                  >
+                    Edit details
+                  </button>
+                )}
                 <button
                   onClick={() => setSelectedStudent(null)}
                   className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
@@ -1583,6 +1605,14 @@ export default function TeacherStudentsTab({
             </div>
           </div>
         </div>
+      )}
+
+      {editStudent && (
+        <TeacherStudentEditModal
+          student={editStudent}
+          onSaved={(patch) => onStudentEdited(editStudent.id, patch)}
+          onClose={() => setEditStudent(null)}
+        />
       )}
 
       {/* ─── Add Student Modal ───────────────────────────────────────────── */}
