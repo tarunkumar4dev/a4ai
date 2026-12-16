@@ -59,10 +59,12 @@ export function parentMessage(session: CheckSession, sheet: CheckSheet, score: C
   const who = [line(sheet.student_name), sheet.roll_no && `Roll ${line(sheet.roll_no, 24)}`].filter(Boolean).join(" · ");
   const test = [line(session.title, 200), line(session.subject, 50), session.class_grade && `Class ${line(session.class_grade, 20)}`]
     .filter(Boolean).join(" · ");
-  const grace = graceOf(sheet);
+  // score.total already includes anything the teacher awarded on top. It is sent as one number: a parent
+  // reading "27 including 2 grace marks" learns that 2 of them were a concession, which is the teacher's
+  // business, not the message's. The breakdown stays in the teacher's view.
   return [
     "Dear Parent/Guardian,", "", `*${who}*`, test,
-    `Score *${score.total}/${score.max}* (${score.percent}%)${grace ? ` including ${grace} grace mark${grace === 1 ? "" : "s"}` : ""}`,
+    `Score *${score.total}/${score.max}* (${score.percent}%)`,
     "",
     link ? `Checked answer sheet with feedback (PDF, valid for ${LINK_DAYS} days)\n${link}\nPlease keep this link private.`
       : "The checked answer sheet with feedback is attached.",

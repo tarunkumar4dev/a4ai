@@ -15,10 +15,10 @@ import { supabase } from "@/lib/supabaseClient";
 import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
 import type { CheckSession, CheckSheet, RubricQuestion } from "./copyCheckerApi";
 import type {
-  Advice, AdviceLeaf, CopyReliability, GradedQuestion, PointGrade, Reliability, SecondCheck, Solutions, StepStatus,
+  Advice, AdviceLeaf, GradedQuestion, PointGrade, Solutions, StepStatus,
 } from "./AiGradeBreakdown";
-import { ERROR_LABEL, RELIABILITY_STYLE, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGradeBreakdown";
-import { marksText, sheetTotal } from "./checkerExport";
+import { ERROR_LABEL, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGradeBreakdown";
+import { publishedMarksText, sheetTotal } from "./checkerExport";
 import { markedCopyPages } from "./markedCopyExport";
 import { type Measure, type Slice, answerInkExtent, answerRegions, inkGridFromLuma, wrapText } from "./markedCopyLayout";
 
@@ -225,27 +225,12 @@ function trimToInk(img: HTMLImageElement, s: Slice): Slice | null {
 
 // ── Overview ──────────────────────────────────────────────────────
 
-const REL_COL: Record<Reliability["level"], { fg: string; bg: string; border: string }> = {
-  high: { fg: COL.green, bg: COL.greenBg, border: COL.greenBorder },
-  medium: { fg: COL.amber, bg: COL.amberBg, border: COL.amberBorder },
-  low: { fg: COL.red, bg: COL.redBg, border: COL.redBorder },
-};
-
-/** How far the marking can be trusted: score, how many answers are reliable, what the second examiner found. */
-function reliabilityPanel(f: Flow, r: CopyReliability | null) {
-  if (!r || r.score == null || !r.level) return;
-  const c = REL_COL[r.level];
-  f.label("How reliable is this marking", c.fg, c.bg, c.border, 3 * LH.body);
-  f.text(`Marking reliability ${r.score}/100 — ${RELIABILITY_STYLE[r.level].label.toLowerCase()}.`, { font: F.bodyB, color: c.fg });
-  f.text(`${r.questions.high} answers reliable · ${r.questions.medium} fairly reliable · ${r.questions.low} marked "check this" for the teacher.`,
-    { color: COL.fg });
-  const sc = r.second_check;
-  if (sc?.checked) {
-    f.text(`A second AI examiner independently re-marked the ${sc.checked} answer${sc.checked === 1 ? "" : "s"} most likely to be disputed: `
-      + `agreed on ${sc.agreed}${sc.disagreed ? `, differed on ${sc.disagreed} (sent to the teacher; marks not changed)` : ""}.`, { color: COL.fg });
-  }
-  f.text("Every mark is tied to a point of the marking scheme and to the student's own words, which are quoted below. "
-    + "Reliability goes down for unclear handwriting, borderline points, an estimated marking split or any automatic-check mismatch.",
+/** One line on how the paper was marked. The score behind it, how sure each answer was and what the
+ *  second examiner found are the teacher's working, not the student's: they stay in the teacher's own
+ *  view (AiGradeBreakdown) and never reach this report. A student reads their marks and why marks went;
+ *  a number saying how much to trust those marks only invites an argument about them. */
+function markingNote(f: Flow) {
+  f.text("Every mark is tied to a point of the marking scheme and to the student's own words, which are quoted below.",
     { font: F.small, lh: LH.small, color: COL.muted });
   f.y += 16;
 }
@@ -330,7 +315,7 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
   }
 
   const total = sheetTotal(sheet) ?? 0;
-  const totalStr = marksText(sheet) ?? fmt(total);
+  const totalStr = publishedMarksText(sheet) ?? fmt(total);   // one final number, never "17+2*"
   const pct = paperMax > 0 ? total / paperMax : 0;
   const scoreCol = pct >= 0.75 ? COL.green : pct >= 0.5 ? COL.amber : COL.red;
   ctx.fillStyle = COL.fg; ctx.font = `bold 88px ${SANS}`;
@@ -360,7 +345,7 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
   f.y += 124;
 
   potentialTiles(f, total, paperMax, counted, advice);
-  reliabilityPanel(f, sheet.ai_result?.reliability ?? null);
+  markingNote(f);
   sectionAnalysis(f, counted, rubricQ);
 
   if (!advice) return;
@@ -417,15 +402,14 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
 
 function summaryTable(f: Flow, counted: GradedQuestion[], advice: Advice | null) {
   const cols = { q: P, marks: P + 110, status: P + 260, note: P + 500 };
-  const withTrust = counted.some(q => q.reliability);
-  const trustR = P + CONTENT_W - 12;                        // right edge of the reliability column
-  const noteW = P + CONTENT_W - cols.note - (withTrust ? 130 : 0);
+  // The reliability column that used to sit on the right is gone: it is the teacher's working. The
+  // width it took now goes to "what went wrong", which is what the student is here to read.
+  const noteW = P + CONTENT_W - cols.note;
   const header = () => {
     f.ctx.fillStyle = COL.panel; f.ctx.fillRect(P, f.y, CONTENT_W, 44);
     f.ctx.fillStyle = COL.muted; f.ctx.font = F.label;
     f.ctx.fillText("Q", cols.q + 12, f.y + 11); f.ctx.fillText("MARKS", cols.marks, f.y + 11);
     f.ctx.fillText("RESULT", cols.status, f.y + 11); f.ctx.fillText("CONCEPT · WHAT WENT WRONG", cols.note, f.y + 11);
-    if (withTrust) { f.ctx.textAlign = "right"; f.ctx.fillText("RELIABILITY", trustR, f.y + 11); f.ctx.textAlign = "left"; }
     f.y += 54;
   };
   f.page();
@@ -447,11 +431,6 @@ function summaryTable(f: Flow, counted: GradedQuestion[], advice: Advice | null)
     f.ctx.font = F.smallB; f.ctx.fillStyle = STATUS[st].fg; f.ctx.fillText(STATUS[st].label, cols.status, f.y + 8);
     f.ctx.font = F.small; f.ctx.fillStyle = COL.muted;
     lines.forEach((l, i) => f.ctx.fillText(l, cols.note, f.y + 8 + i * LH.small));
-    if (q.reliability && !q.not_attempted) {
-      f.ctx.font = F.smallB; f.ctx.fillStyle = REL_COL[q.reliability.level].fg; f.ctx.textAlign = "right";
-      f.ctx.fillText(`${q.reliability.score}${q.reliability.level === "low" ? " · check" : ""}`, trustR, f.y + 8);
-      f.ctx.textAlign = "left";
-    }
     f.y += rowH;
     f.ctx.strokeStyle = COL.border; f.ctx.lineWidth = 1.5;
     f.ctx.beginPath(); f.ctx.moveTo(P, f.y - 4); f.ctx.lineTo(P + CONTENT_W, f.y - 4); f.ctx.stroke();
@@ -513,13 +492,6 @@ function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefi
   if (concept) cx += f.chip(cx, f.y, concept, COL.blue, COL.blueBg) + 10;
   const errs = [...new Set(leaves.map(a => a?.error_type).filter(t => t && t !== "none" && t !== "not_attempted"))];
   for (const e of errs) if (cx < P + CONTENT_W - 260) cx += f.chip(cx, f.y, ERROR_LABEL[e as keyof typeof ERROR_LABEL], COL.red, COL.redBg) + 10;
-  if (q.reliability && !q.not_attempted) {
-    const rel = q.reliability, text = `Reliability ${rel.score}`;
-    f.ctx.font = F.smallB;
-    const w = f.ctx.measureText(text).width + 28;
-    if (cx + w > P + CONTENT_W) { f.y += 50; cx = P; }
-    f.chip(P + CONTENT_W - w, f.y, text, REL_COL[rel.level].fg, REL_COL[rel.level].bg);
-  }
   f.y += 56;
 
   const mcq = !q.has_subparts && rq?.answer_type === "mcq" ? mcqOptions(rq, q) : null;
@@ -569,7 +541,6 @@ function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefi
     if (q.feedback && q.feedback !== "See sub-part feedback") f.text(q.feedback, { color: COL.muted, font: F.small, lh: LH.small });
     if (q.teacher_note?.trim()) f.text(`Teacher: ${q.teacher_note.trim()}`, { font: F.bodyB, color: COL.red });
     f.y += 12;
-    trustNote(f, q, subs);
   }
 
   // what a full-mark answer needed: the points not fully met, with the marks each would have added
@@ -743,35 +714,6 @@ function optionList(f: Flow, m: Mcq) {
     lines.forEach((l, i) => f.ctx.fillText(l, P + 56, f.y + 4 + i * LH.body));
     f.y += h + 4;
   }
-}
-
-/** Why this mark can (or can't yet) be trusted, and the second examiner's differing view, if any. */
-function trustNote(f: Flow, q: GradedQuestion, subs: { sub_id: string; max_marks: number; second_check?: SecondCheck }[]) {
-  const rel: Reliability | undefined = q.reliability;
-  const checks = (subs.length ? subs.map(s => ({ id: s.sub_id, max: s.max_marks, sc: s.second_check }))
-    : [{ id: "", max: q.max_marks, sc: q.second_check }]).filter(x => x.sc);
-  if (!rel && !checks.length) return;
-  const col = rel ? REL_COL[rel.level].fg : COL.muted;
-  if (rel) {
-    // the second examiner gets its own line below (with its marks): not repeated in the reasons
-    const why = [...rel.good, ...rel.bad].filter(w => !(checks.length && /second AI examiner/i.test(w))).join(" · ");
-    f.text(`Reliability ${rel.score}/100${why ? ` — ${why}` : ""}`, { font: F.small, lh: LH.small, color: col });
-  }
-  for (const { id, max, sc } of checks) {
-    const part = id ? `Part ${id}: a` : "A";
-    if (sc!.agree) {
-      f.text(`${part} second AI examiner marked it independently and agreed (${fmt(sc!.marks)}/${fmt(max)}).`,
-        { font: F.small, lh: LH.small, color: COL.green });
-    } else {
-      f.text(`${part} second AI examiner gave ${fmt(sc!.marks)}/${fmt(max)}. Sent to the teacher; the marks above were not changed.`,
-        { font: F.smallB, lh: LH.small, color: COL.amber });
-      for (const p of sc!.points) {
-        f.text(`${p.id}: ${VERDICT_STYLE[p.first]?.label ?? p.first} → ${VERDICT_STYLE[p.second]?.label ?? p.second}${p.reason ? ` — ${p.reason}` : ""}`,
-          { font: F.small, lh: LH.small, color: COL.muted, x: P + 36 });
-      }
-    }
-  }
-  f.y += 12;
 }
 
 /** The copy as the student handed it in, one page per sheet, so every crop above can be checked in context. */

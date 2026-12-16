@@ -10,7 +10,7 @@ export const SESSION_ERROR = "Session expired. Please log in again.";
 export const AI_BUSY_ERROR = "AI is busy, please try again in a minute.";
 const GENERIC_ERROR = "Something went wrong. Try again.";
 
-export async function checkerFetch(url: string, method: "POST" | "PATCH", body?: unknown) {
+export async function checkerFetch(url: string, method: "GET" | "POST" | "PATCH", body?: unknown) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.access_token) throw new Error(SESSION_ERROR);
   let res: Response;
@@ -18,7 +18,8 @@ export async function checkerFetch(url: string, method: "POST" | "PATCH", body?:
     res = await fetch(url, {
       method,
       headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body ?? {}),
+      // A GET may not carry one, and fetch throws rather than ignoring it.
+      ...(method === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
     });
   } catch {
     // offline, DNS, CORS block, server unreachable — the browser only says "Failed to fetch"

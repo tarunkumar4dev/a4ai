@@ -6,7 +6,7 @@ import MathText from "../MathText";
  */
 
 import React, { useState } from "react";
-import { BookOpen, Check, ChevronDown, Lightbulb, Pencil, Sparkles, X } from "lucide-react";
+import { BookOpen, Check, ChevronDown, Lightbulb, Pencil, Sparkles, Users, X } from "lucide-react";
 
 export type Verdict = "full" | "mostly" | "partial" | "none";
 
@@ -197,10 +197,19 @@ export function feedbackFromAi(r: AiResult): string {
 }
 
 /** onOverride: when given, each question gets a ✎ to change its marks (Check Copies only). */
-export function AiQuestionList({ questions, onOverride }: { questions: GradedQuestion[]; onOverride?: OverrideFn }) {
+export function AiQuestionList({ questions, onOverride, onGiveToClass, givenToClass }: {
+  questions: GradedQuestion[]; onOverride?: OverrideFn;
+  /** Give this question to the whole class (migration 56). Teacher-only; absent when the flag is off. */
+  onGiveToClass?: (qNo: string, given: boolean) => void;
+  /** Questions already given to the class, so the row shows it and offers to take it back. */
+  givenToClass?: Set<string>;
+}) {
   return (
     <div className="divide-y divide-gray-100 dark:divide-gray-800">
-      {questions.map((q, i) => <QuestionRow key={i} q={q} onOverride={onOverride} />)}
+      {questions.map((q, i) => (
+        <QuestionRow key={i} q={q} onOverride={onOverride} onGiveToClass={onGiveToClass}
+          given={!!givenToClass?.has(q.q_no)} />
+      ))}
     </div>
   );
 }
@@ -209,7 +218,10 @@ export function AiQuestionList({ questions, onOverride }: { questions: GradedQue
 // QUESTION ROW
 // ═══════════════════════════════════════════════════════════════════════
 
-export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?: OverrideFn }) {
+export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
+  q: GradedQuestion; onOverride?: OverrideFn;
+  onGiveToClass?: (qNo: string, given: boolean) => void; given?: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -270,6 +282,22 @@ export function QuestionRow({ q, onOverride }: { q: GradedQuestion; onOverride?:
         {overridden && (
           <span className="text-[10px] font-bold text-blue-700 bg-blue-50 dark:bg-blue-900/40 dark:text-blue-300 rounded px-1.5 py-0.5 shrink-0"
             title={q.teacher_note || "Changed by teacher"}>edited · AI {q.marks_awarded}</span>
+        )}
+        {given && (
+          // Teacher-side only. The student's report carries no trace that this question was given.
+          <span title="Everyone who attempted this question has full marks"
+            className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+            class
+          </span>
+        )}
+        {onGiveToClass && !editing && (
+          <button onClick={e => { e.stopPropagation(); onGiveToClass(q.q_no, given); }}
+            title={given ? `Take Q${q.q_no} back from the class` : `Give everyone full marks on Q${q.q_no}`}
+            aria-label={given ? `Take question ${q.q_no} back from the class`
+              : `Give everyone full marks on question ${q.q_no}`}
+            className="ck-focus -my-1 h-9 w-9 shrink-0 rounded-full text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-900">
+            <Users size={14} />
+          </button>
         )}
         {onOverride && !editing && (
           <button onClick={startEdit} title="Change marks" aria-label={`Change marks for Q${q.q_no}`}
