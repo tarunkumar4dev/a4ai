@@ -45,6 +45,8 @@ export interface SubpartGrade {
   review_reasons?: string[];
   counted?: boolean;
   or_group?: string | null;
+  deduction_reason?: string;
+  deduction_reason_missing?: boolean;
   reliability?: Reliability;
   second_check?: SecondCheck;
 }
@@ -67,6 +69,10 @@ export interface GradedQuestion {
   review_reasons?: string[];
   counted?: boolean;
   or_group?: string | null;
+  /** Why this answer lost marks, built by the server from its own marking points (never by the model
+   *  alone), with deduction_reason_missing set when it could only count the points that were missed. */
+  deduction_reason?: string;
+  deduction_reason_missing?: boolean;
   scheme_source?: "key" | "estimated" | "adjusted";
   /** Set when the teacher changed this question's marks (marks_awarded stays the AI's). */
   teacher_marks?: number | null;

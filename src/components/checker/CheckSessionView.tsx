@@ -501,8 +501,10 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
         });
         patchSheet(s.id, { advice: parts.advice, advice_status: parts.advice_status });
         setSession(prev => prev && { ...prev, solutions: parts.solutions, solutions_status: parts.solutions_status });
+        // The session's copies travel with the report: the class average is computed from them, and
+        // shown only once there are enough of them to mean anything (reportSummary.MIN_CLASS_COPIES).
         await downloadAdvancedReport(session, s, (parts.solutions as unknown as Solutions | null) ?? null,
-          (parts.advice as unknown as Advice | null) ?? null, { urls: {}, blind });
+          (parts.advice as unknown as Advice | null) ?? null, { urls: {}, blind, classSheets: sheets });
       } else {
         await downloadMarkedCopy(session, s, { urls: {}, blind });
       }
@@ -1151,6 +1153,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           onApprove={() => void approveCopy(open)}
           onGiveToClass={LENIENCY_ENABLED ? ((qNo, given) => void giveQuestionToClass(qNo, given)) : undefined}
           givenToClass={givenToClass}
+          classSheets={sheets}
           onRemove={() => void removeStudent(open)}
         />
       )}
@@ -1225,7 +1228,7 @@ function SchemeList({ session }: { session: CheckSession }) {
 }
 
 /* ── One student's copy: camera → pages → check → review → approve ── */
-function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onApprove, onRemove, onGiveToClass, givenToClass }: {
+function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onApprove, onRemove, onGiveToClass, givenToClass, classSheets }: {
   sheet: CheckSheet; displayName: string; blind: boolean; session: CheckSession; userId: string;
   /** while "checking": what the copy waits for (scheme / server / daily limit) */
   checkingNote: string;
@@ -1241,6 +1244,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   /** Give one question to the whole class, or take it back (migration 56). Absent when the flag is off. */
   onGiveToClass?: (qNo: string, given: boolean) => void;
   givenToClass?: Set<string>;
+  /** The session's copies, for the report's class average. */
+  classSheets?: CheckSheet[];
 }) {
   const cam = useRef<HTMLInputElement>(null);
   const pick = useRef<HTMLInputElement>(null);
@@ -1271,7 +1276,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
         });
         onChange({ advice: parts.advice, advice_status: parts.advice_status });
         await downloadAdvancedReport(session, sheet, (parts.solutions as unknown as Solutions | null) ?? null,
-          (parts.advice as unknown as Advice | null) ?? null, { urls, blind });
+          (parts.advice as unknown as Advice | null) ?? null, { urls, blind, classSheets });
       } else {
         await downloadMarkedCopy(session, sheet, { urls, blind });
       }

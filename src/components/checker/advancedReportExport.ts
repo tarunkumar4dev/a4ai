@@ -19,8 +19,15 @@ import type {
 } from "./AiGradeBreakdown";
 import { ERROR_LABEL, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGradeBreakdown";
 import { publishedMarksText, sheetTotal } from "./checkerExport";
+import { drawOval, variantFor } from "./reportOval";
+import { safeList, safeText } from "./reportLanguage";
+import { classAverage, observations, topicsToFocus, type ClassAverage } from "./reportSummary";
 import { markedCopyPages } from "./markedCopyExport";
 import { type Measure, type Slice, answerInkExtent, answerRegions, inkGridFromLuma, wrapText } from "./markedCopyLayout";
+
+/** The hand-drawn ring round the total. A constant, not an env flag: it is a drawing choice, and
+ *  turning it off is a one-line revert rather than a deploy setting. */
+const REPORT_OVAL = true;
 
 const W = 1240, H = 1754;             // A4 at 150 dpi
 const P = 60;                          // side padding
@@ -321,8 +328,16 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
   ctx.fillStyle = COL.fg; ctx.font = `bold 88px ${SANS}`;
   ctx.fillText(totalStr, P, f.y);
   const tw = ctx.measureText(totalStr).width;
+  // The teacher's ring round the total. It overhangs the number the way a drawn one does, so the
+  // "/ N marks" beside it is pushed clear by the same padding; on the left the page margin (P) is twice
+  // the overhang, so the ring never reaches the paper's edge.
+  const ovalPad = REPORT_OVAL ? 26 : 0;
+  if (REPORT_OVAL) {
+    drawOval(ctx, { x: P - ovalPad, y: f.y - 16, w: tw + 2 * ovalPad, h: 104 },
+             variantFor(sheet.id, sheet.session_id));
+  }
   ctx.fillStyle = COL.faint; ctx.font = `600 44px ${SANS}`;
-  ctx.fillText(` / ${fmt(paperMax)} marks`, P + tw, f.y + 38);
+  ctx.fillText(` / ${fmt(paperMax)} marks`, P + tw + ovalPad, f.y + 38);
   ctx.textAlign = "right"; ctx.font = `bold 44px ${SANS}`; ctx.fillStyle = scoreCol;
   ctx.fillText(`${Math.round(pct * 100)}%`, P + CONTENT_W, f.y + 38);
   ctx.textAlign = "left";
@@ -378,24 +393,64 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
     f.y += 16;
   }
 
-  if (advice.strengths?.length) {
+  const strengths = safeList(advice.strengths);
+  if (strengths.length) {
     f.label("Strengths", COL.green, COL.greenBg, COL.greenBorder);
-    for (const s of advice.strengths) f.text(s, { prefix: { text: "✓", color: COL.green } });
+    for (const s of strengths) f.text(s, { prefix: { text: "✓", color: COL.green } });
     f.y += 16;
   }
-  if (advice.focus?.length) {
+  const focus = safeList(advice.focus);
+  if (focus.length) {
     f.label("Focus areas", COL.amber, COL.amberBg, COL.amberBorder);
-    for (const s of advice.focus) f.text(s, { prefix: { text: "→", color: COL.amber } });
+    for (const s of focus) f.text(s, { prefix: { text: "→", color: COL.amber } });
     f.y += 16;
   }
   if (advice.study_plan?.length) {
     f.label("Study plan for next week", COL.violet, COL.violetBg, COL.violetBorder, 3 * LH.body);
     advice.study_plan.forEach((p, i) => {
-      f.text(p.task, { font: F.bodyB, prefix: { text: `${i + 1}.`, color: COL.violet } });
-      if (p.why) f.text(p.why, { font: F.small, lh: LH.small, color: COL.muted, x: P + 36 });
+      f.text(safeText(p.task), { font: F.bodyB, prefix: { text: `${i + 1}.`, color: COL.violet } });
+      const why = safeText(p.why);
+      if (why) f.text(why, { font: F.small, lh: LH.small, color: COL.muted, x: P + 36 });
       f.y += 8;
     });
   }
+}
+
+/** How the class did, and two or three things that actually happened on this paper.
+ *
+ *  Every number is arithmetic over the stored marks. The class average appears only once the session has
+ *  enough graded copies to mean anything, and says how many it is drawn from, because "class average
+ *  48%" with no denominator is a figure a parent cannot judge. */
+function howItWent(f: Flow, counted: GradedQuestion[], total: number, paperMax: number,
+                   cls: ClassAverage | null) {
+  const pct = paperMax > 0 ? Math.round((total / paperMax) * 1000) / 10 : 0;
+  f.label("How this paper went", COL.blue, COL.blueBg, COL.blueBorder, 3 * LH.body);
+  f.text(`${fmt(total)} out of ${fmt(paperMax)} — ${pct}%.`, { font: F.bodyB });
+  if (cls) {
+    const d = Math.round((pct - cls.avgPct) * 10) / 10;
+    const how = d > 0 ? `${d} above` : d < 0 ? `${Math.abs(d)} below` : "level with";
+    f.text(`Class average ${cls.avgPct}% across ${cls.copies} checked copies — this paper is ${how} it.`,
+      { color: COL.fg });
+  }
+  const obs = observations(counted);
+  for (const o of obs) f.text(`${o.ref}: ${o.note}`, { prefix: { text: "•", color: COL.blue } });
+  f.y += 16;
+}
+
+/** Topics to focus on — the concepts the marks actually went on, biggest first.
+ *
+ *  Omitted entirely when nothing qualifies: an empty card telling a student to "keep practising" is
+ *  worse than no card. Concept names come from the advice already generated for this copy, so this
+ *  section adds no model call and no cost. */
+function topicsCard(f: Flow, counted: GradedQuestion[], advice: Advice | null) {
+  const topics = topicsToFocus(counted, advice);
+  if (!topics.length) return;
+  f.label("Topics to focus on", COL.red, COL.redBg, COL.redBorder, 3 * LH.body);
+  for (const t of topics) {
+    f.text(`${t.concept} — ${fmt(t.marksLost)} ${t.marksLost === 1 ? "mark" : "marks"} (${t.refs.join(", ")})`,
+      { font: F.bodyB, prefix: { text: "!", color: COL.red } });
+  }
+  f.y += 16;
 }
 
 // ── Question summary table ───────────────────────────────────────
@@ -464,7 +519,8 @@ function points(f: Flow, pts: PointGrade[]) {
     const sub = { font: F.small, lh: LH.small, x: P + 36 };
     if (p.expected && p.expected !== p.text) f.text(`Expected: ${p.expected}`, { ...sub, color: COL.muted });
     if (p.evidence) f.text(`Student wrote: ${p.evidence}`, { ...sub, color: COL.fg });
-    if (lost && p.reason) f.text(`Why marks were cut: ${p.reason}`, { ...sub, color: COL.red });
+    const why = safeText(p.reason);
+    if (lost && why) f.text(`Why marks were cut: ${why}`, { ...sub, color: COL.red });
     f.y += 10;
   }
 }
@@ -538,7 +594,10 @@ function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefi
     } else if (q.points?.length) {
       points(f, q.points);
     }
-    if (q.feedback && q.feedback !== "See sub-part feedback") f.text(q.feedback, { color: COL.muted, font: F.small, lh: LH.small });
+    // Scrubbed as it is drawn, not in the database: a report stored before the backend guard existed
+    // keeps its wording on disk (that is what the marking said) but must not print it now.
+    const feedback = safeText(q.feedback);
+    if (feedback && feedback !== "See sub-part feedback") f.text(feedback, { color: COL.muted, font: F.small, lh: LH.small });
     if (q.teacher_note?.trim()) f.text(`Teacher: ${q.teacher_note.trim()}`, { font: F.bodyB, color: COL.red });
     f.y += 12;
   }
@@ -565,7 +624,8 @@ function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefi
       if (withSteps.length > 1 || keys.length > 1) f.text(`Part ${k}`, { font: F.bodyB });
       for (const s of a!.steps!) {
         f.text(`${s.step} — ${STEP_LABEL[s.status]}`, { font: F.bodyB, color: COL.fg, prefix: { text: STEP_ICON[s.status], color: STEP_COL[s.status] } });
-        if (s.note) f.text(s.note, { font: F.small, lh: LH.small, color: COL.muted, x: P + 36 });
+        const stepNote = safeText(s.note);
+        if (stepNote) f.text(stepNote, { font: F.small, lh: LH.small, color: COL.muted, x: P + 36 });
         f.y += 6;
       }
     }
@@ -585,8 +645,8 @@ function questionSection(f: Flow, q: GradedQuestion, rq: RubricQuestion | undefi
   }
 
   // how to improve
-  const fixes = leaves.flatMap(a => a?.fixes || []);
-  const enc = leaves.map(a => a?.encouragement).filter((s): s is string => !!s);
+  const fixes = safeList(leaves.flatMap(a => a?.fixes || []));
+  const enc = safeList(leaves.map(a => a?.encouragement));
   if (fixes.length || enc.length) {
     f.label("How to improve", COL.amber, COL.amberBg, COL.amberBorder);
     for (const x of fixes) f.text(x, { prefix: { text: "→", color: COL.amber } });
@@ -761,7 +821,9 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 export async function buildAdvancedReportPdf(
   session: CheckSession, sheet: CheckSheet,
   solutions: Solutions | null, advice: Advice | null,
-  opts: { urls: Record<string, string>; blind: boolean },
+  opts: { urls: Record<string, string>; blind: boolean;
+          /** The session's other copies, for the class average. Omitted = no average shown. */
+          classSheets?: CheckSheet[] },
 ): Promise<Blob> {
   const r = sheet.ai_result;
   if (!r) throw new Error("This copy has not been checked yet.");
@@ -783,6 +845,8 @@ export async function buildAdvancedReportPdf(
 
   const f = new Flow();
   overview(f, session, sheet, counted, paperMax, advice, opts.blind, rubricQ);
+  howItWent(f, counted, sheetTotal(sheet) ?? 0, paperMax, classAverage(opts.classSheets || [], paperMax));
+  topicsCard(f, counted, advice);
   summaryTable(f, counted, advice);
   all.forEach((q, i) => {
     if (q.counted === false) return;
@@ -810,7 +874,9 @@ export function advancedReportFileName(session: CheckSession, sheet: CheckSheet,
 export async function downloadAdvancedReport(
   session: CheckSession, sheet: CheckSheet,
   solutions: Solutions | null, advice: Advice | null,
-  opts: { urls: Record<string, string>; blind: boolean },
+  opts: { urls: Record<string, string>; blind: boolean;
+          /** The session's other copies, for the class average. Omitted = no average shown. */
+          classSheets?: CheckSheet[] },
 ): Promise<void> {
   const blob = await buildAdvancedReportPdf(session, sheet, solutions, advice, opts);
   const { data: auth } = await supabase.auth.getSession();
