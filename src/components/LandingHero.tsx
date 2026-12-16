@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { ArrowRight, Check } from "lucide-react";
 import FeatureShowcase from "@/components/landing/FeatureShowcase";
 import GooglePlayButton from "@/components/landing/GooglePlayButton";
+import { useAuth } from "@/providers/AuthProvider";
 
 const CAPABILITY_CHIPS = [
   "NCERT Question Bank",
@@ -15,6 +16,7 @@ const CAPABILITY_CHIPS = [
 ];
 
 export default function LandingHero() {
+  const { session } = useAuth();
   return (
     <section className="relative bg-white w-full pt-[88px] sm:pt-24 lg:pt-[104px] pb-12 sm:pb-16 lg:pb-20">
       <div className="mx-auto w-full max-w-[1360px] px-4 sm:px-6 lg:px-8">
@@ -41,10 +43,10 @@ export default function LandingHero() {
 
             <div className="flex flex-col min-[420px]:flex-row flex-wrap items-stretch min-[420px]:items-center gap-3 sm:gap-4">
               <Link
-                to="/dashboard/test-generator"
+                to={session ? "/dashboard" : "/dashboard/test-generator"}
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#111111] px-7 min-h-[50px] text-[15px] font-bold text-white hover:bg-[#222222] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F95D6A] focus-visible:ring-offset-2"
               >
-                Try for FREE
+                {session ? "My Dashboard" : "Try for FREE"}
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
               <Link
