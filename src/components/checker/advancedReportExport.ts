@@ -26,6 +26,7 @@ import { markedCopyPages } from "./markedCopyExport";
 import { type Measure, type Slice, answerInkExtent, answerRegions, inkGridFromLuma, wrapText } from "./markedCopyLayout";
 
 const W = 1240, H = 1754;             // A4 at 150 dpi
+const PAGE_QUALITY = 0.88;
 const P = 60;                          // side padding
 const TOP = 64;                        // first line of every page
 const BOTTOM = H - 84;                 // footer below this
@@ -88,22 +89,49 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
 
 // ── Flow: writes top to bottom and opens a new page whenever the next thing doesn't fit ──
 
+/** One finished page. `evidence` marks a page that shows the student's own writing (an answer crop or a
+ *  submitted page), which is what has to stay readable when a heavy report is made to fit (reportSize.ts). */
+export type ReportPage = { jpeg: string; evidence: boolean };
+
+/** Only the page being written has a canvas. An A4 canvas at 150 dpi is 8 MB of pixels, and keeping all of
+ *  them until the end cost 720 MB on a 64-page report; a finished page is now a JPEG string and its canvas is
+ *  released before the next one is drawn on. */
 class Flow {
-  pages: HTMLCanvasElement[] = [];
+  private done: ReportPage[] = [];
+  private canvas: HTMLCanvasElement | null = null;
   ctx!: Ctx;
   y = TOP;
+  evidence = false;
   readonly measure: Measure = (t, f) => { this.ctx.font = f; return this.ctx.measureText(t).width; };
 
-  constructor() { this.page(); }
+  constructor(private readonly footerLeft: string) { this.page(); }
 
   page() {
+    this.seal();
     const c = document.createElement("canvas");
     c.width = W; c.height = H;
+    this.canvas = c;
     this.ctx = c.getContext("2d")!;
     this.ctx.fillStyle = COL.bg; this.ctx.fillRect(0, 0, W, H);
     this.ctx.textBaseline = "top"; this.ctx.textAlign = "left";
-    this.pages.push(c);
     this.y = TOP;
+  }
+
+  /** Footer, encode, release. */
+  private seal() {
+    const c = this.canvas;
+    if (!c) return;
+    footer(this.ctx, this.footerLeft);
+    this.done.push({ jpeg: c.toDataURL("image/jpeg", PAGE_QUALITY), evidence: this.evidence });
+    c.width = c.height = 0;
+    this.canvas = null;
+    this.evidence = false;
+  }
+
+  /** Every page, the last one included. The Flow cannot be written to afterwards. */
+  finish(): ReportPage[] {
+    this.seal();
+    return this.done;
   }
   get room() { return BOTTOM - this.y; }
   get atTop() { return this.y <= TOP + 1; }
@@ -179,6 +207,7 @@ class Flow {
     }
     const w = Math.round(img.naturalWidth * scale);
     const x = P + Math.round((CONTENT_W - w) / 2);
+    this.evidence = true;
     this.ctx.drawImage(img, 0, sy, img.naturalWidth, sh, x, this.y, w, h);
     this.ctx.strokeStyle = "#D1D5DB"; this.ctx.lineWidth = 2;
     this.ctx.strokeRect(x, this.y, w, h);
@@ -789,22 +818,31 @@ function appendix(f: Flow, images: Map<number, HTMLImageElement>, count: number)
     const scale = Math.min(CONTENT_W / img.naturalWidth, (BOTTOM - f.y) / img.naturalHeight);
     const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
     const x = P + Math.round((CONTENT_W - w) / 2);
+    f.evidence = true;
     f.ctx.drawImage(img, x, f.y, w, h);
     f.ctx.strokeStyle = "#D5D9DF"; f.ctx.lineWidth = 2; f.ctx.strokeRect(x, f.y, w, h);
     f.y += h;
   }
 }
 
-function footers(pages: HTMLCanvasElement[], left: string) {
-  pages.forEach((c, i) => {
-    const ctx = c.getContext("2d")!;
-    ctx.strokeStyle = COL.border; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(P, H - 64); ctx.lineTo(W - P, H - 64); ctx.stroke();
-    ctx.font = `20px ${SANS}`; ctx.fillStyle = COL.faint; ctx.textBaseline = "top";
-    ctx.textAlign = "left"; ctx.fillText(left, P, H - 50, CONTENT_W - 200);
-    ctx.textAlign = "right"; ctx.fillText(`Page ${i + 1} of ${pages.length}`, W - P, H - 50);
-    ctx.textAlign = "left";
-  });
+/** The rule and the report's name at the foot of a page. "Page i of N" is added to the PDF afterwards
+ *  (stampPageNumbers): N is not known until the last page is finished, and by then the canvases are gone. */
+function footer(ctx: Ctx, left: string) {
+  ctx.strokeStyle = COL.border; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(P, H - 64); ctx.lineTo(W - P, H - 64); ctx.stroke();
+  ctx.font = `20px ${SANS}`; ctx.fillStyle = COL.faint; ctx.textBaseline = "top";
+  ctx.textAlign = "left"; ctx.fillText(left, P, H - 50, CONTENT_W - 200);
+}
+
+/** Same place, size and colour as the rest of the footer: 20 px on a 150 dpi page is 9.6 pt. */
+function stampPageNumbers(pdf: import("jspdf").jsPDF, pages: number) {
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(9.6);
+  pdf.setTextColor(154, 161, 172);
+  for (let i = 1; i <= pages; i++) {
+    pdf.setPage(i);
+    pdf.text(`Page ${i} of ${pages}`, ((W - P) * 210) / W, ((H - 50) * 297) / H, { align: "right", baseline: "top" });
+  }
 }
 
 // ── Main builder ──────────────────────────────────────────────────
@@ -844,7 +882,7 @@ export async function buildAdvancedReportPdf(
   const regions = answerRegions(all, pagePaths.length);
   const rubricQ = new Map((session.rubric?.questions || []).map(q => [q.q_no, q] as const));
 
-  const f = new Flow();
+  const f = new Flow([session.title, opts.blind ? null : sheet.student_name].filter(Boolean).join(" · "));
   overview(f, session, sheet, counted, paperMax, advice, opts.blind, rubricQ);
   howItWent(f, counted, sheetTotal(sheet) ?? 0, paperMax, classAverage(opts.classSheets || [], paperMax));
   topicsCard(f, counted, advice);
@@ -854,15 +892,14 @@ export async function buildAdvancedReportPdf(
     questionSection(f, q, rubricQ.get(q.q_no), regions[i], images, solutions, advice);
   });
   appendix(f, images, pagePaths.length);
-  footers(f.pages, [session.title, opts.blind ? null : sheet.student_name].filter(Boolean).join(" · "));
+  const pages = f.finish();
 
-  let pdf: InstanceType<typeof jsPDF> | null = null;
-  for (const c of f.pages) {
-    if (!pdf) pdf = new jsPDF({ orientation: "p", unit: "mm", format: "a4" });
-    else pdf.addPage("a4", "p");
-    pdf.addImage(c.toDataURL("image/jpeg", 0.88), "JPEG", 0, 0, 210, 297);
-  }
-  if (!pdf) throw new Error("No pages generated.");
+  const pdf = new jsPDF({ orientation: "p", unit: "mm", format: "a4" });
+  pages.forEach((page, i) => {
+    if (i) pdf.addPage("a4", "p");
+    pdf.addImage(page.jpeg, "JPEG", 0, 0, 210, 297);
+  });
+  stampPageNumbers(pdf, pages.length);
   return pdf.output("blob");
 }
 
