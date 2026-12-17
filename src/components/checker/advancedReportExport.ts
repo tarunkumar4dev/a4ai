@@ -19,15 +19,11 @@ import type {
 } from "./AiGradeBreakdown";
 import { ERROR_LABEL, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGradeBreakdown";
 import { publishedMarksText, sheetTotal } from "./checkerExport";
-import { drawOval, variantFor } from "./reportOval";
+import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import { safeList, safeText } from "./reportLanguage";
 import { classAverage, observations, topicsToFocus, type ClassAverage } from "./reportSummary";
 import { markedCopyPages } from "./markedCopyExport";
 import { type Measure, type Slice, answerInkExtent, answerRegions, inkGridFromLuma, wrapText } from "./markedCopyLayout";
-
-/** The hand-drawn ring round the total. A constant, not an env flag: it is a drawing choice, and
- *  turning it off is a one-line revert rather than a deploy setting. */
-const REPORT_OVAL = true;
 
 const W = 1240, H = 1754;             // A4 at 150 dpi
 const P = 60;                          // side padding
@@ -321,27 +317,32 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
     f.y += 52;
   }
 
+  if (REPORT_OVAL) f.y += 26;
   const total = sheetTotal(sheet) ?? 0;
   const totalStr = publishedMarksText(sheet) ?? fmt(total);   // one final number, never "17+2*"
   const pct = paperMax > 0 ? total / paperMax : 0;
   const scoreCol = pct >= 0.75 ? COL.green : pct >= 0.5 ? COL.amber : COL.red;
-  ctx.fillStyle = COL.fg; ctx.font = `bold 88px ${SANS}`;
-  ctx.fillText(totalStr, P, f.y);
+  ctx.font = `bold 88px ${SANS}`;
   const tw = ctx.measureText(totalStr).width;
-  // The teacher's ring round the total. It overhangs the number the way a drawn one does, so the
-  // "/ N marks" beside it is pushed clear by the same padding; on the left the page margin (P) is twice
-  // the overhang, so the ring never reaches the paper's edge.
-  const ovalPad = REPORT_OVAL ? 26 : 0;
-  if (REPORT_OVAL) {
-    drawOval(ctx, { x: P - ovalPad, y: f.y - 16, w: tw + 2 * ovalPad, h: 104 },
+  // The teacher's ring round the total. It is clearly bigger than the number — about twice the height of the
+  // digits, with a gap at each end — so the number is set in from the margin by what the ring overhangs,
+  // keeping the ring a full 16px inside the page margin (44px from the paper's edge) instead of on it.
+  const ring = REPORT_OVAL ? ringSize(tw, 88) : null;
+  const textX = ring ? P + ring.padX - 16 : P;
+  if (ring) {
+    // room above it for the student's name and below it for the progress bar, which the old, snugger
+    // ring did not need
+    drawOval(ctx, { x: textX - ring.padX, y: f.y - ring.padY + 4, w: ring.w, h: ring.h },
              variantFor(sheet.id, sheet.session_id));
   }
+  ctx.fillStyle = COL.fg; ctx.font = `bold 88px ${SANS}`;
+  ctx.fillText(totalStr, textX, f.y);
   ctx.fillStyle = COL.faint; ctx.font = `600 44px ${SANS}`;
-  ctx.fillText(` / ${fmt(paperMax)} marks`, P + tw + ovalPad, f.y + 38);
+  ctx.fillText(` / ${fmt(paperMax)} marks`, textX + tw + (ring ? ring.padX + 10 : 0), f.y + 38);
   ctx.textAlign = "right"; ctx.font = `bold 44px ${SANS}`; ctx.fillStyle = scoreCol;
   ctx.fillText(`${Math.round(pct * 100)}%`, P + CONTENT_W, f.y + 38);
   ctx.textAlign = "left";
-  f.y += 112;
+  f.y += 112 + (ring ? 26 : 0);
   roundRect(ctx, P, f.y, CONTENT_W, 16, 8, BAR.track);
   if (pct > 0) roundRect(ctx, P, f.y, Math.max(16, CONTENT_W * Math.min(1, pct)), 16, 8, barTint(scoreCol));
   f.y += 44;

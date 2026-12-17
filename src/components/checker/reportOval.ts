@@ -8,7 +8,24 @@
 // Which ring a copy gets is fixed by its id, so the same report downloaded twice is identical, while a
 // stack of copies from one batch is not four of the same ring in a row.
 
+/** The off switch. A drawing choice rather than an env flag, so turning it off is a one-line revert and
+ *  not a deploy setting. Off puts every export back exactly as it was: the report's plain total, and the
+ *  marked copy's double underline. */
+export const REPORT_OVAL = true;
+
 export const OVAL_VARIANTS = 4;
+
+/** How far the ring stands off the number, as a share of the number's font size. A teacher's circle is
+ *  not snug: it is clearly bigger than what it rings, roughly twice the height of the digits and with a
+ *  comfortable gap at each end. Both exports size their ring with this, so they read as the same hand. */
+export const RING_PAD_X = 0.85;
+export const RING_PAD_Y = 0.42;
+
+/** The box a ring needs round text `textW` wide set at `fontPx`. */
+export function ringSize(textW: number, fontPx: number) {
+  const padX = fontPx * RING_PAD_X, padY = fontPx * RING_PAD_Y;
+  return { w: textW + 2 * padX, h: fontPx + 2 * padY, padX, padY };
+}
 
 /** Points on the unit box (0..1), in pen order. The last few pass the first again: the overshoot. */
 const RINGS: [number, number][][] = [
