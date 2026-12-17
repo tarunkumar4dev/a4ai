@@ -71,7 +71,7 @@ export default function Navbar() {
 
   const handleSignOut = useCallback(async () => {
     try {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: "local" });
     } finally {
       setProfileOpen(false);
       setMobileMenuOpen(false);

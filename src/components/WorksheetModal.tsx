@@ -144,12 +144,14 @@ const WorksheetModal: React.FC<WorksheetModalProps> = ({
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const teacherId = sessionData?.session?.user?.id;
+      const accessToken = sessionData?.session?.access_token;
+      if (!teacherId || !accessToken) { setError('Please login first'); setStep('form'); return; }
 
       const logoB64 = await getLogoBase64();
 
       const res = await fetch(`${API_URL}/modules/${moduleId}/download-worksheet`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
         body: JSON.stringify({
           teacher_id: teacherId,
           worksheet_data: worksheetData,

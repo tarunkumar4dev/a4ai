@@ -1,5 +1,5 @@
 // fetch with a timeout, the caller's AbortSignal and errors sorted into kinds a page can explain.
-export type NetErrorKind = "timeout" | "offline" | "auth" | "notfound" | "server";
+export type NetErrorKind = "timeout" | "offline" | "auth" | "forbidden" | "notfound" | "server";
 
 export class NetError extends Error {
   kind: NetErrorKind;
@@ -16,6 +16,7 @@ export const NET_ERROR_TEXT: Record<NetErrorKind, string> = {
   timeout: "This is taking too long. Check your internet and try again.",
   offline: "You seem to be offline. Check your internet and try again.",
   auth: "Your session has expired. Please sign in again.",
+  forbidden: "You don't have permission to access this.",
   notfound: "We couldn't find that.",
   server: "Something went wrong. Please try again.",
 };
@@ -31,7 +32,14 @@ export async function getJson<T>(url: string, signal?: AbortSignal, timeoutMs = 
   try {
     const res = await fetch(url, { signal: ctl.signal, headers });
     if (!res.ok) {
-      const kind: NetErrorKind = res.status === 401 || res.status === 403 ? "auth" : res.status === 404 ? "notfound" : "server";
+      const kind: NetErrorKind =
+        res.status === 401
+          ? "auth"
+          : res.status === 403
+            ? "forbidden"
+            : res.status === 404
+              ? "notfound"
+              : "server";
       throw new NetError(kind, NET_ERROR_TEXT[kind], res.status);
     }
     return (await res.json()) as T;

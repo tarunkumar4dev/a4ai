@@ -494,7 +494,7 @@ export default function HODDashboardPage() {
   useEffect(() => { if (activeTab === "attendance" && attView === "month") loadMonthly(); }, [activeTab, attView, loadMonthly]);
 
   // ---------------- ACTIONS ----------------
-  const handleSignOut = async () => { await supabase.auth.signOut(); navigate("/login"); };
+  const handleSignOut = async () => { await supabase.auth.signOut({ scope: "local" }); navigate("/login"); };
   const goHome = () => navigate("/");
 
   const copyCode = async (code: string | null | undefined, key: string) => {

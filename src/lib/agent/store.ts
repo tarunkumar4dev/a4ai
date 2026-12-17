@@ -94,6 +94,9 @@ class AgentStore {
   private ctrl: AbortController | null = null;
   private loadCtrl: AbortController | null = null;
   private authHooked = false;
+  private authUnsub: (() => void) | null = null;
+  private focusHandler: (() => void) | null = null;
+  private mountCount = 0;
   private qc: QueryClient | null = null;
   private queue: { ev: AgentEvent; key: string }[] = [];
   private flushScheduled = false;
@@ -141,7 +144,8 @@ class AgentStore {
     if (this.authHooked) return;
     this.authHooked = true;
     void import("@/lib/supabaseClient").then(({ supabase }) => {
-      supabase.auth.onAuthStateChange((event, session) => {
+      if (!this.authHooked) return;
+      const sub = supabase.auth.onAuthStateChange((event, session) => {
         if ((event === "SIGNED_IN" || event === "TOKEN_REFRESHED") && session) {
           if (this.state.authExpired) this.set({ authExpired: false });
           return;
@@ -153,14 +157,36 @@ class AgentStore {
         this.stopMeta();
         this.set({ uid: null, chat: initialChatState, meta: null, metaStatus: "idle", activeKey: newKey(), load: "idle", loadNote: null, draft: null, authExpired: false });
       });
+      this.authUnsub = sub?.data?.subscription ? () => sub.data.subscription.unsubscribe() : null;
       // "Sign in again" happens in another tab: re-check the session when this tab gets focus back
       if (typeof window !== "undefined") {
-        window.addEventListener("focus", () => {
+        this.focusHandler = () => {
           if (!this.state.authExpired) return;
           void supabase.auth.getSession().then(({ data }) => { if (data.session) this.set({ authExpired: false }); });
-        });
+        };
+        window.addEventListener("focus", this.focusHandler);
       }
     }).catch(() => { this.authHooked = false; });
+  }
+
+  private unhookAuth() {
+    this.authHooked = false;
+    this.authUnsub?.();
+    this.authUnsub = null;
+    if (this.focusHandler && typeof window !== "undefined") {
+      window.removeEventListener("focus", this.focusHandler);
+    }
+    this.focusHandler = null;
+  }
+
+  mount() {
+    this.mountCount += 1;
+    if (this.state.uid) this.hookAuth();
+  }
+
+  unmount() {
+    this.mountCount = Math.max(0, this.mountCount - 1);
+    if (this.mountCount === 0) this.unhookAuth();
   }
 
   private onAuthError(err: unknown) {
@@ -202,8 +228,10 @@ class AgentStore {
       this.metaTimers.forEach(clearTimeout);
       this.metaTimers = [];
       this.onAuthError(err);
-      const fatal = err instanceof AgentHttpError && (err.status === 401 || err.status === 403);
-      const delay = fatal || (typeof navigator !== "undefined" && navigator.onLine === false) ? null : nextRetryDelay(attempt);
+      const isUnauthorized = err instanceof AgentHttpError && err.status === 401;
+      const isForbidden = err instanceof AgentHttpError && err.status === 403;
+      const nonRetryable = isUnauthorized || isForbidden;
+      const delay = nonRetryable || (typeof navigator !== "undefined" && navigator.onLine === false) ? null : nextRetryDelay(attempt);
       if (delay === null) { this.metaCtrl = null; this.set({ metaStatus: "error" }); return; }
       if (this.state.metaStatus !== "slow") this.set({ metaStatus: "reconnecting" });
       // keep metaCtrl set while waiting, so a second refreshMeta() does not start a parallel attempt
@@ -567,6 +595,8 @@ class AgentStore {
   _reset() {
     this.abort();
     this.stopMeta();
+    this.unhookAuth();
+    this.mountCount = 0;
     this.state = { uid: null, activeKey: newKey(), chat: initialChatState, meta: null, metaStatus: "idle", draft: null, load: "idle", loadNote: null, authExpired: false };
     this.composerText = "";
   }
@@ -577,6 +607,10 @@ export const agentStore = new AgentStore();
 /** Subscribe a component to the shared agent store; `uid` (signed-in user id) loads that user's chats. */
 export function useAgentStore(uid: string | null | undefined, qc?: QueryClient): AgentStoreState {
   const s = useSyncExternalStore(agentStore.subscribe, agentStore.getState, agentStore.getState);
+  useEffect(() => {
+    agentStore.mount();
+    return () => agentStore.unmount();
+  }, []);
   useEffect(() => { if (qc) agentStore.attachQueryClient(qc); }, [qc]);
   useEffect(() => { if (uid) agentStore.init(uid); }, [uid]);
   return s;

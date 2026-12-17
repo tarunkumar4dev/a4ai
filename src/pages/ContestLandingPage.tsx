@@ -183,7 +183,7 @@ export default function ContestLandingPage() {
   const upNext = soon.find((c) => c.id !== next?.id && startsAt(c) != null) ?? null;
 
   const signInAgain = async () => {
-    await supabase.auth.signOut().catch(() => undefined);
+    await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
     navigate("/login", { replace: true });
   };
 

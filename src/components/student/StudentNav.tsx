@@ -40,7 +40,7 @@ export function StudentNav({ home, isStudent, name, email, balance }: {
   const navigate = useNavigate();
   const items = studentNavItems(home, isStudent);
   const signOut = async () => {
-    await supabase.auth.signOut().catch(() => undefined);
+    await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
     navigate("/login", { replace: true });
   };
   const initial = (name[0] || email?.[0] || "?").toUpperCase();

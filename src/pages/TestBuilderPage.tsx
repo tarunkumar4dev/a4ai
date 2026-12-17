@@ -251,7 +251,8 @@ function loadQuestionPage(url: string): Promise<QuestionPage> {
   if (cached) return Promise.resolve(cached);
   const pending = questionPageInflight.get(url);
   if (pending) return pending;
-  const req = fetch(url, { headers: getAuthHeaders() })
+  const req = getAuthHeaders()
+    .then((headers) => fetch(url, { headers }))
     .then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: QuestionListResponse<NCERTQuestion> = await res.json();
@@ -271,17 +272,14 @@ function loadQuestionPage(url: string): Promise<QuestionPage> {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────
-function getAuthHeaders(): Record<string, string> {
+async function getAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
   try {
-    const raw = localStorage.getItem("sb-dcmnzvjftmdbywrjkust-auth-token");
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      const token = parsed?.access_token;
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-    }
+    const { data: { session } } = await supabase.auth.getSession();
+    const token = session?.access_token;
+    if (token) headers["Authorization"] = `Bearer ${token}`;
   } catch {
     /* no auth token */
   }
@@ -1189,9 +1187,12 @@ export default function TestBuilderPage() {
     const saved = loadSavedSelection();
     if (!saved.length) return;
     let cancelled = false;
-    fetch(`${API_BASE}/test-generator/ncert-questions/by-ids?ids=${savedSelectionIds(saved).join(",")}`, {
-      headers: getAuthHeaders(),
-    })
+    getAuthHeaders()
+      .then((headers) =>
+        fetch(`${API_BASE}/test-generator/ncert-questions/by-ids?ids=${savedSelectionIds(saved).join(",")}`, {
+          headers,
+        })
+      )
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
@@ -1318,7 +1319,7 @@ export default function TestBuilderPage() {
       try {
         const res = await fetch(
           `${API_BASE}/test-generator/ncert-question-stats?${statsQueryString(subject, classGrade, effSource, effLanguage)}`,
-          { headers: getAuthHeaders() }
+          { headers: await getAuthHeaders() }
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as StatsResponse;
@@ -1718,7 +1719,7 @@ export default function TestBuilderPage() {
 
       const res = await fetch(`${API_BASE}/test-generator/export`, {
         method: "POST",
-        headers: getAuthHeaders(),
+        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
 
@@ -1820,7 +1821,7 @@ export default function TestBuilderPage() {
 
       const res = await fetch(`${API_BASE}/test-generator/export-answer-key`, {
         method: "POST",
-        headers: getAuthHeaders(),
+        headers: await getAuthHeaders(),
         body: JSON.stringify(payload),
       });
 

@@ -1,7 +1,36 @@
 // src/lib/generateTest.ts
 
 import type { GeneratedTest } from "@/integrations/supabase/types";
-import { RAGClient } from "@/integrations/supabase/client";
+
+interface ChunkMetadata {
+  source?: string;
+  page?: string | number;
+  [key: string]: any;
+}
+
+interface RAGResponse {
+  question: string;
+  answer: string;
+  sources: Array<{ content: string; metadata: ChunkMetadata; similarity: number }>;
+  chunks_retrieved: number;
+}
+
+class RAGClient {
+  static async query(question: string, apiEndpoint: string = "http://localhost:8000"): Promise<RAGResponse | null> {
+    try {
+      const response = await fetch(`${apiEndpoint}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, top_k: 5 }),
+      });
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      return (await response.json()) as RAGResponse;
+    } catch (error) {
+      console.error("Error querying RAG system:", error);
+      return null;
+    }
+  }
+}
 
 /**
  * Test generation using RAG (NCERT context)
@@ -66,7 +95,7 @@ export async function storeGeneratedTest(testData: {
   ragContext?: string[];
 }): Promise<GeneratedTest | null> {
   try {
-    const { supabase } = await import("@/integrations/supabase/client");
+    const { supabase } = await import("@/lib/supabaseClient");
     
     // Create a blob from the test content
     const blob = new Blob([testData.outputContent], { type: "text/plain" });

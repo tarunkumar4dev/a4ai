@@ -423,7 +423,7 @@ export const DashboardLayout = ({
                 </div>
                 <Button
                   onClick={async () => {
-                    await supabase.auth.signOut();
+                    await supabase.auth.signOut({ scope: "local" });
                     navigate("/login");
                   }}
                   variant="destructive"

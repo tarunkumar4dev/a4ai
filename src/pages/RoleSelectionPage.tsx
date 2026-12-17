@@ -13,19 +13,20 @@ type Role = "student" | "teacher" | "institute";
 
 export default function RoleSelectionPage() {
   const navigate = useNavigate();
-  const { session, role: existingRole, signOut } = useAuth();
+  const { session, role: existingRole, loading, signOut } = useAuth();
   const { toast } = useToast();
   const [selectedRole, setSelectedRole] = useState<Role | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
+    if (loading) return;
     if (!session) {
       navigate("/login", { replace: true });
     } else if (existingRole && existingRole !== "teacher") {
       // User already has a non-default role — they don't belong here
       void redirectToHome(navigate, existingRole);
     }
-  }, [session, existingRole, navigate]);
+  }, [loading, session, existingRole, navigate]);
 
   const roles = [
     { id: "student" as Role, title: "Student", description: "Access materials, take tests, join contests, track progress", icon: GraduationCap, bg: "bg-blue-50", iconColor: "text-blue-600", ring: "ring-blue-300" },
@@ -52,6 +53,14 @@ export default function RoleSelectionPage() {
     await signOut();
     navigate("/login", { replace: true });
   };
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-8">
+        <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-purple-500" />
+      </div>
+    );
+  }
 
   if (!session) return null;
 

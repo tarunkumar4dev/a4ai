@@ -203,10 +203,7 @@ const queryClient = new QueryClient({
     },
   },
 });
-// Shared device: the next person to sign in must never see the previous user's cached rows
-supabase.auth.onAuthStateChange(event => {
-  if (event === "SIGNED_OUT") queryClient.clear();
-});
+// Auth cache cleanup lives inside App (with unsubscribe on unmount) so HMR/remounts don't leak listeners.
 
 /* ---------- Loaders ---------- */
 const LoadingScreen = () => (
@@ -270,14 +267,25 @@ function DashboardRedirect() {
   return <Navigate to={`/${targetRole}/dashboard`} replace />;
 }
 
+const KIOSK_IDLE_LOGOUT_KEY = "a4ai.kiosk_idle_logout";
+function isKioskIdleEnabled(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(KIOSK_IDLE_LOGOUT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 /* ---------- Idle Logout ---------- */
+// Off by default so normal sessions survive 7+ days untouched; only runs when explicitly opted in for shared/kiosk terminals.
 function IdleLogoutManager() {
   const { session } = useAuth();
-  return session ? <IdleLogoutEnabled /> : null;
+  return session && isKioskIdleEnabled() ? <IdleLogoutEnabled /> : null;
 }
 
 function IdleLogoutEnabled() {
   useIdleLogout({
+    enabled: true,
     timeoutMs: 2 * 60 * 60 * 1000,
     warnBeforeMs: 60 * 1000,
     onWarn: () => {
@@ -295,6 +303,15 @@ function IdleLogoutEnabled() {
 /* ========================================================= */
 
 const App = () => {
+  useEffect(() => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(event => {
+      if (event === "SIGNED_OUT") queryClient.clear();
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
   useEffect(() => {
     // Warm up the login page during idle time, but only for visitors on the landing page
     // (the next page they're likely to open). Dashboards used to download Landing + Login

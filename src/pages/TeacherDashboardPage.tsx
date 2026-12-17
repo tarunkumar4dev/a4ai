@@ -841,7 +841,7 @@ export default function TeacherDashboardPage() {
 
   const handleLogout = async () => {
     try {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: "local" });
       navigate("/login");
     } catch (error) {
       console.error("Error logging out:", error);

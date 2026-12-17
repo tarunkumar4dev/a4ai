@@ -1,4 +1,4 @@
-import { supabase } from "@/integrations/supabase/client";
+import { supabase } from "@/lib/supabaseClient";
 
 export const MAX_WATERMARK_TEXT_LEN = 60;
 export const MAX_WATERMARK_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
