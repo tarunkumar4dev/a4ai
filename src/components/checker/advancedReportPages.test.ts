@@ -91,6 +91,21 @@ describe("advanced report pages", () => {
     expect(new Set(encodedSizes)).toEqual(new Set([1240]));
   });
 
+  it("shrinks a report that would not fit, and leaves one that does exactly as it was", async () => {
+    await build(12);
+    expect(new Set(pdf.images.map(i => i.length)).size).toBe(1);          // every page as first encoded
+    const before = pdf.images.length;
+
+    // now every full-size page is 400 KB, so the same report is far over the 14 MB it aims under
+    HTMLImageElement.prototype.decode = () => Promise.resolve();
+    vi.mocked(HTMLCanvasElement.prototype.toDataURL).mockImplementation((_type?: string, quality?: number) =>
+      "data:image/jpeg;base64," + "A".repeat(quality === 0.88 ? 550_000 : 60_000));
+    await build(40);
+    const bytes = pdf.images.reduce((a, i) => a + i.length * 0.75, 0);
+    expect(pdf.images.length).toBeGreaterThan(before);
+    expect(bytes).toBeLessThan(14 * 1024 * 1024);
+  });
+
   it("numbers each page out of the true total", async () => {
     await build(20);
     const n = pdf.images.length;

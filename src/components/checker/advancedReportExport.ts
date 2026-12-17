@@ -20,6 +20,7 @@ import type {
 import { ERROR_LABEL, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGradeBreakdown";
 import { publishedMarksText, sheetTotal } from "./checkerExport";
 import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
+import { fitPages } from "./reportSize";
 import { safeList, safeText } from "./reportLanguage";
 import { classAverage, observations, topicsToFocus, type ClassAverage } from "./reportSummary";
 import { markedCopyPages } from "./markedCopyExport";
@@ -892,12 +893,12 @@ export async function buildAdvancedReportPdf(
     questionSection(f, q, rubricQ.get(q.q_no), regions[i], images, solutions, advice);
   });
   appendix(f, images, pagePaths.length);
-  const pages = f.finish();
+  const pages = await fitPages(f.finish());     // unchanged unless the report would not fit (reportSize.ts)
 
   const pdf = new jsPDF({ orientation: "p", unit: "mm", format: "a4" });
-  pages.forEach((page, i) => {
+  pages.forEach((jpeg, i) => {
     if (i) pdf.addPage("a4", "p");
-    pdf.addImage(page.jpeg, "JPEG", 0, 0, 210, 297);
+    pdf.addImage(jpeg, "JPEG", 0, 0, 210, 297);
   });
   stampPageNumbers(pdf, pages.length);
   return pdf.output("blob");
