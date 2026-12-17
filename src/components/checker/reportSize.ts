@@ -110,12 +110,22 @@ export async function fitPages(
     used += size(i);
   }
 
-  // still over: text pages go further first, evidence pages last, biggest first
+  // still over: text pages go further first, evidence pages last, biggest first. A page goes straight to the
+  // step expected to be enough (judged by how it has actually shrunk so far) instead of through each one:
+  // every visit costs a decode and an encode, and a 30-page copy has about 190 report pages.
+  const expectedAt = (i: number, step: number) =>
+    jpegBytes(out[i]) * Math.min(1, EXPECTED[step] / (next[i] ? EXPECTED[next[i] - 1] : 1));
   for (const evidence of [false, true]) {
-    for (let step = 0; step < STEPS.length && total > target; step++) {
-      for (const i of [...order].reverse()) {
+    const group = order.filter(i => pages[i].evidence === evidence).reverse();
+    const left = group.filter(i => next[i] < STEPS.length);
+    if (total <= target || !left.length) continue;
+    let step = Math.min(...left.map(i => next[i]));
+    const savedAt = (k: number) => left.reduce((sum, i) => sum + (next[i] <= k ? jpegBytes(out[i]) - expectedAt(i, k) : 0), 0);
+    while (step < STEPS.length - 1 && total - savedAt(step) > target) step++;
+    for (; step < STEPS.length && total > target; step++) {       // further only if the estimate fell short
+      for (const i of group) {
         if (total <= target) break;
-        if (pages[i].evidence === evidence && next[i] === step) await stepDown(i);
+        if (next[i] <= step) { next[i] = step; await stepDown(i); }
       }
     }
   }
