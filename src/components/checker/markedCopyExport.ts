@@ -8,15 +8,15 @@
 // Layout rules: markedCopyLayout.ts (pure, tested). Plain Canvas + jsPDF; font served from /fonts (no CDN).
 // Pages: the backend's upright, student-ordered page images (ai_result.norm_pages — works for PDF uploads too);
 // older results without them use the uploaded photos. Stopgap until the backend renderer (checker v4, G4).
-// Delivery: the PDF is stored next to the copy and opened through an https signed URL with a download
-// filename — never a blob: URL (the Android WebView app can't save those).
+// Delivery (reportDownload.ts): saved straight from the browser; the Android WebView app, which can't save a
+// blob: URL, gets it through an https signed URL with a download filename instead.
 
-import { supabase } from "@/lib/supabaseClient";
 import { pageBudget, TARGET_BYTES } from "@/lib/pdfCompress";
-import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
+import { countedTotal, signedUrls } from "./copyCheckerApi";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
 import { effectiveTotal } from "./AiGradeBreakdown";
 import { publishedMarksText } from "./checkerExport";
+import { deliverPdf, type Delivery } from "./reportDownload";
 import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
@@ -478,24 +478,9 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
   return pdf!.output("blob");
 }
 
-/** Builds the marked copy, stores it next to the copy and downloads it through an https signed URL. */
-export async function downloadMarkedCopy(session: CheckSession, sheet: CheckSheet, options: MarkedCopyOptions): Promise<void> {
+/** Builds the marked copy and saves it on this device (reportDownload.ts). */
+export async function downloadMarkedCopy(session: CheckSession, sheet: CheckSheet, options: MarkedCopyOptions): Promise<Delivery> {
   const blob = await buildMarkedCopyPdf(session, sheet, options);
-  const { data: auth } = await supabase.auth.getSession();
-  const uid = auth.session?.user.id;
-  if (!uid) throw new Error("Please log in again.");
-  const folder = `${uid}/${session.id}/${sheet.id}/rendered`;
-  const path = `${folder}/marked_${Date.now()}.pdf`;
-  const store = supabase.storage.from(BUCKET);
-  const { error } = await store.upload(path, blob, { contentType: "application/pdf", upsert: false });
-  if (error) throw new Error(error.message);
-  // keep only the newest marked copy of this sheet (the advanced report, report_<ts>.pdf, is left alone)
-  const { data: old } = await store.list(folder);
-  const stale = (old || []).map(f => `${folder}/${f.name}`).filter(p => p !== path && /\/marked_\d+\.pdf$/.test(p));
-  if (stale.length) await store.remove(stale);
-  const { data: signed, error: signError } = await store.createSignedUrl(path, 600, {
-    download: markedCopyFileName(session, sheet, options.blind),
-  });
-  if (signError || !signed?.signedUrl) throw new Error(signError?.message || "Could not create the download link.");
-  window.location.assign(signed.signedUrl);
+  return deliverPdf(blob, { sessionId: session.id, sheetId: sheet.id, kind: "marked",
+                            fileName: markedCopyFileName(session, sheet, options.blind) });
 }

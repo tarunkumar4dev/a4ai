@@ -434,6 +434,21 @@ test("open copy: tap the name to edit; Check again re-queues a checked copy", as
   await expect(copy.getByText(/Being checked on the server/)).toBeVisible();
 });
 
+const rendered = (db: { storage: string[] }) => ({
+  uploaded: db.storage.some(c => new RegExp(`^POST /object/answer-sheets/${USER}/${SID}/sh-1/rendered/marked_\\d+\\.pdf$`).test(c)),
+  signed: db.storage.some(c => c.startsWith(`POST /object/sign/answer-sheets/${USER}/${SID}/sh-1/rendered/`)),
+});
+
+async function downloadFromMenu(page: Page) {
+  await rowMenu(page, "Asha Verma").click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 30_000 }),
+    page.getByRole("menuitem", { name: "Download checked copy" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("Biology unit test_Asha Verma_marked.pdf");
+  return download;
+}
+
 test("a student's ⋯ menu downloads the checked copy as a PDF", async ({ page }) => {
   const db = readyDb();
   db.addSheet("Asha Verma", "1", { pages: [`${USER}/${SID}/sheets/sh-1/a.jpg`], ...checkedFields(4, 1) });
@@ -446,17 +461,33 @@ test("a student's ⋯ menu downloads the checked copy as a PDF", async ({ page }
   await expect(page.getByRole("menuitem", { name: "Download checked copy" })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  await rowMenu(page, "Asha Verma").click();
-  const [download] = await Promise.all([
-    page.waitForEvent("download", { timeout: 30_000 }),
-    page.getByRole("menuitem", { name: "Download checked copy" }).click(),
-  ]);
-  expect(download.suggestedFilename()).toBe("Biology unit test_Asha Verma_marked.pdf");
-  // built in the browser from the page photo, stored next to the copy, then downloaded through a signed link
+  // built in the browser from the page photo and saved straight from it: nothing is uploaded
+  await downloadFromMenu(page);
   expect(db.storage).toContainEqual("POST /object/sign/answer-sheets");
-  expect(db.storage.some(c => new RegExp(`^POST /object/answer-sheets/${USER}/${SID}/sh-1/rendered/marked_\\d+\\.pdf$`).test(c))).toBe(true);
-  expect(db.storage.some(c => c.startsWith(`POST /object/sign/answer-sheets/${USER}/${SID}/sh-1/rendered/`))).toBe(true);
+  expect(rendered(db)).toEqual({ uploaded: false, signed: false });
   await expect(page.getByText("Download started")).toBeVisible();
+
+  // if the file never arrived, the same message sends it through a signed link instead
+  await Promise.all([
+    page.waitForEvent("download", { timeout: 30_000 }),
+    page.getByRole("button", { name: "Didn't get it?" }).click(),
+  ]);
+  expect(rendered(db)).toEqual({ uploaded: true, signed: true });
+  expect(oldBackendCalls(db)).toEqual([]);
+});
+
+test("the Android app, which cannot save a file itself, gets the copy through a signed link", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {
+    get: () => "Mozilla/5.0 (Linux; Android 13; Pixel 5; wv) AppleWebKit/537.36 Version/4.0 Chrome/120.0 Mobile Safari/537.36",
+  }));
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: [`${USER}/${SID}/sheets/sh-1/a.jpg`], ...checkedFields(4, 1) });
+  await openCheck(page, db);
+
+  await downloadFromMenu(page);
+  expect(rendered(db)).toEqual({ uploaded: true, signed: true });
+  await expect(page.getByText("Download started")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Didn't get it?" })).toHaveCount(0);
   expect(oldBackendCalls(db)).toEqual([]);
 });
 
@@ -671,7 +702,7 @@ test("parents: individual WhatsApp chats use only that student's marked PDF and 
   expect(message).toContain("Asha Verma");
   expect(message).toContain("4/5");
   expect(message).toContain("80%");
-  expect(message).toContain("1 grace");
+  expect(message).not.toMatch(/grace/i);          // the total already includes it; parents get one number
   expect(message).not.toContain("Ravi");
   expect(message).toContain("http://localhost:4173/p/" + "sh-1".padStart(22, "a"));
   expect(message).not.toMatch(/token=|supabase|rendered/);
