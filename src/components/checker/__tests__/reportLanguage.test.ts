@@ -11,6 +11,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+// One source for the lists: the same module the report scrubs stored text with at draw time.
+import { BANNED, HEDGING } from "../reportLanguage";
 
 const DIR = join(__dirname, "..");
 
@@ -20,11 +22,10 @@ const REPORT_FACING = [
   "markedCopyExport.ts",       // the red-pen copy, also the one sent over WhatsApp
   "markedCopyLayout.ts",       // what the red pen writes on the page
   "parentCopy.ts",             // the WhatsApp message and the parent PDF link
+  "reportSummary.ts",          // the figures and the "Topics to focus on" card
 ];
 
-const BANNED = ["grace", "AI", "reliable", "reliability", "unreliable", "disputed", "dispute"];
-const HEDGING = ["might", "may", "possibly", "probably", "likely", "perhaps", "appears", "seems",
-  "suggests", "indicates", "estimated"];
+
 
 /** Every string and template literal in the source, with `${...}` holes blanked and comments skipped.
  *

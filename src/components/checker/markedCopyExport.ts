@@ -17,6 +17,7 @@ import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
 import { effectiveTotal } from "./AiGradeBreakdown";
 import { publishedMarksText } from "./checkerExport";
+import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Note, type Rect, type Tick,
@@ -162,6 +163,8 @@ function notesBand(measure: Measure, notes: Note[], extra: string[], width: numb
 function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY: number })[], opts: {
   totalText: string | null; footer: string; sheetNotes: string[]; firstMarker: number; extraNotes: string[];
   assignmentMode?: boolean;
+  /** Which of the hand-drawn rings goes round the total on this page; null = the plain double underline. */
+  ovalVariant?: number | null;
 }): { canvas: HTMLCanvasElement; markersUsed: number } {
   const w = img.naturalWidth, h = img.naturalHeight;
   const s = Math.max(0.5, w / BASE_W);
@@ -178,8 +181,13 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
   const taken: Rect[] = [];
   let total: (Rect & { ink: number }) | null = null;
   const totalFont = `bold ${62 * s}px ${HAND}`;
+  // A teacher's circle round the total is clearly bigger than the number it rings, so the spot reserved for
+  // it is the size of the RING, not of the digits: that is what keeps every other mark and the page edge
+  // clear of it, and findSpot already keeps it off the student's writing as far as the page allows.
+  const textW = opts.totalText ? measure(opts.totalText, totalFont) : 0;
+  const ring = opts.totalText && opts.ovalVariant != null ? ringSize(textW, 62 * s) : null;
   if (opts.totalText) {
-    const tw = measure(opts.totalText, totalFont) + 40 * s, th = 92 * s;
+    const tw = ring ? ring.w : textW + 40 * s, th = ring ? ring.h : 92 * s;
     total = findSpot(grid, tw, th, { anchorY: 0, minY: 8 * s, maxY: Math.max(h * 0.16, th + 16 * s), minX: w * 0.35, pageW: w, pad, taken: [] })
       ?? { x: w - pad - tw, y: 8 * s, w: tw, h: th, ink: 1 };
     taken.push(total);
@@ -202,7 +210,17 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
 
-  if (total && opts.totalText) {
+  if (total && opts.totalText && ring && opts.ovalVariant != null) {
+    // Backing goes under the number only. The ring is drawn over the page like real ink, and wiping the
+    // student's writing round it to make room would be worse than the pen crossing a line of it.
+    const inner = { x: total.x + ring.padX, y: total.y + ring.padY, w: textW, h: 62 * s };
+    if (total.ink > 0.02) whiteBacking(ctx, inner, s);
+    ctx.font = totalFont; ctx.fillStyle = RED;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(opts.totalText, total.x + total.w / 2, total.y + total.h / 2 + 3 * s);
+    ctx.textAlign = "left"; ctx.textBaseline = "top";
+    drawOval(ctx, total, opts.ovalVariant, RED, 3.5 * s);
+  } else if (total && opts.totalText) {
     if (total.ink > 0.02) whiteBacking(ctx, total, s);
     ctx.font = totalFont; ctx.fillStyle = RED;
     ctx.fillText(opts.totalText, total.x + 20 * s, total.y + 8 * s);
@@ -447,6 +465,9 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
       totalText: i === 0 ? totalText : null, footer, sheetNotes: i === 0 ? notes : [], firstMarker: nextMarker,
       extraNotes: i === 0 ? unplacedNotes : [],
       assignmentMode,
+      // Page 1 only, and fixed by the copy's id: the same report downloaded twice is identical, and the
+      // parent's copy (parentCopy.ts renders through this same builder) gets the same ring as the teacher's.
+      ovalVariant: i === 0 && REPORT_OVAL ? variantFor(sheet.id, sheet.session_id) : null,
     });
     nextMarker += markersUsed;
     addCanvas(canvas, pages.length - i + 1);
