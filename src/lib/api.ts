@@ -2,6 +2,7 @@
 
 import { backendUrl } from "@/lib/apiBase";
 import type { MathsSyllabusPayload } from "./syllabus";
+import type { RegenerateBody } from "./regenerateQuestion";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -231,6 +232,18 @@ export const api = {
       "/api/v1/test-generator/generate-frontend",
       { method: "POST", body: JSON.stringify(payload), headers: requestId ? { "Idempotency-Key": requestId } : {} }
     );
+  },
+
+  /**
+   * One new question for the same slot of a paper (the ↻ button on a question card): one small AI call, no paper
+   * quota. Nothing is saved by the call: the page swaps the question in and the normal save stores it.
+   * POST /api/v1/test-generator/regenerate-question
+   */
+  async regenerateQuestion(payload: RegenerateBody): Promise<GeneratedQuestion> {
+    return apiFetch<GeneratedQuestion>("/api/v1/test-generator/regenerate-question", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   },
 
   /**

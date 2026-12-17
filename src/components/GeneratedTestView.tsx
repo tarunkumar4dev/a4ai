@@ -40,6 +40,7 @@ import { toast } from "sonner";
 import { backendUrl } from "@/lib/apiBase";
 import { acceptFix, afterTeacherEdit, applyVerdicts, paperShortfall, summarizeVerification } from "@/lib/paperQuality";
 import type { QuestionVerification } from "@/lib/paperQuality";
+import { buildRegenerateBody, regenerateErrorMessage } from "@/lib/regenerateQuestion";
 import PaperBrandingControls from "./PaperBrandingControls";
 import PdfCustomisationControls from "./PdfCustomisationControls";
 import {
@@ -1308,8 +1309,9 @@ const GeneratedTestView = ({
     }
   };
 
-  // Regenerate ONE question in place (keeps its position, id, marks and format). One AI call for a single
-  // question of the same chapter / difficulty / format — the teacher clicks it only on a question they dislike.
+  // Regenerate ONE question in place (keeps its position, id, marks and format). One small AI call for a single
+  // question of the same chapter / difficulty / format, no paper quota (POST /regenerate-question). The old question
+  // stays until the new one arrives; a failure leaves the paper as it was.
   const handleRegenerateOne = async (id: string) => {
     if (regeneratingId) return;
     const target = questions.find((q) => q.id === id);
@@ -1317,29 +1319,16 @@ const GeneratedTestView = ({
     if (!target.chapter) { toast.error("This question has no chapter to regenerate from."); return; }
     setRegeneratingId(id);
     try {
-      const regen = await api.generateTest({
-        examTitle: result.examTitle,
-        board: result.meta?.board || "CBSE",
-        classGrade: result.meta?.classGrade || "Class 10",
-        subject: result.meta?.subject || "Science",
-        simpleData: [{
-          topic: target.chapter,
-          quantity: 1,
-          marks: Number(target.marks) || 1,
-          difficulty: target.difficulty || "Medium",
-          format: (target as any).format || "mcq",
-        }],
-      });
-      const fresh = regen.ok && regen.questions.length > 0 ? regen.questions[0] : null;
-      if (!fresh) { toast.error("Couldn't regenerate this question. Please try again."); return; }
+      const fresh = await api.regenerateQuestion(buildRegenerateBody(target, result, docType));
       // Replace the content but keep this row's id, marks and position; back to pending for a fresh review.
       setQuestions((prev) => prev.map((q) => q.id === id
         ? { ...fresh, id: q.id, marks: q.marks, status: "pending" as QuestionStatus, editData: undefined, verification: undefined }
         : q));
+      setSaveStatus("idle");        // the paper changed since it was saved
       toast.success("Question regenerated");
     } catch (err) {
       console.error("Single regenerate failed:", err);
-      toast.error("Failed to regenerate this question");
+      toast.error(regenerateErrorMessage(err));
     } finally {
       setRegeneratingId(null);
     }
