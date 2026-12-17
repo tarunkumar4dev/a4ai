@@ -14,7 +14,9 @@ export type Strictness = "easy" | "medium" | "hard" | "extreme";
 export type ReportLevel = "simple" | "advanced";
 export type SheetStatus = "pending" | "uploaded" | "checking" | "checked" | "failed" | "approved";
 export type SolutionsStatus = "none" | "building" | "ready" | "failed";
-export type AdviceStatus = "none" | "building" | "ready" | "failed";
+/** "stale" (migration 57): advice that was built for marks the copy no longer has — after a re-check, a
+ *  teacher's change, or a question given to the class. It is kept on the row but never drawn on a report. */
+export type AdviceStatus = "none" | "building" | "ready" | "failed" | "stale";
 
 export interface RubricPoint { id: string; text: string; expected: string; marks: number }
 export interface RubricQuestion {
@@ -415,9 +417,30 @@ const ADVANCED_POLL_MS = 3_000;
 export const ADVANCED_WAIT_MS = 75_000;
 
 /** Reads the model answers + this copy's advice. Advice is built on demand (migration 54), so a copy whose
- *  advice has never been built ("none") is requested once here. While either part is still being prepared it
- *  reads again every few seconds, up to `waitMs`; `onWait` is called once when it starts waiting. Never throws
- *  for "not ready": the caller builds the advanced report with whatever is there. */
+ *  advice was never built ("none"), failed, or went stale after its marks changed ("stale", migration 57)
+ *  is requested ONCE here — a download is the only thing that ever pays for advice. While either part is
+ *  still being prepared it reads again every few seconds, up to `waitMs`; `onWait` is called once when it
+ *  starts waiting. Never throws for "not ready": the caller builds the report with whatever is there.
+ *
+ *  `advice` comes back only when it is ready. A stale or half-rebuilt advice describes marks the copy no
+ *  longer has, so drawing it would put the old reasons next to the new marks; the report is better without
+ *  it, and adviceMissingNote() tells the teacher so. */
+const wantsAdvice = (p: AdvancedParts) =>
+  (p.advice_status === "none" && !p.advice) || p.advice_status === "failed" || p.advice_status === "stale";
+
+/** Advice is only ever used once it is ready; see freshAdvancedParts. */
+const usable = (p: AdvancedParts): AdvancedParts =>
+  p.advice_status === "ready" ? p : { ...p, advice: null };
+
+/** What to tell the teacher when the report was made without advice, or null when it has it.
+ *  Teacher-facing (a toast), not report text. */
+export function adviceMissingNote(parts: Pick<AdvancedParts, "advice" | "advice_status">): string | null {
+  if (parts.advice) return null;
+  return parts.advice_status === "failed"
+    ? "The personal tips couldn't be prepared, so this report doesn't include them. Try the download again in a minute."
+    : "The personal tips aren't ready yet, so this report doesn't include them. Download it again in a minute.";
+}
+
 export async function freshAdvancedParts(sessionId: string, sheetId: string,
   opts: { waitMs?: number; onWait?: () => void; sleep?: (ms: number) => Promise<void> } = {}): Promise<AdvancedParts> {
   const waitMs = opts.waitMs ?? ADVANCED_WAIT_MS;
@@ -437,18 +460,21 @@ export async function freshAdvancedParts(sessionId: string, sheetId: string,
       advice: (sh?.advice as Record<string, unknown> | null) ?? null,
       advice_status: (sh?.advice_status as AdviceStatus) ?? "none",
     };
-    // Not built yet: ask once, then fall through to the normal wait. A server that has not run
-    // migration 54 has no request_advice, so a failure here is not fatal — the report is still built.
-    if (!asked && parts.advice_status === "none" && !parts.advice) {
+    // Nothing usable yet: ask once. "failed" is asked again too — a failed build used to be left alone for
+    // ever, so the report silently came out without its tips — but only once per download, so a copy that
+    // keeps failing costs one more attempt each time a person asks for the report, never a loop.
+    // A server without migration 54 has no request_advice; that is not fatal, the report is still built.
+    if (!asked && wantsAdvice(parts)) {
       asked = true;
       try {
-        parts.advice_status = await requestAdvice(sheetId);
+        await requestAdvice(sheetId);
       } catch {
-        return parts;
+        return usable(parts);
       }
-    }
+      continue;       // read again: the server's answer (ready, because another tab built it first; or building)
+    }                 // is what counts, not whatever the status said before the request
     const pending = parts.advice_status === "building" || parts.solutions_status === "building";
-    if (!pending || Date.now() - started >= waitMs) return parts;
+    if (!pending || Date.now() - started >= waitMs) return usable(parts);
     if (!waited) { waited = true; opts.onWait?.(); }
     await sleep(ADVANCED_POLL_MS);
   }
