@@ -51,7 +51,7 @@ beforeEach(() => {
     return "data:image/jpeg;base64," + "A".repeat(4000);
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const session = { id: "s", title: "Unit Test", source: "test", report_level: "advanced" } as CheckSession;
 const sheet = (questions: number): CheckSheet => ({
@@ -97,13 +97,18 @@ describe("advanced report pages", () => {
     const before = pdf.images.length;
 
     // now every full-size page is 400 KB, so the same report is far over the 14 MB it aims under
-    HTMLImageElement.prototype.decode = () => Promise.resolve();
+    const closed = vi.fn();
+    const decode = vi.fn(async () => ({ width: 1240, height: 1754, close: closed }));
+    vi.stubGlobal("createImageBitmap", decode);
+    let page = 0;
     vi.mocked(HTMLCanvasElement.prototype.toDataURL).mockImplementation((_type?: string, quality?: number) =>
-      "data:image/jpeg;base64," + "A".repeat(quality === 0.88 ? 550_000 : 60_000));
+      "data:image/jpeg;base64," + btoa(String(++page).padStart(9, "0")) + "A".repeat(quality === 0.88 ? 550_000 : 60_000));
     await build(40);
     const bytes = pdf.images.reduce((a, i) => a + i.length * 0.75, 0);
     expect(pdf.images.length).toBeGreaterThan(before);
     expect(bytes).toBeLessThan(14 * 1024 * 1024);
+    expect(decode.mock.calls.length).toBeGreaterThan(5);                   // many pages had to be shrunk
+    expect(closed.mock.calls.length).toBe(decode.mock.calls.length);       // every decoded page freed by hand
   });
 
   it("numbers each page out of the true total", async () => {

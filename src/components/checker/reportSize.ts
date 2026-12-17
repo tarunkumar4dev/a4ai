@@ -43,24 +43,36 @@ const PAGE_OVERHEAD = 4 * 1024;
 
 export const jpegBytes = (dataUrl: string) => Math.ceil(((dataUrl.length - dataUrl.indexOf(",") - 1) * 3) / 4);
 
-/** The last page decoded: a page stepped down twice is decoded once. */
-let decoded: { src: string; img: HTMLImageElement } | null = null;
+/** The last page decoded: a page stepped down twice is decoded once. An ImageBitmap, because it can be
+ *  freed by hand — decoded <img> data is kept by the browser for as long as it likes, and fitting a long
+ *  report that way held ~700 MB. */
+let decoded: { src: string; bitmap: ImageBitmap } | null = null;
+
+export function releaseDecoded(): void {
+  decoded?.bitmap.close();
+  decoded = null;
+}
+
+function toBlob(dataUrl: string): Blob {
+  const raw = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return new Blob([bytes], { type: "image/jpeg" });
+}
 
 /** The same picture, smaller. */
 export async function reencodeJpeg(jpeg: string, step: Step): Promise<string> {
   if (decoded?.src !== jpeg) {
-    const fresh = new Image();
-    fresh.src = jpeg;
-    await fresh.decode();
-    decoded = { src: jpeg, img: fresh };
+    releaseDecoded();
+    decoded = { src: jpeg, bitmap: await createImageBitmap(toBlob(jpeg)) };
   }
-  const img = decoded.img;
+  const { bitmap } = decoded;
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(img.naturalWidth * step.scale);
-  canvas.height = Math.round(img.naturalHeight * step.scale);
+  canvas.width = Math.round(bitmap.width * step.scale);
+  canvas.height = Math.round(bitmap.height * step.scale);
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   const out = canvas.toDataURL("image/jpeg", step.quality);
   canvas.width = canvas.height = 0;
   return out;
@@ -107,5 +119,6 @@ export async function fitPages(
       }
     }
   }
+  releaseDecoded();
   return out;
 }
