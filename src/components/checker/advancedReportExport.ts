@@ -11,8 +11,7 @@
 // Requires solutions (session) + advice (sheet) from the advanced pipeline (migration 48); without them the
 // report still has the marks, the crops and the marking points.
 
-import { supabase } from "@/lib/supabaseClient";
-import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
+import { countedTotal, signedUrls } from "./copyCheckerApi";
 import type { CheckSession, CheckSheet, RubricQuestion } from "./copyCheckerApi";
 import type {
   Advice, AdviceLeaf, GradedQuestion, PointGrade, Solutions, StepStatus,
@@ -21,6 +20,7 @@ import { ERROR_LABEL, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGrad
 import { publishedMarksText, sheetTotal } from "./checkerExport";
 import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import { fitPages } from "./reportSize";
+import { deliverPdf, type Delivery } from "./reportDownload";
 import { safeList, safeText } from "./reportLanguage";
 import { classAverage, observations, topicsToFocus, type ClassAverage } from "./reportSummary";
 import { markedCopyPages } from "./markedCopyExport";
@@ -916,23 +916,8 @@ export async function downloadAdvancedReport(
   opts: { urls: Record<string, string>; blind: boolean;
           /** The session's other copies, for the class average. Omitted = no average shown. */
           classSheets?: CheckSheet[] },
-): Promise<void> {
+): Promise<Delivery> {
   const blob = await buildAdvancedReportPdf(session, sheet, solutions, advice, opts);
-  const { data: auth } = await supabase.auth.getSession();
-  const uid = auth.session?.user.id;
-  if (!uid) throw new Error("Please log in again.");
-  const folder = `${uid}/${session.id}/${sheet.id}/rendered`;
-  const path = `${folder}/report_${Date.now()}.pdf`;
-  const store = supabase.storage.from(BUCKET);
-  const { error } = await store.upload(path, blob, { contentType: "application/pdf", upsert: false });
-  if (error) throw new Error(error.message);
-  // keep only the newest report of this sheet (the marked copy, marked_<ts>.pdf, is left alone)
-  const { data: old } = await store.list(folder);
-  const stale = (old || []).map(f => `${folder}/${f.name}`).filter(p => p !== path && /\/report_\d+\.pdf$/.test(p));
-  if (stale.length) await store.remove(stale);
-  const { data: signed, error: signError } = await store.createSignedUrl(path, 600, {
-    download: advancedReportFileName(session, sheet, opts.blind),
-  });
-  if (signError || !signed?.signedUrl) throw new Error(signError?.message || "Could not create the download link.");
-  window.location.assign(signed.signedUrl);
+  return deliverPdf(blob, { sessionId: session.id, sheetId: sheet.id, kind: "report",
+                            fileName: advancedReportFileName(session, sheet, opts.blind) });
 }

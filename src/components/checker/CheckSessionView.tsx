@@ -33,6 +33,7 @@ import {
 import { humanError } from "./checkerFetch";
 import { downloadMarkedCopy, markedCopyPages } from "./markedCopyExport";
 import { downloadAdvancedReport } from "./advancedReportExport";
+import { announceDownload, type Delivery } from "./reportDownload";
 import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import CheckLeaderboard from "./CheckLeaderboard";
 import StudentPicker from "./StudentPicker";
@@ -496,6 +497,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     const t = toast.loading(isAdvanced ? `Preparing ${nameOf(s)}'s advanced report…` : `Preparing ${nameOf(s)}'s checked copy…`);
     let note: string | null = null;      // set when the report had to be made without its personal tips
     try {
+      let delivery: Delivery;
       if (isAdvanced) {
         const parts = await freshAdvancedParts(session.id, s.id, {
           onWait: () => toast.loading(`AI is still analysing ${nameOf(s)}'s answers — about a minute…`, { id: t }),
@@ -504,16 +506,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
         setSession(prev => prev && { ...prev, solutions: parts.solutions, solutions_status: parts.solutions_status });
         // The session's copies travel with the report: the class average is computed from them, and
         // shown only once there are enough of them to mean anything (reportSummary.MIN_CLASS_COPIES).
-        await downloadAdvancedReport(session, s, (parts.solutions as unknown as Solutions | null) ?? null,
+        delivery = await downloadAdvancedReport(session, s, (parts.solutions as unknown as Solutions | null) ?? null,
           (parts.advice as unknown as Advice | null) ?? null, { urls: {}, blind, classSheets: sheets });
         note = adviceMissingNote(parts);
       } else {
-        await downloadMarkedCopy(session, s, { urls: {}, blind });
+        delivery = await downloadMarkedCopy(session, s, { urls: {}, blind });
       }
       // The report is still downloaded — the marks and the question-wise breakdown do not depend on the tips —
       // but it used to say "Download started" and leave the teacher to find out the tips were missing.
-      if (note) toast.warning(note, { id: t, duration: 9000 });
-      else toast.success("Download started", { id: t });
+      announceDownload(delivery, { id: t, warning: note });
     } catch (e) {
       toast.error(`Download failed: ${humanError(e)}`, { id: t });
     }
@@ -1280,12 +1281,11 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
           onWait: () => { t = toast.loading("AI is still analysing the answers — about a minute…"); },
         });
         onChange({ advice: parts.advice, advice_status: parts.advice_status });
-        await downloadAdvancedReport(session, sheet, (parts.solutions as unknown as Solutions | null) ?? null,
+        const delivery = await downloadAdvancedReport(session, sheet, (parts.solutions as unknown as Solutions | null) ?? null,
           (parts.advice as unknown as Advice | null) ?? null, { urls, blind, classSheets });
-        const note = adviceMissingNote(parts);
-        if (note) toast.warning(note, { duration: 9000 });
+        announceDownload(delivery, { warning: adviceMissingNote(parts) });
       } else {
-        await downloadMarkedCopy(session, sheet, { urls, blind });
+        announceDownload(await downloadMarkedCopy(session, sheet, { urls, blind }));
       }
     } catch (e: any) {
       toast.error(`Download failed: ${humanError(e)}`);

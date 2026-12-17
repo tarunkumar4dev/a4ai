@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Button } from "@/components/ui/button";
 import { AiQuestionList, CopyReliabilitySummary, effectiveTotal } from "@/components/checker/AiGradeBreakdown";
 import { buildMarkedCopyPdf, downloadMarkedCopy } from "@/components/checker/markedCopyExport";
+import { announceDownload } from "@/components/checker/reportDownload";
 import type { CheckSession, CheckSheet } from "@/components/checker/copyCheckerApi";
 import { supabase } from "@/lib/supabaseClient";
 import { fmtIST } from "@/lib/uploadFlow";
@@ -110,7 +111,7 @@ export default function ReviewDrawer({ attempt, student, onClose, onChanged }: {
   async function downloadRedPen() {
     if (!sheet || !session) return;
     setPenBusy(true);
-    try { await downloadMarkedCopy(session, sheet, { urls: {}, blind: false }); }
+    try { announceDownload(await downloadMarkedCopy(session, sheet, { urls: {}, blind: false })); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Download failed."); }
     setPenBusy(false);
   }
