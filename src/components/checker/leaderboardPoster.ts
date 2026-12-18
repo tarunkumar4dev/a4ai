@@ -336,7 +336,7 @@ export async function renderLeaderboardPoster(o: PosterOptions): Promise<Blob> {
   if (o.graceNote) {
     box(ctx, X0, L.rowsEnd, CW, 2, C.line);
     font(ctx, 22, 600);
-    text(ctx, "* grace marks added by the teacher on top of the AI's marks", X0, L.rowsEnd + 40, C.faint);
+    text(ctx, "* bonus marks added by the teacher on top of the checked marks", X0, L.rowsEnd + 40, C.faint);
   }
   font(ctx, 22, 700);
   text(ctx, "Checked with a4ai  ·  a4ai.in", W / 2, L.cardBottom + 58, C.faint, "center");

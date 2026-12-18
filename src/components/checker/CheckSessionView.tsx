@@ -384,7 +384,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   async function recheckStudent(s: CheckSheet) {
     if (isChecked(s) && !(await ask({
       title: `Check ${nameOf(s)}'s copy again?`,
-      description: "The AI checks this copy once more (counts as one more AI check). Its marks are replaced; your grace marks stay.",
+      description: "Check this copy once more (counts as one more check). The marks are replaced; your bonus marks stay.",
       confirmLabel: "Check again",
     }))) return;
     void enqueue([s.id]);
@@ -396,9 +396,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     const max = (session?.rubric ? countedTotal(session.rubric) : null) ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null);
     const room = Math.min(100, max != null ? Math.max(0, Math.floor((max - base) * 2) / 2) : 100);
     const v = await edit({
-      title: `Grace marks · ${nameOf(s)}`,
-      description: `AI marks: ${base}${max != null ? ` / ${max}` : ""}. Grace marks are added on top and shown with a star, e.g. ${base}+2*.${max != null ? ` At most ${room} here.` : ""} Leave empty for none.`,
-      fields: [{ name: "grace", label: "Grace marks", value: graceOf(s) ? String(graceOf(s)) : "", maxLength: 5, inputMode: "decimal", placeholder: "e.g. 2" }],
+      title: `Bonus marks · ${nameOf(s)}`,
+      description: `Checked marks: ${base}${max != null ? ` / ${max}` : ""}. Bonus marks are added on top and shown with a star, e.g. ${base}+2*.${max != null ? ` At most ${room} here.` : ""} Leave empty for none.`,
+      fields: [{ name: "grace", label: "Bonus marks", value: graceOf(s) ? String(graceOf(s)) : "", maxLength: 5, inputMode: "decimal", placeholder: "e.g. 2" }],
       validate: ({ grace }) => {
         const t = (grace || "").trim();
         if (!t) return null;
@@ -416,7 +416,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       const row = await setGraceMarks(s.id, g);
       const next = { ...s, grace_marks: Number(row.grace_marks ?? g), final_marks: row.final_marks, status: row.status };
       patchSheet(s.id, { grace_marks: next.grace_marks, final_marks: next.final_marks, status: next.status });
-      toast.success(g ? `${nameOf(s)}: ${marksText(next)}${max != null ? `/${max}` : ""}` : `${nameOf(s)}: grace marks removed`);
+      toast.success(g ? `${nameOf(s)}: ${marksText(next)}${max != null ? `/${max}` : ""}` : `${nameOf(s)}: bonus marks removed`);
     } catch (e) {
       toast.error(humanError(e));
     }
@@ -500,7 +500,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       let delivery: Delivery;
       if (isAdvanced) {
         const parts = await freshAdvancedParts(session.id, s.id, {
-          onWait: () => toast.loading(`AI is still analysing ${nameOf(s)}'s answers — about a minute…`, { id: t }),
+          onWait: () => toast.loading(`Still working on ${nameOf(s)}'s copy — about a minute…`, { id: t }),
         });
         patchSheet(s.id, { advice: parts.advice, advice_status: parts.advice_status });
         setSession(prev => prev && { ...prev, solutions: parts.solutions, solutions_status: parts.solutions_status });
@@ -543,7 +543,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
         label: session?.report_level === "advanced" ? "Download advanced report" : "Download checked copy",
         icon: Download, onSelect: () => void downloadChecked(s),
       },
-      done && { label: graceOf(s) ? `Change grace marks (+${graceOf(s)})` : "Give grace marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
+      done && { label: graceOf(s) ? `Change bonus marks (+${graceOf(s)})` : "Give bonus marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
       { label: "Edit name & roll no", icon: Pencil, onSelect: () => void editStudent(s) },
       s.status === "uploaded" && s.pages.length > 0 && { label: "Check this copy", icon: ScanSearch, onSelect: () => void enqueue([s.id]) },
       (isChecked(s) || s.status === "failed") && s.pages.length > 0 &&
@@ -637,7 +637,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const checkingState = (s: CheckSheet): { label: string; note: string; held: boolean } => {
     const job = jobs?.copies.get(s.id);
     if (job?.state === "blocked_quota") return { label: "Checks tomorrow", held: true,
-      note: job.error || "Today's AI check limit is reached. This copy is checked tomorrow, on its own." };
+      note: job.error || "Today's check limit is reached. This copy is checked tomorrow, on its own." };
     if (!rubricReady) return { label: "Waiting for scheme", held: false,
       note: "Waiting for the marking scheme. This copy is checked as soon as it is ready — you can close this page." };
     if (job?.state === "failed_retryable") return { label: "Retrying…", held: false,
@@ -704,7 +704,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             <p className="text-xs leading-5 text-amber-900">
               {session.rubric!.stated_max_marks
                 ? "Fix the marks: enter the paper's total and the scheme is rebuilt to match it."
-                : `The paper doesn't show its total marks, so the AI estimated ${countedTotal(session.rubric!)}. Is the paper out of a different total?`}
+                : `The paper doesn't show its total marks, so we read it as ${countedTotal(session.rubric!)}. Is the paper out of a different total?`}
             </p>
             <div className="mt-2 flex gap-2">
               <input inputMode="decimal" value={totalFix} onChange={e => setTotalFix(e.target.value.replace(/[^0-9.]/g, ""))}
@@ -716,7 +716,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           </div>
         )}
         {schemeQuestions.some(q => q.scheme_source === "estimated") && (
-          <p className="mt-2.5 flex items-start gap-1.5 text-xs leading-5 text-amber-800"><AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> Some marks splits were estimated by AI (orange) — open the scheme to check them.</p>
+          <p className="mt-2.5 flex items-start gap-1.5 text-xs leading-5 text-amber-800"><AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> Some marks splits were auto-derived (orange) — open the scheme to check them.</p>
         )}
         {showScheme ? (
           <div id="marking-scheme-details" className="ck-reveal mt-3"><SchemeList session={session} /></div>
@@ -862,7 +862,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             )}
             {quotaHeld > 0 && (
               <p className="mt-4 flex items-start gap-1.5 text-left text-xs font-semibold leading-5 text-amber-800">
-                <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> Today's AI check limit is reached: {copies(quotaHeld)} will be checked tomorrow, on their own.
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> Today's check limit is reached: {copies(quotaHeld)} will be checked tomorrow, on their own.
               </p>
             )}
             <p className="mt-4 text-xs font-medium text-gray-500">You can close this page — checking continues on the server. Come back any time for the scores.</p>
@@ -1278,7 +1278,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     try {
       if (session.report_level === "advanced") {   // never the simple copy for an advanced check (see downloadChecked)
         const parts = await freshAdvancedParts(session.id, sheet.id, {
-          onWait: () => { t = toast.loading("AI is still analysing the answers — about a minute…"); },
+          onWait: () => { t = toast.loading("Still working on this copy — about a minute…"); },
         });
         onChange({ advice: parts.advice, advice_status: parts.advice_status });
         const delivery = await downloadAdvancedReport(session, sheet, (parts.solutions as unknown as Solutions | null) ?? null,
@@ -1505,7 +1505,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
           {!r && (sheet.status === "pending" || sheet.status === "uploaded") && (
             <div className="hidden rounded-2xl border border-dashed border-gray-300 bg-white/60 p-6 text-center text-sm leading-6 text-gray-600 md:block">
               <ScanSearch size={22} className="mx-auto mb-2 text-gray-400" aria-hidden="true" />
-              The AI's marks will show here. Tap Done — the copy is checked on the server.
+              The marks will show here. Tap Done — the copy is checked on the server.
             </div>
           )}
 
@@ -1520,18 +1520,18 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                   </span>
                 </div>
                 {grace > 0 && (
-                  <p className="mt-1.5 text-xs font-semibold text-gray-600">{baseTotal(sheet)} by the AI + {grace} grace marks (*) = {sheetTotal(sheet)}</p>
+                  <p className="mt-1.5 text-xs font-semibold text-gray-600">{baseTotal(sheet)} checked + {grace} bonus (*) = {sheetTotal(sheet)}</p>
                 )}
                 <div className="ck-bar ck-bar--ink mt-3 h-1.5" aria-hidden="true">
                   <span style={{ "--p": Math.min(1, (pct ?? 0) / 100) } as React.CSSProperties} />
                 </div>
                 {r.teacher_total != null && (
-                  <p className="mt-2 text-xs leading-5 text-gray-600">Includes question marks changed before marks were locked (the AI gave {r.total_marks_awarded}).</p>
+                  <p className="mt-2 text-xs leading-5 text-gray-600">Includes question marks changed before marks were locked (checked at {r.total_marks_awarded}).</p>
                 )}
                 {r.overall_remarks && <p className="mt-3 text-[13px] leading-5 text-gray-700"><MathText text={r.overall_remarks} /></p>}
                 {(r.needs_review_count || 0) > 0 && (
                   <p className="mt-3 flex items-start gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold leading-5 text-amber-800 ring-1 ring-inset ring-amber-200">
-                    <Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> The AI was unsure about {r.needs_review_count} answer{r.needs_review_count === 1 ? "" : "s"} (marked below). Have a look — add grace marks or check the copy again if needed.
+                    <Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> {r.needs_review_count} answer{r.needs_review_count === 1 ? "" : "s"} to look over (marked below). Have a quick look — add bonus marks or re-check the copy if needed.
                   </p>
                 )}
                 {sheet.review_blocked && (
@@ -1556,9 +1556,9 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                   </div>
                 )}
                 <button onClick={onGrace} className="ck-btn ck-btn-secondary mt-3.5 min-h-[44px] w-full rounded-xl px-4 text-[13px] sm:w-auto">
-                  <CirclePlus size={15} aria-hidden="true" /> {grace ? `Change grace marks (+${grace})` : "Give grace marks"}
+                  <CirclePlus size={15} aria-hidden="true" /> {grace ? `Change bonus marks (+${grace})` : "Give bonus marks"}
                 </button>
-                <p className="mt-2 text-[11.5px] leading-4 text-gray-500">The AI's marks can't be changed. Grace marks are added on top and shown with a *.</p>
+                <p className="mt-2 text-[11.5px] leading-4 text-gray-500">The checked marks can't be changed. Bonus marks are added on top and shown with a *.</p>
               </div>
               {session.report_level === "advanced" && sheet.advice_status === "building" && (
                 <div className="flex items-center gap-2.5 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900" role="status">

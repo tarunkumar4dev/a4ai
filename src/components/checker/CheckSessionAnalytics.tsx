@@ -65,7 +65,7 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
           <div className="ck-bar ck-bar--ink h-2.5">
             <span style={{ "--p": Math.min(100, stats.avg ?? 0) / 100 } as React.CSSProperties} />
           </div>
-          <p className="mt-1.5 text-xs text-gray-600">from {stats.approved} checked {stats.approved === 1 ? "copy" : "copies"} (grace marks included)</p>
+          <p className="mt-1.5 text-xs text-gray-600">from {stats.approved} checked {stats.approved === 1 ? "copy" : "copies"} (bonus marks included)</p>
         </div>
       </div>
 
@@ -113,10 +113,10 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
       {/* 3. Needs review */}
       <div>
         <p className="mb-2 text-[13px] font-semibold text-gray-700">
-          Answers the AI was unsure about · {stats.review.length} {stats.review.length === 1 ? "student" : "students"}
+          Answers to look over · {stats.review.length} {stats.review.length === 1 ? "student" : "students"}
         </p>
         {stats.review.length === 0 ? (
-          <p className="text-xs text-gray-600">None — the AI was sure about every answer.</p>
+          <p className="text-xs text-gray-600">None — nothing was flagged for a second look.</p>
         ) : (
           <div className="flex flex-wrap gap-1.5">
             {stats.review.map(s => (

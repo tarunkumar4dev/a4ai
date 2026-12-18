@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabaseClient";
 export const NETWORK_ERROR = "Couldn't reach the server. Try again.";
 export const SERVER_ERROR = "The server has a problem. Try again in a moment.";
 export const SESSION_ERROR = "Session expired. Please log in again.";
-export const AI_BUSY_ERROR = "AI is busy, please try again in a minute.";
+export const AI_BUSY_ERROR = "The checker is busy, please try again in a minute.";
 const GENERIC_ERROR = "Something went wrong. Try again.";
 
 export async function checkerFetch(url: string, method: "GET" | "POST" | "PATCH", body?: unknown) {

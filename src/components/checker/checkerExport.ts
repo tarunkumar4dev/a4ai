@@ -79,8 +79,8 @@ export function questionNumbers(session: CheckSession, sheets: CheckSheet[]): st
 export async function exportSessionResults(session: CheckSession, sheets: CheckSheet[]): Promise<void> {
   const XLSX = await import("xlsx");
   const qNos = questionNumbers(session, sheets);
-  const header = ["Student Name", "Roll No", "Marks", "Grace Marks", "Total Marks Awarded", "Max Marks", "Percentage",
-    ...qNos.map(q => `Q${q} Marks`), "Overall Remarks (AI)"];
+  const header = ["Student Name", "Roll No", "Marks", "Bonus Marks", "Total Marks Awarded", "Max Marks", "Percentage",
+    ...qNos.map(q => `Q${q} Marks`), "Overall Remarks"];
 
   const rows = sheets.map(s => {
     const r = s.ai_result;
