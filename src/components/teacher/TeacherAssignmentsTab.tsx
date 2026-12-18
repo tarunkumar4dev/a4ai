@@ -517,8 +517,8 @@ export default function TeacherAssignmentsTab() {
   async function approveAllClean() {
     const clean = submissions.filter(s => s.status !== "graded" && s.ai_status === "done" && s.ai_result
       && !(s.ai_result.needs_review_count || 0));
-    if (clean.length === 0) { toast.info("No AI-checked submissions without review flags."); return; }
-    if (!confirm(`Approve AI marks for ${clean.length} submission(s)? Students will see marks and feedback.`)) return;
+    if (clean.length === 0) { toast.info("No checked submissions without review flags."); return; }
+    if (!confirm(`Approve marks for ${clean.length} submission(s)? Students will see marks and feedback.`)) return;
     setBulkGrading(true);
     const results = await Promise.all(clean.map(s => supabase.from("submissions").update({
       grade: s.ai_marks, feedback: feedbackFromAi(s.ai_result!),
@@ -635,10 +635,10 @@ export default function TeacherAssignmentsTab() {
 
             <div style={{ padding: 16, borderRadius: 12, background: "#F5F3FF", border: "1px solid #DDD6FE" }}>
               <label style={{ fontSize: "0.75rem", fontWeight: 700, color: "#6D28D9", display: "block", marginBottom: 4 }}>
-                ✨ ANSWER KEY FOR AI CHECKING (optional · private)
+                ✨ ANSWER KEY FOR AUTO-CHECKING (optional · private)
               </label>
               <p style={{ margin: "0 0 10px", fontSize: "0.75rem", color: "#7C3AED" }}>
-                Students never see this file. With the question paper PDF above, AI can check every submission against it.
+                Students never see this file. With the question paper PDF above, every submission is checked against it.
               </p>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 170px", gap: 10 }}>
                 <div onClick={() => keyRef.current?.click()}
@@ -651,7 +651,7 @@ export default function TeacherAssignmentsTab() {
                           : "Click to upload answer key (PDF / image)"}
                       </p>}
                 </div>
-                <select className="ta-field" value={form.strictness} title="How strictly AI marks"
+                <select className="ta-field" value={form.strictness} title="How strictly the checker marks"
                   onChange={e => setForm({ ...form, strictness: e.target.value as Strictness })} style={{ background: "#fff" }}>
                   <option value="easy">Lenient</option>
                   <option value="medium">Standard</option>
@@ -727,13 +727,13 @@ export default function TeacherAssignmentsTab() {
             return (
               <div className="ta-card" style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", background: "linear-gradient(135deg, #F5F3FF, #EEF2FF)" }}>
                 <div style={{ flex: 1, minWidth: 220 }}>
-                  <p style={{ margin: 0, fontSize: "0.875rem", fontWeight: 800, color: "#4C1D95" }}>✨ AI checking</p>
+                  <p style={{ margin: 0, fontSize: "0.875rem", fontWeight: 800, color: "#4C1D95" }}>✨ Smart checking</p>
                   <p style={{ margin: "2px 0 0", fontSize: "0.75rem", color: "#6D28D9" }}>
                     {!ready
                       ? (!activeAssignment.file_url ? "Attach the question paper PDF and an answer key (Edit) to enable." : "Attach an answer key (Edit) to enable.")
                       : aiRun
                         ? (aiRun.phase === "rubric" ? "Reading question paper + answer key…" : `Checking ${aiRun.done}/${aiRun.total}${aiRun.failed ? ` · ${aiRun.failed} failed` : ""}…`)
-                        : `AI marks each answer point by point. You review, then approve — students see marks only after approval.`}
+                        : `Each answer is marked point by point. You review, then approve — students see marks only after approval.`}
                   </p>
                   {aiRun && aiRun.phase === "grading" && (
                     <div style={{ height: 4, background: "#DDD6FE", borderRadius: 2, marginTop: 8, overflow: "hidden" }}>
@@ -750,7 +750,7 @@ export default function TeacherAssignmentsTab() {
                         </button>
                       )}
                       <button className="ta-btn-primary" disabled={!ready || pending === 0} onClick={() => runAiCheck()}>
-                        ✨ AI check {pending > 0 ? pending : ""}
+                        ✨ Check {pending > 0 ? pending : ""}
                       </button>
                     </>}
               </div>
@@ -842,12 +842,12 @@ export default function TeacherAssignmentsTab() {
                         )}
                         {sub.status !== "graded" && sub.ai_status === "failed" && (
                           <button className="ta-btn-danger" style={{ fontSize: "0.75rem" }} title={sub.ai_error || ""}
-                            disabled={!!aiRun} onClick={() => runAiCheck(sub.id)}>⚠ AI failed · Retry</button>
+                            disabled={!!aiRun} onClick={() => runAiCheck(sub.id)}>⚠ Check failed · Retry</button>
                         )}
                         {sub.status !== "graded" && sub.ai_status === "done" && sub.ai_result && (
                           <button className="ta-btn-ghost" style={{ fontSize: "0.75rem", background: "#EDE9FE", color: "#5B21B6" }}
                             onClick={() => aiOpenId === sub.id ? (setAiOpenId(null), setGradingId(null)) : openAiReview(sub)}>
-                            ✨ AI {sub.ai_marks}/{sub.ai_max_marks}
+                            ✨ {sub.ai_marks}/{sub.ai_max_marks}
                             {(sub.ai_result.needs_review_count || 0) > 0 && <span style={{ color: "#C2410C" }}> · {sub.ai_result.needs_review_count} to review</span>}
                           </button>
                         )}
@@ -878,7 +878,7 @@ export default function TeacherAssignmentsTab() {
                     {aiOpenId === sub.id && sub.ai_result && (
                       <div className="ta-fade" style={{ marginTop: 12, border: "1px solid #E9D5FF", borderRadius: 12, overflow: "hidden", background: "#fff" }}>
                         <div style={{ padding: "10px 16px", background: "#FAF5FF", fontSize: "0.75rem", color: "#6B21A8" }}>
-                          <b>AI: {sub.ai_result.total_marks_awarded}/{sub.ai_result.max_marks}</b> ({sub.ai_result.percentage}%) — {sub.ai_result.overall_remarks}
+                          <b>Checked: {sub.ai_result.total_marks_awarded}/{sub.ai_result.max_marks}</b> ({sub.ai_result.percentage}%) — {sub.ai_result.overall_remarks}
                           <span style={{ display: "block", marginTop: 2, color: "#9333EA" }}>Open a question to see each marking point and what the student wrote. Edit marks below if needed.</span>
                         </div>
                         <AiQuestionList questions={sub.ai_result.graded_questions || []} />
@@ -998,7 +998,7 @@ export default function TeacherAssignmentsTab() {
                           )}
                           {a.max_marks && <span className="ta-badge" style={{ background: "#F1F5F9", color: "#64748B" }}>⭐ {a.max_marks} marks</span>}
                           {a.file_url && <span style={{ fontSize: "0.6875rem", color: "#6366F1", fontWeight: 700 }}>📎 PDF</span>}
-                          {a.ai_key_name && <span className="ta-badge" style={{ background: "#F5F3FF", color: "#7C3AED" }}>✨ AI ready</span>}
+                          {a.ai_key_name && <span className="ta-badge" style={{ background: "#F5F3FF", color: "#7C3AED" }}>✨ Ready to check</span>}
                           {(a.late_count || 0) > 0 && (
                             <span className="ta-badge" style={{ background: "#FEE2E2", color: "#DC2626" }}>
                               ⚠ {a.late_count} late

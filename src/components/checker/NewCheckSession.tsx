@@ -254,7 +254,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
             {keyFiles.length === 0 && qpFiles.length > 0 && (
               <p role="status" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-                No answer key: AI will write the answers itself. Check the marking scheme before adding copies.
+                No answer key: the answers will be worked out from the paper itself. Check the marking scheme before adding copies.
               </p>
             )}
           </div>
@@ -282,7 +282,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
                 placeholder="e.g. 35" aria-describedby="check-total-help" aria-invalid={!totalValid}
                 className="ck-input mt-1.5 sm:max-w-[10rem]" />
               <p id="check-total-help" className="mt-1.5 text-xs leading-5 text-gray-600">
-                As printed on the paper ("Maximum Marks"). If the paper doesn't show marks for each question, the AI splits this total — otherwise it has to guess.
+                As printed on the paper ("Maximum Marks"). If the paper doesn't show marks for each question, this total is split across them automatically — otherwise it has to be guessed.
               </p>
             </div>
           )}

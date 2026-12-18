@@ -63,7 +63,6 @@ const EXEMPT: string[] = [
   "src/components/ErrorMessage.tsx",
   "src/components/ModuleCreator.tsx",
   "src/components/teacher/MyTestsView.tsx",
-  "src/components/teacher/TeacherAssignmentsTab.tsx",
   "src/components/teacher/WorksheetGenerator.tsx",
   "src/components/teacher/analytics/QuestionAnalysis.tsx",
   "src/components/voice/",                               // voice agent, different feature
@@ -161,7 +160,17 @@ const isIdentifierLikeString = (s: string): boolean => {
   return body.length <= 32 && /^[a-z][a-z0-9_-]*$/.test(body);
 };
 
-// Scan one file for banned words anywhere inside RENDERED text.
+// Line-by-line scanner. Each line's rendered text comes from three sources, and we scan each
+// kind separately so a code identifier like `q.reliability` on a line of JSX attributes does
+// not trip the check for "reliability" in a JSX child text.
+//
+// Kinds:
+//   1. String literal  ("…" / '…')  — unless it's a program-internal token like "ai".
+//   2. Template literal (`…`) — its ${…} expressions are code; the surrounding text is rendered.
+//   3. JSX text on the SAME line — content between `>` and `<`, with no `<`, `>`, `{`, `}` inside.
+//   4. A continuation line of JSX child text — a line with NO code punctuation at all, just
+//      words, spaces and punctuation marks. This catches the multi-line case
+//      `<p>\n  Some AI text here.\n</p>` where kind (3) stops at the newline.
 function scanFile(path: string): { line: number; text: string; word: string }[] {
   const src = readFileSync(path, "utf-8");
   const stripped = stripComments(src);
@@ -183,6 +192,15 @@ function scanFile(path: string): { line: number; text: string; word: string }[] 
       if (!/[A-Za-z/]\s*$/.test(before)) continue;
       if (!/[A-Za-z]/.test(m)) continue;
       pieces.push(m);
+    }
+
+    // Kind 4 — a continuation line of JSX child text. No code punctuation, enough letters
+    // to look like a sentence. "Pure text" lines in well-formatted TSX:
+    //   - Contain no < > { } " ' ` = ; ( ) [ ] (JSX siblings and code all use these)
+    //   - Have at least one word of 3+ letters to avoid bare punctuation/decoration lines
+    const bare = line.trim();
+    if (bare && !/[<>{}"'`=;()[\]]/.test(bare) && /[A-Za-z]{3,}/.test(bare)) {
+      pieces.push(bare);
     }
 
     for (const piece of pieces) {
