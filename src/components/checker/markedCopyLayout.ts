@@ -419,7 +419,7 @@ export function answerInkExtent(g: InkGrid, edgeRows: number, minCells = 2):
 export interface SummaryRow { q_no: string; marks: string; max: string; sub: string | null; comment: string; review: string[] }
 
 export const REVIEW_TEXT: Record<string, string> = {
-  empty_answer: "Empty answer", illegible: "Hard to read", low_confidence: "Low confidence", key_missing: "No answer key",
+  empty_answer: "Empty answer", illegible: "Hard to read", low_confidence: "To review", key_missing: "No answer key",
   blank_pages: "Blank pages", bad_scan: "Bad scan",
 };
 const reviewText = (r: string) => REVIEW_TEXT[r] || r.replace(/_/g, " ");

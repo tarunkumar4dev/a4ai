@@ -122,7 +122,7 @@ export default function CheckLeaderboard({ sheets, paperMax, nameOf, onOpen, act
 
       {anyGrace && (
         <p className="border-t border-gray-100 px-4 py-2.5 text-[11.5px] font-medium text-gray-600 sm:px-5">
-          <b className="font-extrabold text-gray-900">*</b> grace marks you added on top of the AI's marks
+          <b className="font-extrabold text-gray-900">*</b> grace marks you added on top of the checked marks
         </p>
       )}
 
@@ -203,11 +203,11 @@ function PodiumCard({ row, nameOf, onOpen, actions }: {
         </span>
         <span className="mt-1 line-clamp-2 w-full break-words px-1 text-[13px] font-bold leading-[1.25] text-gray-900 sm:text-sm">{nameOf(s)}</span>
         <span className="mt-auto pt-2.5 text-base font-extrabold tabular-nums leading-none text-gray-900"
-          title={grace ? `${baseTotal(s)} by the AI + ${grace} grace` : undefined}>
+          title={grace ? `${baseTotal(s)} checked + ${grace} grace` : undefined}>
           {marksText(s)}{max != null && <span className="text-[11px] font-bold text-gray-500">/{max}</span>}
         </span>
         {pct != null && <span className="mt-1 text-[11px] font-bold tabular-nums text-gray-600">{Math.round(pct)}%</span>}
-        {unsure > 0 && <span className="mt-1 text-[10.5px] font-bold text-amber-700">AI unsure on {unsure}</span>}
+        {unsure > 0 && <span className="mt-1 text-[10.5px] font-bold text-amber-700">{unsure} to review</span>}
       </button>
       {/* outside the card button (a button can't hold another one). A small round badge on the card's corner, clear
           of the ribbon; it rises with the card on hover (.ck-pod-card:hover + .ck-pod-menu) */}
@@ -241,11 +241,11 @@ function ListRow({ row, nameOf, onOpen, actions }: {
         </span>
         <span className="shrink-0 text-right">
           <span className="block text-base font-extrabold tabular-nums leading-tight text-gray-900"
-            title={grace ? `${baseTotal(s)} by the AI + ${grace} grace` : undefined}>
+            title={grace ? `${baseTotal(s)} checked + ${grace} grace` : undefined}>
             {marksText(s)}{max != null && <span className="text-xs font-bold text-gray-500">/{max}</span>}
           </span>
           <span className={`block text-[11px] font-bold ${unsure ? "text-amber-700" : "text-emerald-700"}`}>
-            {unsure ? `AI unsure on ${unsure}` : "Checked"}
+            {unsure ? `${unsure} to review` : "Checked"}
           </span>
         </span>
       </button>

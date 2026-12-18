@@ -7,6 +7,7 @@ import MathText from "../MathText";
 
 import React, { useState } from "react";
 import { BookOpen, Check, ChevronDown, Lightbulb, Pencil, Sparkles, Users, X } from "lucide-react";
+import { safeList } from "./reportLanguage";
 
 export type Verdict = "full" | "mostly" | "partial" | "none";
 
@@ -84,14 +85,17 @@ export interface GradedQuestion {
   second_check?: SecondCheck;
 }
 
+// "Trust" labels, not reliability — a teacher reads them as "which of my own marks I should glance at
+// again before I share this copy", not as a machine-origin confidence score.
 export const RELIABILITY_STYLE: Record<Reliability["level"], { label: string; cls: string; dot: string }> = {
-  high:   { label: "Reliable",       dot: "bg-emerald-500", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" },
-  medium: { label: "Fairly reliable", dot: "bg-amber-500",  cls: "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300" },
-  low:    { label: "Check this",     dot: "bg-red-500",     cls: "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300" },
+  high:   { label: "Clear",       dot: "bg-emerald-500", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300" },
+  medium: { label: "Worth a look", dot: "bg-amber-500",  cls: "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300" },
+  low:    { label: "Check this",  dot: "bg-red-500",     cls: "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300" },
 };
 
 export function reliabilityTitle(r: Reliability): string {
-  return [`Reliability ${r.score}/100`, ...r.good.map(g => `✓ ${g}`), ...r.bad.map(b => `! ${b}`)].join("\n");
+  // safeList drops any backend-sourced phrase that still says "AI", "grace", etc. — see reportLanguage.ts.
+  return [`Trust ${r.score}/100`, ...safeList(r.good).map(g => `✓ ${g}`), ...safeList(r.bad).map(b => `! ${b}`)].join("\n");
 }
 
 export function ReliabilityChip({ r }: { r?: Reliability }) {
@@ -99,7 +103,7 @@ export function ReliabilityChip({ r }: { r?: Reliability }) {
   const s = RELIABILITY_STYLE[r.level];
   return (
     <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0 tabular-nums ${s.cls}`}
-      title={reliabilityTitle(r)} aria-label={`Reliability ${r.score} out of 100, ${s.label}`}>
+      title={reliabilityTitle(r)} aria-label={`Trust ${r.score} out of 100, ${s.label}`}>
       <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} aria-hidden="true" />{r.score}
     </span>
   );
@@ -111,14 +115,14 @@ function ReliabilityDetail({ r, sc, maxMarks }: { r?: Reliability; sc?: SecondCh
     <div className="text-xs rounded-lg border border-gray-100 dark:border-gray-800 px-3 py-2 space-y-0.5">
       {r && (
         <p className="font-semibold text-gray-700 dark:text-gray-300">
-          Reliability {r.score}/100 · {RELIABILITY_STYLE[r.level].label}
+          Trust {r.score}/100 · {RELIABILITY_STYLE[r.level].label}
         </p>
       )}
-      {r?.good.map(g => <p key={g} className="text-emerald-700 dark:text-emerald-400">✓ {g}</p>)}
-      {r?.bad.map(b => <p key={b} className="text-red-600 dark:text-red-400">! {b}</p>)}
+      {safeList(r?.good).map(g => <p key={g} className="text-emerald-700 dark:text-emerald-400">✓ {g}</p>)}
+      {safeList(r?.bad).map(b => <p key={b} className="text-red-600 dark:text-red-400">! {b}</p>)}
       {sc && !sc.agree && (
         <div className="pt-1 text-orange-700 dark:text-orange-300">
-          <p>Second AI examiner: {sc.marks}/{maxMarks}. Marks were not changed — your call.</p>
+          <p>Second examiner: {sc.marks}/{maxMarks}. Marks were not changed — your call.</p>
           {sc.points.map(p => (
             <p key={p.id} className="text-gray-600 dark:text-gray-400">
               {p.id}: first {VERDICT_STYLE[p.first]?.label ?? p.first}, second {VERDICT_STYLE[p.second]?.label ?? p.second}{p.reason && <> — <MathText text={p.reason} /></>}
@@ -130,7 +134,7 @@ function ReliabilityDetail({ r, sc, maxMarks }: { r?: Reliability; sc?: SecondCh
   );
 }
 
-/** Copy-level line: how many answers can be trusted as-is, and what the second examiner found. */
+/** Copy-level line: how many answers are clear, and what the second examiner found. */
 export function CopyReliabilitySummary({ r }: { r?: CopyReliability | null }) {
   if (!r || r.score == null || !r.level) return null;
   const s = RELIABILITY_STYLE[r.level];
@@ -139,10 +143,10 @@ export function CopyReliabilitySummary({ r }: { r?: CopyReliability | null }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400">
       <span className={`inline-flex items-center gap-1 font-semibold px-2 py-0.5 rounded ${s.cls}`}>
-        <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} aria-hidden="true" />Marking reliability {r.score}/100
+        <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} aria-hidden="true" />Marking trust {r.score}/100
       </span>
-      <span>{q.high} reliable · {q.medium} fairly · {q.low} to check</span>
-      {sc && <span>Second AI examiner re-marked {sc.checked}: agreed on {sc.agreed}{sc.disagreed ? `, differed on ${sc.disagreed} (in Review)` : ""}</span>}
+      <span>{q.high} clear · {q.medium} worth a look · {q.low} to check</span>
+      {sc && <span>Second examiner re-marked {sc.checked}: agreed on {sc.agreed}{sc.disagreed ? `, differed on ${sc.disagreed} (in Review)` : ""}</span>}
     </div>
   );
 }
@@ -287,7 +291,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
         </span>
         {overridden && (
           <span className="text-[10px] font-bold text-blue-700 bg-blue-50 dark:bg-blue-900/40 dark:text-blue-300 rounded px-1.5 py-0.5 shrink-0"
-            title={q.teacher_note || "Changed by teacher"}>edited · AI {q.marks_awarded}</span>
+            title={q.teacher_note || "Changed by teacher"}>edited · was {q.marks_awarded}</span>
         )}
         {given && (
           // Teacher-side only. The student's report carries no trace that this question was given.
@@ -311,7 +315,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
         )}
         {!isNotAttempted && (q.reliability
           ? <ReliabilityChip r={q.reliability} />
-          : <span className={`w-2 h-2 rounded-full shrink-0 ${confDot}`} title={`Confidence: ${q.confidence}`} />)}
+          : <span className={`w-2 h-2 rounded-full shrink-0 ${confDot}`} title={q.confidence === "high" ? "Clear" : q.confidence === "medium" ? "Worth a look" : "Check this"} />)}
         <span className="order-last basis-full text-sm leading-5 text-gray-700 dark:text-gray-400 xl:order-none xl:basis-auto xl:truncate xl:flex-1"><MathText text={q.feedback} /></span>
         <div className="flex flex-wrap gap-1 shrink-0">
           {q.needs_review && q.counted !== false && <span className="text-xs bg-orange-100 dark:bg-orange-900/40 text-orange-700 px-2 py-0.5 rounded" title={(q.review_reasons || []).join(" · ")}>Review</span>}
@@ -411,7 +415,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
                 </>
               )}
               {q.scheme_source === "estimated" && (
-                <p className="text-xs text-gray-400">Marks split estimated by AI — the answer key had no per-point marks.</p>
+                <p className="text-xs text-gray-400">Marks split auto-derived — the answer key had no per-point marks.</p>
               )}
             </div>
           )}

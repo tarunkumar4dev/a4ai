@@ -105,9 +105,6 @@ export default function TestGeneratorPage() {
               <div className="min-w-0">
                 <h1 className="text-[13px] sm:text-base md:text-xl font-bold tracking-tight text-[#1B1B1B] truncate leading-tight">
                   a4ai
-                  <span className="text-[#1B1B1B]">
-                    Engine V1
-                  </span>
                 </h1>
                 <p className="text-[9px] sm:text-[10px] md:text-[11px] font-semibold text-gray-400 uppercase tracking-wider hidden sm:block">
                   Test Generator

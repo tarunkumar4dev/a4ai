@@ -115,13 +115,15 @@ describe("marked copy audience", () => {
     expect(text).not.toContainEqual("nothing flagged.");
   });
 
-  it("teacher copy shows the review section with the privacy label", async () => {
+  it("teacher copy shows the review section with the privacy label, and no AI-tell language", async () => {
     const text = await buildWith("teacher");
     const all = text.join(" ");
     expect(all).toContain("needs review");
     expect(all).toContain("(only visible to you)");
-    // The flagged answer appears
-    expect(all).toContain("low confidence");
+    // The flagged answer appears with the neutral "to review" label — not "low confidence".
+    expect(all).toContain("to review");
+    expect(all).not.toContain("confidence");
+    expect(all).not.toContain("unsure");
   });
 
   it("default audience (omitted) is treated as parent — fails safe", async () => {

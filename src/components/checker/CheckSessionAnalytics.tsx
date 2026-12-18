@@ -113,10 +113,10 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
       {/* 3. Needs review */}
       <div>
         <p className="mb-2 text-[13px] font-semibold text-gray-700">
-          Answers the AI was unsure about · {stats.review.length} {stats.review.length === 1 ? "student" : "students"}
+          Answers to look over · {stats.review.length} {stats.review.length === 1 ? "student" : "students"}
         </p>
         {stats.review.length === 0 ? (
-          <p className="text-xs text-gray-600">None — the AI was sure about every answer.</p>
+          <p className="text-xs text-gray-600">None — nothing was flagged for a second look.</p>
         ) : (
           <div className="flex flex-wrap gap-1.5">
             {stats.review.map(s => (

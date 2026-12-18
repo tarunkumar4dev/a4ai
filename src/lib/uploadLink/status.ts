@@ -37,7 +37,7 @@ export const needsPolling = (attempts: { status: string }[]) => attempts.some(a 
 export const REVIEW_LABEL: Record<ReviewReason, string> = {
   empty_answer: "Empty answer",
   illegible: "Hard to read",
-  low_confidence: "Not sure",
+  low_confidence: "To review",
   key_missing: "Answer key missing",
   blank_pages: "Blank pages",
   bad_scan: "Poor photo",
