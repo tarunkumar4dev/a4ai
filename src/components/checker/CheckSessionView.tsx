@@ -384,7 +384,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   async function recheckStudent(s: CheckSheet) {
     if (isChecked(s) && !(await ask({
       title: `Check ${nameOf(s)}'s copy again?`,
-      description: "Check this copy once more (counts as one more check). The marks are replaced; your bonus marks stay.",
+      description: "Check this copy once more (counts as one more check). The marks are replaced; your grace marks stay.",
       confirmLabel: "Check again",
     }))) return;
     void enqueue([s.id]);
@@ -396,9 +396,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     const max = (session?.rubric ? countedTotal(session.rubric) : null) ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null);
     const room = Math.min(100, max != null ? Math.max(0, Math.floor((max - base) * 2) / 2) : 100);
     const v = await edit({
-      title: `Bonus marks · ${nameOf(s)}`,
-      description: `Checked marks: ${base}${max != null ? ` / ${max}` : ""}. Bonus marks are added on top and shown with a star, e.g. ${base}+2*.${max != null ? ` At most ${room} here.` : ""} Leave empty for none.`,
-      fields: [{ name: "grace", label: "Bonus marks", value: graceOf(s) ? String(graceOf(s)) : "", maxLength: 5, inputMode: "decimal", placeholder: "e.g. 2" }],
+      title: `Grace marks · ${nameOf(s)}`,
+      description: `Checked marks: ${base}${max != null ? ` / ${max}` : ""}. Grace marks are added on top and shown with a star, e.g. ${base}+2*.${max != null ? ` At most ${room} here.` : ""} Leave empty for none.`,
+      fields: [{ name: "grace", label: "Grace marks", value: graceOf(s) ? String(graceOf(s)) : "", maxLength: 5, inputMode: "decimal", placeholder: "e.g. 2" }],
       validate: ({ grace }) => {
         const t = (grace || "").trim();
         if (!t) return null;
@@ -416,7 +416,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       const row = await setGraceMarks(s.id, g);
       const next = { ...s, grace_marks: Number(row.grace_marks ?? g), final_marks: row.final_marks, status: row.status };
       patchSheet(s.id, { grace_marks: next.grace_marks, final_marks: next.final_marks, status: next.status });
-      toast.success(g ? `${nameOf(s)}: ${marksText(next)}${max != null ? `/${max}` : ""}` : `${nameOf(s)}: bonus marks removed`);
+      toast.success(g ? `${nameOf(s)}: ${marksText(next)}${max != null ? `/${max}` : ""}` : `${nameOf(s)}: grace marks removed`);
     } catch (e) {
       toast.error(humanError(e));
     }
@@ -543,7 +543,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
         label: session?.report_level === "advanced" ? "Download advanced report" : "Download checked copy",
         icon: Download, onSelect: () => void downloadChecked(s),
       },
-      done && { label: graceOf(s) ? `Change bonus marks (+${graceOf(s)})` : "Give bonus marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
+      done && { label: graceOf(s) ? `Change grace marks (+${graceOf(s)})` : "Give grace marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
       { label: "Edit name & roll no", icon: Pencil, onSelect: () => void editStudent(s) },
       s.status === "uploaded" && s.pages.length > 0 && { label: "Check this copy", icon: ScanSearch, onSelect: () => void enqueue([s.id]) },
       (isChecked(s) || s.status === "failed") && s.pages.length > 0 &&
@@ -1520,7 +1520,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                   </span>
                 </div>
                 {grace > 0 && (
-                  <p className="mt-1.5 text-xs font-semibold text-gray-600">{baseTotal(sheet)} checked + {grace} bonus (*) = {sheetTotal(sheet)}</p>
+                  <p className="mt-1.5 text-xs font-semibold text-gray-600">{baseTotal(sheet)} checked + {grace} grace (*) = {sheetTotal(sheet)}</p>
                 )}
                 <div className="ck-bar ck-bar--ink mt-3 h-1.5" aria-hidden="true">
                   <span style={{ "--p": Math.min(1, (pct ?? 0) / 100) } as React.CSSProperties} />
@@ -1531,7 +1531,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                 {r.overall_remarks && <p className="mt-3 text-[13px] leading-5 text-gray-700"><MathText text={r.overall_remarks} /></p>}
                 {(r.needs_review_count || 0) > 0 && (
                   <p className="mt-3 flex items-start gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold leading-5 text-amber-800 ring-1 ring-inset ring-amber-200">
-                    <Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> {r.needs_review_count} answer{r.needs_review_count === 1 ? "" : "s"} to look over (marked below). Have a quick look — add bonus marks or re-check the copy if needed.
+                    <Eye size={14} className="mt-0.5 shrink-0" aria-hidden="true" /> {r.needs_review_count} answer{r.needs_review_count === 1 ? "" : "s"} to look over (marked below). Have a quick look — add grace marks or re-check the copy if needed.
                   </p>
                 )}
                 {sheet.review_blocked && (
@@ -1556,9 +1556,9 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                   </div>
                 )}
                 <button onClick={onGrace} className="ck-btn ck-btn-secondary mt-3.5 min-h-[44px] w-full rounded-xl px-4 text-[13px] sm:w-auto">
-                  <CirclePlus size={15} aria-hidden="true" /> {grace ? `Change bonus marks (+${grace})` : "Give bonus marks"}
+                  <CirclePlus size={15} aria-hidden="true" /> {grace ? `Change grace marks (+${grace})` : "Give grace marks"}
                 </button>
-                <p className="mt-2 text-[11.5px] leading-4 text-gray-500">The checked marks can't be changed. Bonus marks are added on top and shown with a *.</p>
+                <p className="mt-2 text-[11.5px] leading-4 text-gray-500">The checked marks can't be changed. Grace marks are added on top and shown with a *.</p>
               </div>
               {session.report_level === "advanced" && sheet.advice_status === "building" && (
                 <div className="flex items-center gap-2.5 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900" role="status">

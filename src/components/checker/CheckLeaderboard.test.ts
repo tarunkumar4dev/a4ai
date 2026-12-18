@@ -243,11 +243,11 @@ it("shows a placeholder while the classes are being read", async () => {
   expect(pods()).toHaveLength(0);
 });
 
-it("shows bonus marks and blind-mode names like before", async () => {
-  const graced = { ...sheet("a1", "Asha", 29), grace_marks: 2 } as CheckSheet;       // 27 checked + 2 bonus
+it("shows grace marks and blind-mode names like before", async () => {
+  const graced = { ...sheet("a1", "Asha", 29), grace_marks: 2 } as CheckSheet;       // 27 from the AI + 2 grace
   await mount({ sheets: [graced, ...SHEETS.slice(1)], nameOf: (s: CheckSheet) => `Student ${s.id}` });
   expect(host.textContent).toContain("27+2*");
-  expect(host.textContent).toContain("bonus marks you added");
+  expect(host.textContent).toContain("grace marks you added");
   expect(host.textContent).toContain("Student a1");
   expect(host.textContent).not.toContain("Asha");
 });

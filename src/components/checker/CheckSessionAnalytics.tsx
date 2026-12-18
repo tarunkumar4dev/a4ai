@@ -65,7 +65,7 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
           <div className="ck-bar ck-bar--ink h-2.5">
             <span style={{ "--p": Math.min(100, stats.avg ?? 0) / 100 } as React.CSSProperties} />
           </div>
-          <p className="mt-1.5 text-xs text-gray-600">from {stats.approved} checked {stats.approved === 1 ? "copy" : "copies"} (bonus marks included)</p>
+          <p className="mt-1.5 text-xs text-gray-600">from {stats.approved} checked {stats.approved === 1 ? "copy" : "copies"} (grace marks included)</p>
         </div>
       </div>
 

@@ -279,7 +279,7 @@ export async function setGraceMarks(sheetId: string, grace: number): Promise<Pic
     .select("status, final_marks, grace_marks").single();
   if (error) {
     if (/grace_marks/.test(error.message || "") && /column|schema cache/i.test(error.message || "")) {
-      throw new Error("Bonus marks can't be saved yet — the server update for them is not live. Try again later.");
+      throw new Error("Grace marks can't be saved yet — the server update for them is not live. Try again later.");
     }
     throw new Error(humanError(error));
   }

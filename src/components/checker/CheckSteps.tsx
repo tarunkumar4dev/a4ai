@@ -13,7 +13,7 @@ const HINT: Record<number, string> = {
   1: "Prepare the marking scheme first — every copy is checked against it.",
   2: "Add the students whose copies you will check.",
   3: "Open a student, photograph their copy and tap Done. It is checked on the server, even if you close this page.",
-  4: "Scores show up as copies are checked. Add bonus marks where you want, or check a copy again.",
+  4: "Scores show up as copies are checked. Add grace marks where you want, or check a copy again.",
   5: "Every copy is checked. Export the results or look at the class analytics.",
 };
 

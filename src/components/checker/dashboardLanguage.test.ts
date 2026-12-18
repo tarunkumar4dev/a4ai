@@ -3,54 +3,112 @@
 // (answer_checker/report_language.py), which only touches model-generated free text — this
 // catches them in CI instead of waiting for a founder screenshot.
 //
-// Scope — the teacher-facing copy-checking surface (CopyChecker, CheckSessionView and the
-// components it renders, plus the Copy Submissions tab that reuses the same labels):
-//   src/components/checker/**            (all files under here are part of the surface)
-//   src/components/teacher/copySubmissions/**
-//   src/lib/uploadLink/status.ts         (REVIEW_LABEL, rendered in the above)
-//   src/lib/contestImportMock.ts         (the Upload PDF → Contest mock job's messages)
-//
-// What this test does NOT cover (today):
-//   - Marketing / public pages (landing, FAQ, Footer, Nav), where "AI" is deliberate branding
-//     and a separate founder decision.
-//   - AI Sarthi chatbot (an openly-branded AI assistant surface).
-//   - The test generator form, worksheets and other product areas — separate scope.
-// Each is listed as a follow-up in the fix inventory, not addressed here.
+// Approach: deny-list.
+// Scan the entire `src/` tree for banned-word patterns, then exclude ONLY the files or
+// directories that are intentionally AI-branded (marketing surfaces, the AI Sarthi
+// chatbot, the test-generator feature, etc.). This keeps the regression guard honest:
+// any NEW file added anywhere under src/ is scanned by default, and only the explicit
+// exceptions listed below are allowed to use AI-tell wording.
 
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-// Whole-word matches, case-insensitive. "AI" must not fire inside "said", "air", "detail";
-// "may" (a different banned list, handled by reportLanguage) is not here.
+// Whole-word matches, case-insensitive. "AI" must not fire inside "said", "air", "detail".
+// "grace marks?" is NOT in this list — it's the teacher's own control, kept on the dashboard
+// by founder decision; the backend report_language.py still drops it from any parent/student
+// report text at save time.
 const BANNED = ["AI", "A\\.I\\.", "artificial intelligence", "unsure", "not sure",
-  "confidence", "reliable", "reliability", "unreliable", "disputed", "dispute",
-  "grace marks?"];
+  "confidence", "reliable", "reliability", "unreliable", "disputed", "dispute"];
 const BANNED_RE = new RegExp(`\\b(${BANNED.join("|")})\\b`, "i");
 
-// The dashboard surface.
-const ROOTS = [
-  "src/components/checker",
-  "src/components/teacher/copySubmissions",
-];
-// Single files that render into the above surface.
-const FILES = [
-  "src/lib/uploadLink/status.ts",
-  "src/lib/contestImportMock.ts",
+// Everything under src/, with a few top-level directories excluded wholesale.
+const ROOT = "src";
+
+// Deny-list — paths (relative to the repo root, forward slashes) that may contain
+// banned words legitimately. Each entry is either an exact file path, or a directory
+// prefix ending in "/" that excludes everything under it.
+//
+// This list is reviewable, specific, and narrow: a whole top-level directory is only
+// excluded when EVERY file in it is intentionally AI-branded (landing, chat).
+const EXEMPT: string[] = [
+  // ─── The regression guard itself + the banlist it defines ───
+  "src/components/checker/dashboardLanguage.test.ts",   // this file
+  "src/components/checker/reportLanguage.ts",            // defines BANNED / HEDGING
+
+  // ─── Marketing / public pages (AI-branded by design) ───
+  "src/components/FAQ.tsx",
+  "src/components/Footer.tsx",
+  "src/components/Navbar.tsx",
+  "src/components/LandingFeatures.tsx",
+  "src/components/landing/",                             // all landing slides / cards
+  "src/pages/LandingPage.tsx",
+  "src/pages/FeaturesPage.tsx",
+  "src/pages/product/PricingPage.tsx",
+  "src/pages/company/",                                  // careers, privacy
+  "src/pages/legal/",                                    // terms
+  "src/pages/Rules.tsx",
+  "src/pages/Resource.tsx",
+
+  // ─── AI Sarthi chatbot (an openly-branded AI assistant surface) ───
+  "src/components/chat/",
+
+  // ─── DashboardSidebar — the "AI" nav badge is intentional branding ───
+  "src/components/DashboardSidebar.tsx",
+
+  // ─── Test generator feature (different product area; founder scope is copy-checking) ───
+  "src/components/TestGeneratorForm.tsx",
+  "src/components/GeneratedTestView.tsx",
+  "src/components/AddManualQuestionModal.tsx",
+  "src/components/ErrorMessage.tsx",
+  "src/components/ModuleCreator.tsx",
+  "src/components/teacher/MyTestsView.tsx",
+  "src/components/teacher/TeacherAssignmentsTab.tsx",
+  "src/components/teacher/WorksheetGenerator.tsx",
+  "src/components/teacher/analytics/QuestionAnalysis.tsx",
+  "src/components/voice/",                               // voice agent, different feature
+  "src/pages/TestGeneratorPage.tsx",
+  "src/pages/TeacherDashboardPage.tsx",
+  "src/pages/DashboardPage.tsx",
+  "src/pages/ModulesPage.tsx",
+  "src/pages/StudentPortalPage.tsx",
+  "src/pages/admin/",
+  "src/pages/payment/",
+  "src/pages/practice/",
+  "src/pages/teacher/CommunityQuizCreatePage.tsx",
+
+  // ─── Hooks / libs / services that belong to the test-generator and other surfaces ───
+  "src/hooks/useTestGenerator.ts",
+  "src/lib/api.ts",
+  "src/lib/assignments.ts",
+  "src/lib/contestImportApi.ts",
+  "src/lib/formErrors.ts",
+  "src/lib/myTestsApi.ts",
+  "src/lib/pdfCompress.ts",
+  "src/lib/schema.ts",
+  "src/lib/submissionFiles.ts",
+  "src/lib/teacherAnalytics.ts",
+  "src/lib/teacherNav.ts",
+  "src/lib/testGenDraft.ts",
+  "src/lib/uploadLink/teacher.ts",
+  "src/lib/agent/",                                      // agent / voice contract
+
+  // ─── Attendance / HOD (different feature, has "AI & ML Lab" as a room name) ───
+  "src/components/attendance/HODAttendanceDashboard.tsx",
+
+  // ─── Resources / Blog (marketing content, not dashboard) ───
+  "src/pages/Resources/",
+
+  // ─── Answer-key import (admin-only; "Confidence" appears in validator error text
+  //      for a field in the imported JSON schema — used only by AnswerKeyImportPanel) ───
+  "src/lib/answerKeyImport.ts",
+
+  // ─── NCERT flashcard content — physics/chemistry domain terms like "reliable
+  //      digits" in a measurement context; nothing to do with marking confidence ───
+  "src/data/",
 ];
 
-// Files that legitimately define or test the banlist itself and are exempt:
-//   - reportLanguage.ts exports the BANNED / HEDGING constants.
-//   - *.test.ts files test the dashboard, not render in it.
-//   - dashboardLanguage.test.ts is this file.
-//   - markedCopy* layout tests / fixtures contain sample rendered text.
-const EXEMPT_FILENAMES = new Set([
-  "reportLanguage.ts",            // defines the banlist
-  "dashboardLanguage.test.ts",    // this file
-]);
-const isTestFile = (p: string) => /\.test\.ts$/.test(p) || /__tests__\//.test(p) || /\/fixtures\//.test(p);
-
-// Walk a directory recursively and collect .ts / .tsx files.
+// Walk `src/` recursively and collect .ts / .tsx files, using forward slashes.
 function tsFilesUnder(root: string): string[] {
   const out: string[] = [];
   const walk = (dir: string) => {
@@ -61,23 +119,24 @@ function tsFilesUnder(root: string): string[] {
       else if (/\.tsx?$/.test(name)) out.push(full);
     }
   };
-  try { walk(root); } catch { /* missing root: let the test report an empty surface explicitly */ }
-  return out;
+  walk(root);
+  return out.map(p => p.replace(/\\/g, "/"));
 }
 
-// Strip source comments so a comment that explains the banlist does not fail the test.
-// Newlines INSIDE block comments are kept so line numbers in violations match the real
-// source. Strings and template literals are kept intact — those are what we scan.
+// Whether a relative path is exempt (either listed outright or under a listed prefix).
+const isExempt = (rel: string): boolean =>
+  EXEMPT.some(e => e.endsWith("/") ? rel.startsWith(e) : rel === e);
+
+// Test files render nothing. Fixtures hold sample text, not shipped UI.
+const isTestOrFixture = (p: string) => /\.test\.ts$/.test(p) || /__tests__\//.test(p) || /\/fixtures\//.test(p);
+
+// Strip source comments so a comment explaining the banlist doesn't fail the test.
+// Newlines inside block comments are preserved so line numbers stay accurate.
 function stripComments(src: string): string {
   let out = "", i = 0;
   while (i < src.length) {
     const c = src[i], next = src[i + 1];
-    // line comment: skip to the newline (but keep the newline itself)
-    if (c === "/" && next === "/") {
-      while (i < src.length && src[i] !== "\n") i++;
-      continue;
-    }
-    // block comment: drop everything except newlines
+    if (c === "/" && next === "/") { while (i < src.length && src[i] !== "\n") i++; continue; }
     if (c === "/" && next === "*") {
       i += 2;
       while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
@@ -87,11 +146,8 @@ function stripComments(src: string): string {
       i += 2;
       continue;
     }
-    // single-quoted string
     if (c === "'") { out += c; i++; while (i < src.length && src[i] !== "'") { if (src[i] === "\\") out += src[i++]; out += src[i++]; } out += src[i++] ?? ""; continue; }
-    // double-quoted string
     if (c === '"') { out += c; i++; while (i < src.length && src[i] !== '"') { if (src[i] === "\\") out += src[i++]; out += src[i++]; } out += src[i++] ?? ""; continue; }
-    // template literal (kept whole, including ${expr}; the scanner strips ${expr} later)
     if (c === "`") { out += c; i++; while (i < src.length && src[i] !== "`") { if (src[i] === "\\") out += src[i++]; out += src[i++]; } out += src[i++] ?? ""; continue; }
     out += c; i++;
   }
@@ -99,17 +155,13 @@ function stripComments(src: string): string {
 }
 
 // A short string of program-internal tokens (enum values, status strings, config keys)
-// passed to the compiler, not rendered. "ai" as a status enum, "grace_marks" as a
-// column name, etc. One lowercase word, or words joined by -_, with no spaces.
+// passed to the compiler, not rendered. "ai" as a status enum, no spaces.
 const isIdentifierLikeString = (s: string): boolean => {
-  const body = s.slice(1, -1);                   // strip quotes
+  const body = s.slice(1, -1);
   return body.length <= 32 && /^[a-z][a-z0-9_-]*$/.test(body);
 };
 
-// Scan one file for banned words anywhere inside RENDERED text — a string literal
-// (double-quoted or single-quoted) that is not program-internal (see above), a
-// template literal's TEXT parts (with ${expressions} removed, so an identifier
-// inside an expression does not fire), or JSX text content between a > and a <.
+// Scan one file for banned words anywhere inside RENDERED text.
 function scanFile(path: string): { line: number; text: string; word: string }[] {
   const src = readFileSync(path, "utf-8");
   const stripped = stripComments(src);
@@ -120,22 +172,13 @@ function scanFile(path: string): { line: number; text: string; word: string }[] 
     const line = strippedLines[i];
     const pieces: string[] = [];
 
-    // Single-quoted and double-quoted string literals: skip the enum/key ones.
     for (const m of line.match(/"([^"\\]|\\.)*"|'([^'\\]|\\.)*'/g) || []) {
       if (!isIdentifierLikeString(m)) pieces.push(m);
     }
-
-    // Template literals: strip every ${...} expression (an identifier there is
-    // code, not rendered text), keep the surrounding text.
     for (const m of line.match(/`([^`\\]|\\.)*`/g) || []) {
       pieces.push(m.replace(/\$\{[^}]*\}/g, ""));
     }
-
-    // JSX text content between > and <, with no further < > { } inside — avoids
-    // catching a `for (...)` line that happens to have > and < on it.
     for (const m of line.match(/>[^<>{}]*</g) || []) {
-      // Needs at least one letter to be real text, and the > must look like
-      // the close of a JSX open tag — a preceding letter or /.
       const before = line.slice(0, line.indexOf(m));
       if (!/[A-Za-z/]\s*$/.test(before)) continue;
       if (!/[A-Za-z]/.test(m)) continue;
@@ -150,40 +193,58 @@ function scanFile(path: string): { line: number; text: string; word: string }[] 
   return out;
 }
 
-const allTargetFiles = (): string[] => {
-  const files = new Set<string>();
-  for (const r of ROOTS) for (const f of tsFilesUnder(r)) files.add(f);
-  for (const f of FILES) files.add(f);
-  const final: string[] = [];
-  for (const f of files) {
-    const rel = relative(".", f).replace(/\\/g, "/");
-    const name = rel.split("/").pop() ?? "";
-    if (EXEMPT_FILENAMES.has(name)) continue;
-    if (isTestFile(rel)) continue;
-    final.push(rel);
-  }
-  return final.sort();
+// The set of files actually scanned.
+const scannedFiles = (): string[] => {
+  const all = tsFilesUnder(ROOT);
+  return all
+    .map(f => relative(".", f).replace(/\\/g, "/"))
+    .filter(f => !isTestOrFixture(f))
+    .filter(f => !isExempt(f))
+    .sort();
 };
 
-describe("teacher-facing dashboard — no AI-tell language", () => {
-  it("scans a non-empty set of dashboard files", () => {
-    const files = allTargetFiles();
-    // Sanity: we must have found at least the main components, or the roots moved.
-    expect(files.length).toBeGreaterThan(5);
+describe("teacher-facing surfaces — no AI-tell language", () => {
+  it("scans a broad set of files and still covers the copy-checking dashboard", () => {
+    const files = scannedFiles();
+    // Deny-list: many more files than the earlier allow-list scanned.
+    expect(files.length).toBeGreaterThan(50);
+    // Core copy-checking surface is in-scope.
     expect(files.some(f => f.includes("CheckSessionView"))).toBe(true);
     expect(files.some(f => f.includes("CheckLeaderboard"))).toBe(true);
-    expect(files.some(f => f.includes("CopyChecker"))).toBe(true);
+    expect(files.some(f => f.includes("CopyChecker.tsx"))).toBe(true);
+    expect(files.some(f => f.includes("AiGradeBreakdown"))).toBe(true);
+    expect(files.some(f => f.includes("CopySubmissionsTab"))).toBe(true);
+    // All the files this fix edited outside src/components/checker — these were the
+    // "blind spot" the deny-list approach closes:
+    expect(files.some(f => f.endsWith("src/lib/uploadLink/status.ts"))).toBe(true);
+    expect(files.some(f => f.endsWith("src/lib/contestImportMock.ts"))).toBe(true);
+  });
+
+  it("explicitly intentionally-branded files are excluded (deny-list is in effect)", () => {
+    const files = scannedFiles();
+    // Sanity: the known AI-branded files must NOT appear in the scanned set.
+    const mustBeExempt = [
+      "src/components/chat/StaticSarthi.tsx",
+      "src/components/DashboardSidebar.tsx",
+      "src/components/Footer.tsx",
+      "src/components/Navbar.tsx",
+      "src/components/TestGeneratorForm.tsx",
+      "src/components/GeneratedTestView.tsx",
+      "src/components/ModuleCreator.tsx",
+      "src/pages/LandingPage.tsx",
+      "src/pages/TestGeneratorPage.tsx",
+    ];
+    for (const f of mustBeExempt) expect(files).not.toContain(f);
   });
 
   it("no banned word appears in any rendered string or JSX text", () => {
     const violations: { file: string; line: number; text: string; word: string }[] = [];
-    for (const file of allTargetFiles()) {
+    for (const file of scannedFiles()) {
       for (const hit of scanFile(file)) violations.push({ file, ...hit });
     }
     if (violations.length) {
-      // Print a clean table so the failure reads like a code-review comment.
       const lines = violations.map(v => `  ${v.file}:${v.line}  (${v.word})  ${v.text}`);
-      throw new Error(`Banned word on the teacher-facing dashboard (${violations.length}):\n${lines.join("\n")}`);
+      throw new Error(`Banned word on a teacher-facing surface (${violations.length}):\n${lines.join("\n")}`);
     }
   });
 });
