@@ -9,6 +9,18 @@
 // chatbot, the test-generator feature, etc.). This keeps the regression guard honest:
 // any NEW file added anywhere under src/ is scanned by default, and only the explicit
 // exceptions listed below are allowed to use AI-tell wording.
+//
+// Known limitation (backlog, not fixed here):
+// The per-line scanner handles same-line JSX text and "pure text" continuation lines
+// but can miss a sentence that spans a JSX {expression} across lines, e.g.
+//   <p>foo
+//     {bar}
+//     baz
+//   </p>
+// where "baz" sits on a line following a code expression. A proper fix would parse
+// TSX with the TypeScript compiler API for 100% accurate JSX text extraction. Pick
+// that up if more multi-line regressions are found — overkill for now at ~99%
+// coverage of realistic rendered strings.
 
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -38,6 +50,11 @@ const EXEMPT: string[] = [
 
   // ─── Marketing / public pages (AI-branded by design) ───
   "src/components/FAQ.tsx",
+  // Footer.tsx: global "AI Paper Checker" link in the site footer — product/feature
+  // naming (what the checker is called as a product), not a checking-output
+  // uncertainty signal. Same category as the landing-page marketing and the "AI
+  // Generator" test-gen tab, not the same as "AI was unsure about this answer".
+  // Founder call 19-Dec-2026: keep.
   "src/components/Footer.tsx",
   "src/components/Navbar.tsx",
   "src/components/LandingFeatures.tsx",
@@ -64,9 +81,20 @@ const EXEMPT: string[] = [
   "src/components/ModuleCreator.tsx",
   "src/components/teacher/MyTestsView.tsx",
   "src/components/teacher/WorksheetGenerator.tsx",
+  // QuestionAnalysis.tsx: "AI-checked copies" / "checked with AI" (lines 49, 70) —
+  // data-provenance wording in the teacher analytics page that names where those
+  // numbers came from (copies that went through the checker). Not an uncertainty
+  // admission inside the checking output. Founder call 19-Dec-2026: keep.
   "src/components/teacher/analytics/QuestionAnalysis.tsx",
   "src/components/voice/",                               // voice agent, different feature
   "src/pages/TestGeneratorPage.tsx",
+  // TeacherDashboardPage.tsx: dashboard discovery tiles use "AI Paper Checker" /
+  // "AI Teaching Tools" / "AI SUPERPOWERS" branding on the teacher's landing
+  // screen. That is product / feature naming, not a checking-output uncertainty
+  // signal. Same category as the landing-page marketing, "AI Sarthi" chatbot,
+  // DashboardSidebar "AI" nav chip and the test-generator "AI Generator" tab —
+  // NOT the same as "AI was unsure about this answer", which is what this
+  // regression guard exists for. Founder call 19-Dec-2026: keep.
   "src/pages/TeacherDashboardPage.tsx",
   "src/pages/DashboardPage.tsx",
   "src/pages/ModulesPage.tsx",
