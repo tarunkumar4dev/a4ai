@@ -126,7 +126,7 @@ export default function CopyChecker({ initialTestId, onConsumeTestId, initialSes
             </span>
             <div className="max-w-2xl">
               <p className="ck-eyebrow">Check copies</p>
-              <h2 className="mt-1 text-lg font-bold tracking-tight text-gray-900 sm:text-xl">Check answer copies with AI</h2>
+              <h2 className="mt-1 text-lg font-bold tracking-tight text-gray-900 sm:text-xl">Check answer copies</h2>
               <p className="mt-1 text-[13px] leading-5 text-gray-600 sm:text-sm sm:leading-6">
                 Pick the paper once, photograph each student's copy and get the scores. Marks follow your marking scheme.
               </p>

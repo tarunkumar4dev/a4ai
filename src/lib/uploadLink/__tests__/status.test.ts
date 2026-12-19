@@ -24,7 +24,7 @@ describe("student badge (what the student sees)", () => {
 describe("teacher side", () => {
   it("labels review reasons in plain English", () => {
     expect(REVIEW_LABEL).toEqual({
-      empty_answer: "Empty answer", illegible: "Hard to read", low_confidence: "Not sure",
+      empty_answer: "Empty answer", illegible: "Hard to read", low_confidence: "To review",
       key_missing: "Answer key missing", blank_pages: "Blank pages", bad_scan: "Poor photo",
       fallback_model: "Secondary check",
     });

@@ -80,7 +80,7 @@ export async function exportSessionResults(session: CheckSession, sheets: CheckS
   const XLSX = await import("xlsx");
   const qNos = questionNumbers(session, sheets);
   const header = ["Student Name", "Roll No", "Marks", "Grace Marks", "Total Marks Awarded", "Max Marks", "Percentage",
-    ...qNos.map(q => `Q${q} Marks`), "Overall Remarks (AI)"];
+    ...qNos.map(q => `Q${q} Marks`), "Overall Remarks"];
 
   const rows = sheets.map(s => {
     const r = s.ai_result;
