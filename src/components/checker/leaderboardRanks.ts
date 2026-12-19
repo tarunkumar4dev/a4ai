@@ -6,7 +6,7 @@
 //   - podiumOf        the top places shown as medals
 
 import { percentOf } from "./CheckSessionAnalytics";
-import { isPublishable, sheetTotal } from "./checkerExport";
+import { isChecked, sheetTotal } from "./checkerExport";
 import type { CheckSheet } from "./copyCheckerApi";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -30,9 +30,8 @@ export function rankSheets(
 ): RankedRow[] {
   const rows: RankedRow[] = [];
   for (const s of sheets) {
-    // A copy the check held back has no score to rank yet, and this ranking is also what the shared
-    // poster is built from (migration 55).
-    if (!isPublishable(s)) continue;
+    if (!isChecked(s)) continue;
+
     const total = sheetTotal(s);
     if (total == null) continue;
     rows.push({
