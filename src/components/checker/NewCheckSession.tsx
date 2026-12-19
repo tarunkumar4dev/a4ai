@@ -10,7 +10,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useMyScope } from "@/hooks/useMyScope";
 import { humanError } from "./checkerFetch";
 import {
-  compressedText, prepareUpload, requestRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, REPORT_LEVEL_LABEL, DEFAULT_REPORT_LEVEL,
+  compressedText, prepareUploads, requestRubric, uploadPages, MAX_PAGES, STRICTNESS_LABEL, REPORT_LEVEL_LABEL, DEFAULT_REPORT_LEVEL,
   type PdfShrinkEvent, type PreparedUpload, type ReportLevel, type Strictness,
 } from "./copyCheckerApi";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
@@ -110,9 +110,11 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
           else toast.success(compressedText(ev));
         };
         setBusy("Preparing files…");
-        for (const f of qpFiles) qpReady.push(await prepareUpload(f, { onPdf }));
-        if (keyFiles.length) setBusy("Preparing answer key…");
-        for (const f of keyFiles) keyReady.push(await prepareUpload(f, { onPdf }));
+        // Question paper and answer key are prepared together, a few files at a time; the first file (in the
+        // order picked) that can't be uploaded is the error shown.
+        const [qp, key] = await Promise.all([prepareUploads(qpFiles, { onPdf }), prepareUploads(keyFiles, { onPdf })]);
+        qpReady.push(...qp);
+        keyReady.push(...key);
       }
 
       setBusy("Creating…");
@@ -128,12 +130,17 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
       if (error) throw error;
 
       if (source === "upload") {
-        setBusy("Uploading question paper…");
-        const qp: string[] = [];
-        for (const f of qpReady) qp.push(await uploadPage(user.id, s.id, "paper", f));
-        const key: string[] = [];
-        if (keyReady.length) setBusy("Uploading answer key…");
-        for (const f of keyReady) key.push(await uploadPage(user.id, s.id, "key", f));
+        setBusy(keyReady.length ? "Uploading question paper and answer key…" : "Uploading question paper…");
+        // One pool for both lists (a few uploads in flight at once); each list keeps the order it was picked in.
+        const results = await uploadPages(user.id, s.id, [
+          ...qpReady.map(file => ({ file, folder: "paper" })),
+          ...keyReady.map(file => ({ file, folder: "key" })),
+        ]);
+        const failed = results.find(r => !r.ok);
+        if (failed) throw failed.error;
+        const paths = results.map(r => r.path as string);
+        const qp = paths.slice(0, qpReady.length);
+        const key = paths.slice(qpReady.length);
         const { error: uErr } = await supabase.from("check_sessions").update({ qp_paths: qp, key_paths: key }).eq("id", s.id);
         if (uErr) throw uErr;
       }

@@ -75,6 +75,12 @@ class Db {
   storage: string[] = [];
   /** file uploads into the bucket: path + request body (multipart: the file plus a few form fields) */
   uploads: { path: string; size: number; body: string }[] = [];
+  /** answer each upload after this many ms (in arrival order; the last value repeats), and count how many are open at once */
+  uploadDelays: number[] = [];
+  uploadsOpen = 0;
+  peakUploads = 0;
+  /** a real database takes ~100-300 ms per write; 0 = instant */
+  sheetWriteDelay = 0;
   rpc(name: string) { return this.calls.filter(c => c.path === `rpc/${name}`); }
   writes(path: string, method: string) { return this.calls.filter(c => c.path === path && c.method === method); }
 
@@ -123,11 +129,19 @@ class Db {
     if (req.method() === "POST" && p.startsWith("/object/answer-sheets/")) {
       const buf = req.postDataBuffer();
       this.uploads.push({ path: p, size: buf?.length ?? -1, body: buf?.toString("latin1") ?? "" });
+      if (this.uploadDelays.length) {
+        const wait = this.uploadDelays.length > 1 ? this.uploadDelays.shift()! : this.uploadDelays[0];
+        this.peakUploads = Math.max(this.peakUploads, ++this.uploadsOpen);
+        return new Promise<void>(r => setTimeout(r, wait)).then(() => {
+          this.uploadsOpen--;
+          return this.json(route, { Key: p.split("/object/")[1] || "" });
+        });
+      }
     }
     return this.json(route, { Key: p.split("/object/")[1] || "" });
   }
 
-  private handle(route: Route) {
+  private async handle(route: Route) {
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const url = new URL(req.url());
@@ -139,6 +153,7 @@ class Db {
     let body: any = null;
     try { body = JSON.parse(req.postData() || "null"); } catch { /* not JSON */ }
     this.calls.push({ method: req.method(), path, body });
+    if (this.sheetWriteDelay && req.method() === "PATCH" && path === "check_sheets") await new Promise(r => setTimeout(r, this.sheetWriteDelay));
     const one = (req.headers()["accept"] || "").includes("vnd.pgrst.object");
     const q = url.searchParams;
 
@@ -279,6 +294,76 @@ test("add student → photo → Done queues the copy and opens the form for the 
   await expect(page.getByRole("heading", { name: "The papers are being checked…" })).toBeVisible();
   await expect(page.getByLabel("Student name", { exact: true })).toBeFocused();
   expect(oldBackendCalls(db)).toEqual([]);
+});
+
+test("several pages upload together, stay in the order picked, and are saved in few writes", async ({ page }) => {
+  const db = new Db();
+  Object.assign(db.session, { rubric: RUBRIC, rubric_status: "ready", total_marks: 5 });
+  db.jobs = [{ sheet_id: null, state: "done", error: null, idempotency_key: `srubric:${SID}` }];
+  // the first page is the slowest to arrive, so the pages finish out of order
+  db.uploadDelays = [400, 60, 60, 60, 60, 60];
+  db.sheetWriteDelay = 150;
+  await openCheck(page, db);
+
+  await page.getByRole("button", { name: "Add student" }).click();
+  await page.getByLabel("Student name", { exact: true }).fill("Meera Iyer");
+  await page.getByLabel("Roll no").fill("7");
+  await page.getByRole("button", { name: /Add & open camera/ }).click();
+  const copy = page.getByRole("dialog", { name: /Meera Iyer/ });
+  await expect(copy).toBeVisible();
+
+  // six pages of strictly growing size (a PNG ignores bytes after its end), so the order is readable afterwards
+  const pages = Array.from({ length: 6 }, (_, i) => ({ name: `page${i + 1}.png`, mimeType: "image/png", buffer: Buffer.concat([PNG, Buffer.alloc(40 * (i + 1), 7)]) }));
+  const started = Date.now();
+  await copy.locator('input[type="file"][multiple]').setInputFiles(pages);
+  await expect(copy.getByText("6 pages")).toBeVisible();
+  const took = Date.now() - started;
+
+  expect(db.uploads).toHaveLength(6);
+  expect(db.peakUploads).toBeGreaterThanOrEqual(2);          // really in parallel…
+  expect(db.peakUploads).toBeLessThanOrEqual(3);              // …but never more than three at once
+  // the saved list is the pick order: each saved page is a bigger file than the one before it
+  const saved: string[] = db.sheets[0].pages;
+  expect(saved).toHaveLength(6);
+  const sizes = saved.map(path => db.uploads.find(u => u.path.endsWith(path))!.size);
+  expect([...sizes].sort((a, b) => a - b)).toEqual(sizes);
+  // fewer saves than pages (coalesced), and the last one has them all
+  const saves = db.writes("check_sheets", "PATCH").filter(c => c.body && "pages" in c.body);
+  expect(saves.length).toBeLessThan(6);
+  expect(saves.at(-1)!.body.pages).toHaveLength(6);
+  expect(saves.at(-1)!.body.status).toBe("uploaded");
+  // one at a time it would be at least 400 + 5 × 60 ms of waiting for the uploads alone
+  expect(took).toBeLessThan(400 + 5 * 60 + 600);
+});
+
+test("a page photographed while the last one is still uploading is not lost", async ({ page }) => {
+  const db = new Db();
+  Object.assign(db.session, { rubric: RUBRIC, rubric_status: "ready", total_marks: 5 });
+  db.jobs = [{ sheet_id: null, state: "done", error: null, idempotency_key: `srubric:${SID}` }];
+  db.uploadDelays = [600, 40];                 // page 1 is slow, page 2 arrives and finishes first
+  db.sheetWriteDelay = 120;
+  await openCheck(page, db);
+
+  await page.getByRole("button", { name: "Add student" }).click();
+  await page.getByLabel("Student name", { exact: true }).fill("Meera Iyer");
+  await page.getByLabel("Roll no").fill("7");
+  await page.getByRole("button", { name: /Add & open camera/ }).click();
+  const copy = page.getByRole("dialog", { name: /Meera Iyer/ });
+  await expect(copy).toBeVisible();
+
+  const input = copy.locator('input[type="file"][multiple]');
+  const shot = (i: number) => ({ name: `page${i}.png`, mimeType: "image/png", buffer: Buffer.concat([PNG, Buffer.alloc(40 * i, 7)]) });
+  await input.setInputFiles(shot(1));
+  await expect.poll(() => db.uploads.length).toBe(1);        // page 1 is on its way (slow)…
+  await input.setInputFiles(shot(2));                         // …and the teacher photographs page 2
+  await expect(copy.getByText("2 pages")).toBeVisible({ timeout: 15_000 });
+
+  const saved: string[] = db.sheets[0].pages;
+  expect(saved).toHaveLength(2);                              // used to end with only the last page saved
+  const sizes = saved.map(path => db.uploads.find(u => u.path.endsWith(path))!.size);
+  expect(sizes[0]).toBeLessThan(sizes[1]);                    // page 1 first, as photographed
+  const saves = db.writes("check_sheets", "PATCH").filter(c => c.body && "pages" in c.body);
+  expect(saves.at(-1)!.body.pages).toHaveLength(2);
 });
 
 test("a copy held by the daily limit does not keep the page on the waiting screen", async ({ page }) => {
