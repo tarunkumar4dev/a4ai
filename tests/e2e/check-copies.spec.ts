@@ -6,6 +6,7 @@
 // Migration 47: a checked copy is final at once (no Approve), the AI's marks can't be edited, grace marks show as
 // "3+1*"; a student's ⋯ menu downloads the checked copy as a PDF.
 // A PDF over the 15 MB bucket limit is compressed in the browser (real pdf.js + jsPDF) before it is uploaded.
+import { readFile } from "node:fs/promises";
 import { test, expect, type Page, type Route } from "@playwright/test";
 
 if (process.env.PW_CHROMIUM_PATH) test.use({ launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH } });
@@ -261,7 +262,7 @@ test("copies are sent while the scheme is being prepared; the result shows up on
 
   db.finishOnServer([4, 2]);
   await expect(page.getByRole("heading", { name: "Leaderboard" })).toBeVisible({ timeout: 20_000 });
-  const rows = page.locator('section[aria-labelledby="ck-leaderboard-title"] ol > li');
+  const rows = page.getByRole("region", { name: "Leaderboard" }).getByRole("listitem");
   await expect(rows.nth(0)).toContainText("Asha Verma");
   await expect(rows.nth(1)).toContainText("Ravi Kumar");
   expect(oldBackendCalls(db)).toEqual([]);
@@ -462,7 +463,7 @@ test("a checked copy is final: no Approve, the AI's marks can't be edited, grace
   db.addSheet("Ravi Kumar", "2", { pages: ["p"], ...checkedFields(4) });
   await openCheck(page, db);
 
-  const board = page.locator('section[aria-labelledby="ck-leaderboard-title"]');
+  const board = page.getByRole("region", { name: "Leaderboard" });
   await expect(board.locator("ol > li").nth(0)).toContainText("Ravi Kumar");
   await expect(board.locator("ol > li").nth(1)).toContainText("3/5");
   await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0);     // nothing to approve
@@ -484,13 +485,13 @@ test("a checked copy is final: no Approve, the AI's marks can't be edited, grace
 
   // 3 by the AI + 1 grace: shown as 3+1*, ties with Ravi's 4 on the total
   await expect(board).toContainText("3+1*/5");
-  await expect(board).toContainText("grace marks you added on top of the AI's marks");
+  await expect(board).toContainText("grace marks you added on top of the checked marks");
 
   // the copy: the score with the star, no ✎ on a question, no Approve; the bottom button just moves on
   await board.getByText("Asha Verma").click();
   const copy = page.getByRole("dialog", { name: /Asha Verma/ });
   await expect(copy.getByText("3+1*", { exact: true })).toBeVisible();
-  await expect(copy.getByText("3 by the AI + 1 grace marks (*) = 4")).toBeVisible();
+  await expect(copy.getByText("3 checked + 1 grace (*) = 4")).toBeVisible();
   await expect(copy.getByRole("button", { name: /Change marks for Q/ })).toHaveCount(0);
   await expect(copy.getByRole("button", { name: /Approve/ })).toHaveCount(0);
   await expect(copy.getByRole("button", { name: "Change grace marks (+1)" })).toBeVisible();
@@ -534,6 +535,127 @@ async function downloadFromMenu(page: Page) {
   return download;
 }
 
+async function scannedPage(page: Page) {
+  const scan = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 1240;
+    c.height = 1754;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, c.width, c.height);
+    for (let y = 100; y < c.height; y += 60) {
+      ctx.fillStyle = "#bed2ed";
+      ctx.fillRect(0, y, c.width, 2);
+      ctx.fillStyle = "#204692";
+      ctx.font = "30px cursive";
+      ctx.fillText("Photosynthesis converts light energy to chemical energy.", 80, y - 6);
+    }
+    return c.toDataURL("image/jpeg", 0.85).split(",")[1];
+  });
+  return Buffer.from(scan, "base64");
+}
+
+for (const level of ["simple", "advanced"]) {
+  test(`teacher PDF on a slow connection (${level})`, async ({ page }) => {
+    const db = readyDb();
+    Object.assign(db.session, { report_level: level, solutions: { by_leaf: {} }, solutions_status: "ready" });
+    const pages = Array.from({ length: 8 }, (_, i) => `${USER}/${SID}/sh-1/norm/p${i}.jpg`);
+    db.addSheet("Asha Verma", "1", { ...checkedFields(4), pages, advice: { by_leaf: {} }, advice_status: "ready" });
+    await openCheck(page, db);
+    const photo = await scannedPage(page);
+    let reads = 0, active = 0, peak = 0;
+    await page.route("**/storage/v1/object/page/**", async route => {
+      reads++;
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setTimeout(resolve, 150));
+      active--;
+      await route.fulfill({ status: 200, headers: { ...cors, "content-type": "image/jpeg" }, body: photo });
+    });
+    const save = async () => {
+      await rowMenu(page, "Asha Verma").click();
+      const start = Date.now();
+      const [file] = await Promise.all([
+        page.waitForEvent("download", { timeout: 30_000 }),
+        page.getByRole("menuitem", { name: level === "simple" ? "Download checked copy" : "Download advanced report" }).click(),
+      ]);
+      const data = await readFile((await file.path())!);
+      if (process.env.PW_REPORT_TIMINGS) console.log(level, Date.now() - start, "ms", { reads, peak, bytes: data.length });
+      return data;
+    };
+    const first = await save();
+    const count = first.toString("latin1").match(/\/Type \/Page\b/g)?.length;
+    if (level === "simple") expect(count).toBe(9);
+    else expect(count).toBeGreaterThan(8);
+    expect(reads).toBe(8);
+    if (level === "simple") {
+      expect(peak).toBeGreaterThan(1);
+      expect(peak).toBeLessThanOrEqual(3);
+    }
+    const second = await save();
+    expect(second.equals(first)).toBe(true);
+    expect(reads).toBe(8);
+    expect(db.storage.filter(c => c === "POST /object/sign/answer-sheets")).toHaveLength(1);
+    expect(db.uploads).toHaveLength(0);
+  });
+}
+
+test("an advanced report retries just the missing page and includes the complete appendix", async ({ page }) => {
+  const db = readyDb();
+  Object.assign(db.session, { report_level: "advanced", solutions: { by_leaf: {} }, solutions_status: "ready" });
+  db.addSheet("Asha Verma", "1", { ...checkedFields(4), pages: ["p0.jpg", "p1.jpg", "p2.jpg"],
+    advice: { by_leaf: {} }, advice_status: "ready" });
+  await openCheck(page, db);
+  const attempts: string[] = [];
+  await page.route("**/storage/v1/object/page/**", async route => {
+    const name = new URL(route.request().url()).pathname.split("/").pop()!;
+    const fail = name === "p1.jpg" && !attempts.includes(name);
+    attempts.push(name);
+    return fail ? route.abort() : route.fallback();
+  });
+  await rowMenu(page, "Asha Verma").click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("menuitem", { name: "Download advanced report" }).click(),
+  ]);
+  expect(attempts.sort()).toEqual(["p0.jpg", "p1.jpg", "p1.jpg", "p2.jpg"]);
+  const pdf = await readFile((await download.path())!, "latin1");
+  expect(pdf.match(/\/Type \/Page\b/g)?.length).toBeGreaterThan(3);
+});
+
+test("an advanced check can download just the marked pages without waiting for personal tips", async ({ page }) => {
+  const db = readyDb();
+  db.session.report_level = "advanced";
+  db.addSheet("Asha Verma", "1", { pages: ["p0.jpg"], ...checkedFields(4), advice_status: "none" });
+  await openCheck(page, db);
+  const first = await downloadFromMenu(page);
+  const board = page.getByRole("region", { name: "Leaderboard" });
+  await board.getByText("Asha Verma").click();
+  const copy = page.getByRole("dialog", { name: /Asha Verma/ });
+  await expect(copy.getByRole("button", { name: "Download advanced report" })).toBeVisible();
+  const [second] = await Promise.all([
+    page.waitForEvent("download"),
+    copy.getByRole("button", { name: "Download checked copy" }).click(),
+  ]);
+  expect((await readFile((await first.path())!)).equals(await readFile((await second.path())!))).toBe(true);
+  expect(db.rpc("request_advice")).toHaveLength(0);
+});
+
+test("the open check rebuilds a downloaded PDF after grace marks change", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: ["p0.jpg"], ...checkedFields(4) });
+  await openCheck(page, db);
+  const first = await downloadFromMenu(page);
+  await rowMenu(page, "Asha Verma").click();
+  await page.getByRole("menuitem", { name: "Give grace marks" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Grace marks · Asha Verma" });
+  await dialog.getByLabel(/Grace marks/).fill("1");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("region", { name: "Leaderboard" })).toContainText("4+1*/5");
+  const second = await downloadFromMenu(page);
+  expect(db.storage.filter(c => c === "POST /object/sign/answer-sheets")).toHaveLength(2);
+  expect((await readFile((await first.path())!)).equals(await readFile((await second.path())!))).toBe(false);
+});
+
 test("a student's ⋯ menu downloads the checked copy as a PDF", async ({ page }) => {
   const db = readyDb();
   db.addSheet("Asha Verma", "1", { pages: [`${USER}/${SID}/sheets/sh-1/a.jpg`], ...checkedFields(4, 1) });
@@ -573,6 +695,9 @@ test("the Android app, which cannot save a file itself, gets the copy through a 
   expect(rendered(db)).toEqual({ uploaded: true, signed: true });
   await expect(page.getByText("Download started")).toBeVisible();
   await expect(page.getByRole("button", { name: "Didn't get it?" })).toHaveCount(0);
+  await downloadFromMenu(page);
+  expect(db.uploads).toHaveLength(1);
+  expect(db.linkLifetimes).toEqual([600, 600]);
   expect(oldBackendCalls(db)).toEqual([]);
 });
 
@@ -966,23 +1091,7 @@ test("parents: a missing page stops sharing, retry sends all 30 marked pages plu
     pages: [`${USER}/${SID}/sheets/sh-1/long.pdf`], ai_result: { ...aiResult(3), norm_pages },
   });
   const { dialog } = await openParents(page, db, true);
-  const scan = await page.evaluate(() => {
-    const c = document.createElement("canvas");
-    c.width = 1240;
-    c.height = 1754;
-    const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, c.width, c.height);
-    for (let y = 100; y < c.height; y += 60) {
-      ctx.fillStyle = "#bed2ed";
-      ctx.fillRect(0, y, c.width, 2);
-      ctx.fillStyle = "#204692";
-      ctx.font = "30px cursive";
-      ctx.fillText("Photosynthesis converts light energy to chemical energy.", 80, y - 6);
-    }
-    return c.toDataURL("image/jpeg", 0.85).split(",")[1];
-  });
-  const photo = Buffer.from(scan, "base64");
+  const photo = await scannedPage(page);
   await page.route("**/storage/v1/object/page/**", route => route.fulfill({
     status: 200, headers: { ...cors, "content-type": "image/jpeg" }, body: photo,
   }));

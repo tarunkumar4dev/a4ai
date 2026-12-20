@@ -4,7 +4,7 @@
 // download it again through a signed link, which was most of the wait on a phone connection: 49 of 59 s for
 // a heavy 10-page advanced report on simulated 4G.
 //
-// The old route is still here, unchanged, for the places a direct save does not work: the Android WebView
+// The signed link is still used where a direct save does not work: the Android WebView
 // app and in-app browsers cannot save a blob: URL. A save that fails that way usually fails SILENTLY —
 // the click does nothing and reports nothing — so there are three nets:
 //   1. a browser known not to manage it goes straight to the link;
@@ -17,14 +17,56 @@
 
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
+import { createGate } from "@/lib/uploadPool";
 import { isInAppBrowser } from "@/lib/authHelpers";
-import { BUCKET } from "./copyCheckerApi";
+import { BUCKET, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 import { humanError } from "./checkerFetch";
 
 /** Where the link route stores the file: <teacher>/<session>/<sheet>/rendered/<kind>_<time>.pdf */
 export type DownloadTarget = { sessionId: string; sheetId: string; kind: "marked" | "report"; fileName: string };
 
 export type Delivery = { via: "link" } | { via: "direct"; byLink: () => Promise<void> };
+
+/** Owned by one open check for one teacher. No PDFs in persistent storage or shared with parent exports.
+ * Serialize large renders so clicks on different students don't allocate several reports' worth of canvases. */
+export class TeacherDownloads {
+  private last?: { key: string; blob: Blob };
+  private expiry?: ReturnType<typeof setTimeout>;
+  private pending = new Map<string, Promise<Delivery>>();
+  private gate = createGate(1);
+
+  constructor(private readonly teacherId: string | undefined, private readonly sessionId: string) {}
+
+  save(session: CheckSession, sheet: CheckSheet, blind: boolean, target: DownloadTarget,
+       build: () => Promise<Blob>, report?: { solutions: unknown; advice: unknown; average: unknown }): Promise<Delivery> {
+    // URLs rotate. The same storage path can also acquire new pixels after a recheck.
+    // Key on the grading revision and the actual content, including any in-view edits.
+    const key = JSON.stringify([
+      target, blind, session.title, session.subject, session.class_grade, session.rubric, session.total_marks,
+      sheet.student_id, sheet.student_name, sheet.roll_no, sheet.status, sheet.checked_at, sheet.updated_at,
+      sheet.pages, sheet.ai_result, sheet.ai_marks, sheet.max_marks, sheet.final_marks, sheet.grace_marks,
+      report, report && new Date().toDateString(),
+    ]);
+    const running = this.pending.get(key);
+    if (running) return running;
+    const job = this.gate.run(async () => {
+      const blob = this.last?.key === key ? this.last.blob : await build();
+      // The account may have changed while a report was being generated.
+      const { data } = await supabase.auth.getSession();
+      if (!this.teacherId || data.session?.user.id !== this.teacherId || session.id !== this.sessionId) {
+        throw new Error("Reopen this check and try again.");
+      }
+      if (this.last?.key !== key) {
+        this.last = { key, blob };
+        clearTimeout(this.expiry);
+        this.expiry = setTimeout(() => { this.last = undefined; }, 120_000);
+      }
+      return deliverPdf(blob, target);
+    }).finally(() => this.pending.delete(key));
+    this.pending.set(key, job);
+    return job;
+  }
+}
 
 const PREFER_LINK = "a4ai.pdfByLink";
 const PREFER_DAYS = 30;                 // long enough not to nag, short enough to undo a mistaken tap
@@ -63,23 +105,41 @@ export function saveBlob(blob: Blob, fileName: string): void {
   }
 }
 
+// Only an identical in-memory PDF can reuse an upload. Always sign again as the current user.
+const uploaded = new WeakMap<Blob, string>();
+
 /** Store the file next to the copy and open it through an https signed URL with a download filename. */
 export async function downloadByLink(blob: Blob, t: DownloadTarget): Promise<void> {
   const { data: auth } = await supabase.auth.getSession();
   const uid = auth.session?.user.id;
   if (!uid) throw new Error("Please log in again.");
   const folder = `${uid}/${t.sessionId}/${t.sheetId}/rendered`;
-  const path = `${folder}/${t.kind}_${Date.now()}.pdf`;
+  const prefix = `${folder}/${t.kind}_`;
   const store = supabase.storage.from(BUCKET);
+  const previous = uploaded.get(blob);
+  if (previous?.startsWith(prefix)) {
+    const { data } = await store.createSignedUrl(previous, 600, { download: t.fileName });
+    if (data?.signedUrl) {
+      window.location.assign(data.signedUrl);
+      return;
+    }
+    // Another tab may already have replaced the file.
+  }
+  const timestamp = Date.now();
+  const path = `${prefix}${timestamp}.pdf`;
   const { error } = await store.upload(path, blob, { contentType: "application/pdf", upsert: false });
   if (error) throw new Error(error.message);
-  // keep only the newest file of this kind for this copy (the other kind and the parent's copy are left alone)
-  const { data: old } = await store.list(folder);
-  const mine = new RegExp(`/${t.kind}_\\d+\\.pdf$`);
-  const stale = (old || []).map(f => `${folder}/${f.name}`).filter(p => p !== path && mine.test(p));
-  if (stale.length) await store.remove(stale);
+  uploaded.set(blob, path);
   const { data: signed, error: signError } = await store.createSignedUrl(path, 600, { download: t.fileName });
   if (signError || !signed?.signedUrl) throw new Error(signError?.message || "Could not create the download link.");
+
+  // Folder maintenance must never delay or block the download. Leave newer renders, other kinds
+  // and parent links alone even if another tab is exporting the same copy.
+  void store.list(folder).then(async ({ data }) => {
+    const mine = new RegExp(`^${t.kind}_(\\d+)\\.pdf$`);
+    const stale = (data ?? []).filter(f => Number(mine.exec(f.name)?.[1]) < timestamp);
+    if (stale.length) await store.remove(stale.map(f => `${folder}/${f.name}`));
+  }).catch(() => { /* best effort, also pruned when the copy is removed */ });
   window.location.assign(signed.signedUrl);
 }
 
