@@ -4,8 +4,12 @@
 // (check_jobs, migration 46) builds the marking scheme and checks copies, even with this page closed.
 
 import { supabase } from "@/lib/supabaseClient";
-import { compressImage } from "@/lib/imageCompress";
+import { compressImage, MAX_SIDE, QUALITY } from "@/lib/imageCompress";
+import { compressPhoto } from "@/lib/uploadLink/compressWorker";
 import { UPLOAD_LIMIT_BYTES, mb, shrinkPdf } from "@/lib/pdfCompress";
+import {
+  UPLOAD_PARALLEL, createGate, isDuplicateUploadError, mapPool, retryTransient, type RetryOptions,
+} from "@/lib/uploadPool";
 import type { AiResult } from "./AiGradeBreakdown";
 import { backendUrl } from "@/lib/apiBase";
 import { checkerFetch, humanError } from "./checkerFetch";
@@ -311,17 +315,32 @@ export interface PrepareOptions {
 export const compressedText = (e: { name: string; fromBytes: number; toBytes: number }) =>
   `${e.name} compressed: ${mb(e.fromBytes)} MB → ${mb(e.toBytes)} MB`;
 
+const IMAGE_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+const nameExt = (name: string) => (name.split(".").pop() || "").toLowerCase();
+
+/** Photos are re-encoded to ~1600 px JPEG in a Web Worker when the browser has one (the page stays responsive and
+ *  several photos prepare while others upload); otherwise on the main thread. Other files pass through unchanged. */
+async function compressForUpload(file: File): Promise<{ blob: Blob; ext: string; type: string }> {
+  if (!file.type.startsWith("image/")) return compressImage(file);
+  const { blob, type } = await compressPhoto(file, MAX_SIDE, QUALITY);
+  return { blob, type, ext: IMAGE_EXT[type] ?? (nameExt(file.name) || "jpg") };
+}
+
+/** Only one big PDF is rebuilt at a time: it is the one step that is heavy on memory (pdf.js + canvas). */
+const pdfShrinkGate = createGate(1);
+
 /** A file ready for the bucket (15 MB limit): photos compressed, a PDF over 15 MB made smaller in the browser
  *  (src/lib/pdfCompress.ts). Throws with a message for the teacher when it can't fit. */
 export async function prepareUpload(file: File, opts: PrepareOptions = {}): Promise<PreparedUpload> {
-  let { blob, ext, type } = await compressImage(file);
+  let { blob, ext, type } = await compressForUpload(file);
   const pdf = type === "application/pdf" || ext === "pdf";
   if (pdf && blob.size > UPLOAD_LIMIT_BYTES) {
     const fromBytes = blob.size;
-    blob = await shrinkPdf(blob, {
+    const source = blob;
+    blob = await pdfShrinkGate.run(() => shrinkPdf(source, {
       name: file.name, maxPages: opts.maxPdfPages,
       onProgress: (page, pages) => opts.onPdf?.({ kind: "progress", name: file.name, page, pages }),
-    });
+    }));
     ext = "pdf"; type = "application/pdf";
     opts.onPdf?.({ kind: "done", name: file.name, fromBytes, toBytes: blob.size });
   }
@@ -329,14 +348,53 @@ export async function prepareUpload(file: File, opts: PrepareOptions = {}): Prom
   return { blob, ext, type, name: file.name };
 }
 
-/** Upload one file into the teacher's private folder (a File is prepared first). Returns the storage path. */
+/** Prepares several files at once (order kept). Throws the error of the FIRST file, in file order, that can't be
+ *  uploaded — before anything is created, so no half-made check is left behind. */
+export async function prepareUploads(files: readonly File[], opts: PrepareOptions = {}): Promise<PreparedUpload[]> {
+  const results = await mapPool(files, UPLOAD_PARALLEL, f => prepareUpload(f, opts));
+  const bad = results.find(r => !r.ok);
+  if (bad) throw bad.error;
+  return results.map(r => r.value as PreparedUpload);
+}
+
+/** Upload one file into the teacher's private folder (a File is prepared first). Returns the storage path.
+ *  A dropped connection or a busy server is retried (2×, growing wait): the path is made once, so a try whose answer
+ *  was lost and is repeated finds its own file already there, which counts as done. */
 export async function uploadPage(userId: string, sessionId: string, folder: string, file: File | PreparedUpload,
-                                 opts: PrepareOptions = {}): Promise<string> {
+                                 opts: PrepareOptions & { retry?: RetryOptions } = {}): Promise<string> {
   const { blob, ext, type } = file instanceof File ? await prepareUpload(file, opts) : file;
   const path = `${userId}/${sessionId}/${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: false });
-  if (error) throw new Error(`Upload failed: ${humanError(error)}`);
+  try {
+    await retryTransient(async attempt => {
+      const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: false });
+      if (error && !(attempt > 1 && isDuplicateUploadError(error))) throw error;
+    }, opts.retry);
+  } catch (error) {
+    throw new Error(`Upload failed: ${humanError(error)}`);
+  }
   return path;
+}
+
+export interface UploadJob { file: File | PreparedUpload; folder: string }
+export type PageResult =
+  | { ok: true; path: string; prepared: PreparedUpload; error?: undefined }
+  | { ok: false; error: unknown; path?: undefined; prepared?: undefined };
+
+/**
+ * Prepares and uploads many files with a few in flight at once: while one photo is being compressed, others are on
+ * the wire. Results are in job order; one failed page does not stop the rest. `onResult` fires as each one finishes
+ * (completion order) so the screen can show pages as they arrive.
+ */
+export async function uploadPages(
+  userId: string, sessionId: string, jobs: readonly UploadJob[],
+  opts: PrepareOptions & { limit?: number; retry?: RetryOptions; onResult?: (index: number, result: PageResult) => void } = {},
+): Promise<PageResult[]> {
+  const settled = await mapPool(jobs, opts.limit ?? UPLOAD_PARALLEL, async (job): Promise<PageResult> => {
+    const prepared = job.file instanceof File ? await prepareUpload(job.file, opts) : job.file;
+    const path = await uploadPage(userId, sessionId, job.folder, prepared, { retry: opts.retry });
+    return { ok: true, path, prepared };
+  }, (i, r) => opts.onResult?.(i, r.ok ? r.value : { ok: false, error: r.error }));
+  return settled.map((r): PageResult => (r.ok ? r.value : { ok: false, error: r.error }));
 }
 
 export async function signedUrls(paths: string[]): Promise<Record<string, string>> {

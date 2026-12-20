@@ -22,11 +22,12 @@ import {
   compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession,
   approveCheckedCopy,
   adviceMissingNote, applyLeniency, leniencyPlan, LENIENCY_ENABLED, type LeniencyPlan,
-  requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPage, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
+  requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPages, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
   countedTotal,
 } from "./copyCheckerApi";
+import { addSheetPages, createSheetPageList } from "./addSheetPages";
 import {
   BLOCK_REASON, baseTotal, blockReasons, exportSessionResults, graceOf, isChecked, marksText, sheetTotal,
 } from "./checkerExport";
@@ -1257,6 +1258,24 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   const pick = useRef<HTMLInputElement>(null);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState(0);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  /** this copy's page list: every "add pages" call adds to it, through one writer (see addSheetPages.ts) */
+  const pageList = useMemo(() => createSheetPageList(
+    sheet.pages,
+    async pages => {
+      // a new page on a checked copy: its score no longer fits it → "uploaded", Done checks it again
+      const { error } = await supabase.from("check_sheets")
+        .update({ pages, status: "uploaded" satisfies SheetStatus, updated_at: new Date().toISOString() }).eq("id", sheet.id);
+      if (error) throw error;
+    },
+    pages => onChangeRef.current({ pages, status: "uploaded" }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [sheet.id]);
+  useEffect(() => { pageList.adopt(sheet.pages); }, [pageList, sheet.pages]);
+  /** blob: URLs made for the pages just added; released when the copy is closed */
+  const localUrls = useRef<string[]>([]);
+  useEffect(() => () => { localUrls.current.forEach(u => URL.revokeObjectURL(u)); localUrls.current = []; }, []);
   /** a PDF over 15 MB being compressed in the browser before its upload */
   const [compressing, setCompressing] = useState<{ page: number; pages: number } | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
@@ -1303,32 +1322,32 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     const files = Array.from(e.target.files || []);
     e.target.value = "";
     if (!files.length) return;
-    const room = MAX_PAGES - sheet.pages.length;
+    const room = MAX_PAGES - pageList.size();
     if (room <= 0) return toast.error(`Max ${MAX_PAGES} pages per copy.`);
-    let pages = [...sheet.pages];
-    setUploading(n => n + Math.min(files.length, room));
-    const onPdf = (ev: PdfShrinkEvent) => {
-      if (ev.kind === "progress") return setCompressing({ page: ev.page, pages: ev.pages });
-      setCompressing(null);
-      toast.success(compressedText(ev));
-    };
-    for (const f of files.slice(0, room)) {
-      try {
-        const path = await uploadPage(userId, session.id, `sheets/${sheet.id}`, f, { maxPdfPages: MAX_PAGES, onPdf });
-        pages = [...pages, path];
-        const local = f.type.startsWith("image/") ? URL.createObjectURL(f) : "";
-        if (local) setUrls(prev => ({ ...prev, [path]: local }));
-        // a new page on a checked copy: its score no longer fits it → "uploaded", Done checks it again
-        const status: SheetStatus = "uploaded";
-        const { error } = await supabase.from("check_sheets").update({ pages, status, updated_at: new Date().toISOString() }).eq("id", sheet.id);
-        if (error) throw error;
-        onChange({ pages, status });
-      } catch (err: any) {
-        toast.error(humanError(err, "Upload failed"));
-      }
-      setCompressing(null);
-      setUploading(n => n - 1);
-    }
+    const batch = files.slice(0, room);
+    setUploading(n => n + batch.length);
+    // Pages are prepared and uploaded a few at a time (addSheetPages) into this copy's one page list, which is saved
+    // in as few writes as possible and keeps the order the files were picked in, even when the teacher photographs
+    // the next page while the last one is still uploading.
+    await addSheetPages({ files: batch, userId, sessionId: session.id, sheetId: sheet.id }, {
+      onPdf: ev => {
+        if (ev.kind === "progress") return setCompressing({ page: ev.page, pages: ev.pages });
+        setCompressing(null);
+        toast.success(compressedText(ev));
+      },
+      onFile: (_i, result) => {
+        setCompressing(null);
+        setUploading(n => n - 1);
+        // the page shows from the small JPEG that was uploaded, not from the 5 MB photo it came from
+        if (result.ok && result.prepared.type.startsWith("image/")) {
+          const local = URL.createObjectURL(result.prepared.blob);
+          localUrls.current.push(local);
+          setUrls(prev => ({ ...prev, [result.path]: local }));
+        }
+      },
+      onFileError: err => toast.error(humanError(err, "Upload failed")),
+      onSaveError: err => toast.error(`The pages uploaded but could not be saved: ${humanError(err, "try again")}`),
+    }, { uploadPages }, pageList);
   }
 
   async function removePage(path: string) {
@@ -1337,6 +1356,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     const { error } = await supabase.from("check_sheets").update({ pages, status }).eq("id", sheet.id);
     if (error) return toast.error(humanError(error));
     removeFiles([path]).catch(() => {});
+    pageList.forget(path);
     onChange({ pages, status });
   }
 
