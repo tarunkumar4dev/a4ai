@@ -34,7 +34,7 @@ import {
 import { humanError } from "./checkerFetch";
 import { downloadMarkedCopy, markedCopyPages } from "./markedCopyExport";
 import { downloadAdvancedReport } from "./advancedReportExport";
-import { announceDownload, type Delivery } from "./reportDownload";
+import { announceDownload, TeacherDownloads, type Delivery, type DownloadTarget } from "./reportDownload";
 import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import CheckLeaderboard from "./CheckLeaderboard";
 import StudentPicker from "./StudentPicker";
@@ -106,6 +106,14 @@ function readBlind(sessionId: string): boolean {
   try { return localStorage.getItem(blindKey(sessionId)) === "1"; } catch { return false; }
 }
 
+type PdfKind = DownloadTarget["kind"];
+const pdfLabel = { report: "Download advanced report", marked: "Download checked copy" };
+function pdfKinds(session: CheckSession, sheet: CheckSheet): PdfKind[] {
+  if (!isChecked(sheet) || !sheet.ai_result || !markedCopyPages(sheet).length) return [];
+  // The marked pages and score are available even while personal tips are still being prepared.
+  return session.report_level === "advanced" ? ["report", "marked"] : ["marked"];
+}
+
 export default function CheckSessionView({ sessionId, startWithPicker, onBack }: {
   sessionId: string;
   /** just created with a class → open the student picker once, everyone ticked */
@@ -113,6 +121,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   onBack: () => void;
 }) {
   const { user } = useAuth();
+  const downloads = useMemo(() => new TeacherDownloads(user?.id, sessionId), [sessionId, user?.id]);
+  const [downloading, setDownloading] = useState<Set<string>>(new Set());
   const scope = useMyScope();
   /** Teacher of an institute (get_my_access returned one) — as opposed to an individual teacher. */
   const inInstitute = !!scope.instituteId;
@@ -489,12 +499,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     }
   }
 
-  /** The checked copy with the AI's ticks, marks and comments on each page, as a PDF. */
-  async function downloadChecked(s: CheckSheet) {
-    if (!session) return;
-    // An advanced check ALWAYS gives the advanced report (never silently the simple copy): its parts are read
-    // fresh from the server, waiting a little while the AI is still preparing them.
-    const isAdvanced = session.report_level === "advanced";
+  async function downloadChecked(s: CheckSheet, kind: PdfKind, urls: Record<string, string> = {}) {
+    const key = `${s.id}/${kind}`;
+    if (!session || !user || downloading.has(key)) return;
+    setDownloading(prev => new Set(prev).add(key));
+    const isAdvanced = kind === "report";
     const t = toast.loading(isAdvanced ? `Preparing ${nameOf(s)}'s advanced report…` : `Preparing ${nameOf(s)}'s checked copy…`);
     let note: string | null = null;      // set when the report had to be made without its personal tips
     try {
@@ -508,16 +517,22 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
         // The session's copies travel with the report: the class average is computed from them, and
         // shown only once there are enough of them to mean anything (reportSummary.MIN_CLASS_COPIES).
         delivery = await downloadAdvancedReport(session, s, (parts.solutions as unknown as Solutions | null) ?? null,
-          (parts.advice as unknown as Advice | null) ?? null, { urls: {}, blind, classSheets: sheets });
+          (parts.advice as unknown as Advice | null) ?? null, { urls, blind, classSheets: sheets }, downloads);
         note = adviceMissingNote(parts);
       } else {
-        delivery = await downloadMarkedCopy(session, s, { urls: {}, blind });
+        delivery = await downloadMarkedCopy(session, s, { urls, blind }, downloads);
       }
       // The report is still downloaded — the marks and the question-wise breakdown do not depend on the tips —
       // but it used to say "Download started" and leave the teacher to find out the tips were missing.
       announceDownload(delivery, { id: t, warning: note });
     } catch (e) {
       toast.error(`Download failed: ${humanError(e)}`, { id: t });
+    } finally {
+      setDownloading(prev => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
     }
   }
 
@@ -540,10 +555,10 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const studentActions = (s: CheckSheet): (Action | false)[] => {
     const done = isChecked(s) && !!s.ai_result;
     return [
-      done && markedCopyPages(s).length > 0 && {
-        label: session?.report_level === "advanced" ? "Download advanced report" : "Download checked copy",
-        icon: Download, onSelect: () => void downloadChecked(s),
-      },
+      ...(session ? pdfKinds(session, s) : []).map(kind => ({
+        label: pdfLabel[kind], icon: Download, disabled: downloading.has(`${s.id}/${kind}`),
+        onSelect: () => void downloadChecked(s, kind),
+      })),
       done && { label: graceOf(s) ? `Change grace marks (+${graceOf(s)})` : "Give grace marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
       { label: "Edit name & roll no", icon: Pencil, onSelect: () => void editStudent(s) },
       s.status === "uploaded" && s.pages.length > 0 && { label: "Check this copy", icon: ScanSearch, onSelect: () => void enqueue([s.id]) },
@@ -1160,7 +1175,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           onApprove={() => void approveCopy(open)}
           onGiveToClass={LENIENCY_ENABLED ? ((qNo, given) => void giveQuestionToClass(qNo, given)) : undefined}
           givenToClass={givenToClass}
-          classSheets={sheets}
+          onDownload={downloadChecked}
+          downloading={downloading}
           onRemove={() => void removeStudent(open)}
         />
       )}
@@ -1235,7 +1251,7 @@ function SchemeList({ session }: { session: CheckSession }) {
 }
 
 /* ── One student's copy: camera → pages → check → review → approve ── */
-function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onApprove, onRemove, onGiveToClass, givenToClass, classSheets }: {
+function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onApprove, onRemove, onGiveToClass, givenToClass, onDownload, downloading }: {
   sheet: CheckSheet; displayName: string; blind: boolean; session: CheckSession; userId: string;
   /** while "checking": what the copy waits for (scheme / server / daily limit) */
   checkingNote: string;
@@ -1251,8 +1267,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   /** Give one question to the whole class, or take it back (migration 56). Absent when the flag is off. */
   onGiveToClass?: (qNo: string, given: boolean) => void;
   givenToClass?: Set<string>;
-  /** The session's copies, for the report's class average. */
-  classSheets?: CheckSheet[];
+  onDownload: (s: CheckSheet, kind: PdfKind, urls: Record<string, string>) => void;
+  downloading: Set<string>;
 }) {
   const cam = useRef<HTMLInputElement>(null);
   const pick = useRef<HTMLInputElement>(null);
@@ -1279,7 +1295,6 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   /** a PDF over 15 MB being compressed in the browser before its upload */
   const [compressing, setCompressing] = useState<{ page: number; pages: number } | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
-  const [downloadBusy, setDownloadBusy] = useState(false);
   // Phone Back closes the full-screen page viewer first.
   useBackToClose(!!viewer, () => setViewer(null), "ck-viewer");
 
@@ -1288,31 +1303,6 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
     if (missing.length) signedUrls(missing).then(u => setUrls(prev => ({ ...prev, ...u })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheet.pages]);
-
-  async function downloadMarked() {
-    setDownloadBusy(true);
-    // The "still analysing" spinner must be dismissed even when the wait ends in an error, or it sits on top
-    // of the report for the rest of the session (15 Dec: a scheme that failed left it spinning for ever).
-    let t: string | number | undefined;
-    try {
-      if (session.report_level === "advanced") {   // never the simple copy for an advanced check (see downloadChecked)
-        const parts = await freshAdvancedParts(session.id, sheet.id, {
-          onWait: () => { t = toast.loading("Still working on this copy — about a minute…"); },
-        });
-        onChange({ advice: parts.advice, advice_status: parts.advice_status });
-        const delivery = await downloadAdvancedReport(session, sheet, (parts.solutions as unknown as Solutions | null) ?? null,
-          (parts.advice as unknown as Advice | null) ?? null, { urls, blind, classSheets });
-        announceDownload(delivery, { warning: adviceMissingNote(parts) });
-      } else {
-        announceDownload(await downloadMarkedCopy(session, sheet, { urls, blind }));
-      }
-    } catch (e: any) {
-      toast.error(`Download failed: ${humanError(e)}`);
-    } finally {
-      if (t !== undefined) toast.dismiss(t);
-      setDownloadBusy(false);
-    }
-  }
 
   const locked = sheet.status === "checking";
   const imagePages = sheet.pages.filter(p => !p.endsWith(".pdf") && urls[p]);
@@ -1601,12 +1591,16 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
               {(sessionSolutions || sheetAdvice) && (
                 <AdvancedDetails questions={r.graded_questions || []} solutions={sessionSolutions} advice={sheetAdvice} />
               )}
-              {markedCopyPages(sheet).length > 0 && (
-                <button onClick={downloadMarked} disabled={downloadBusy}
-                  className={`ck-btn ck-btn-secondary min-h-[48px] w-full rounded-2xl text-sm ${downloadBusy ? "cursor-progress" : ""}`}>
-                  {downloadBusy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />} {downloadBusy ? "Generating PDF…" : session.report_level === "advanced" ? "Download advanced report" : "Download checked copy"}
-                </button>
-              )}
+              {pdfKinds(session, sheet).map(kind => {
+                const busy = downloading.has(`${sheet.id}/${kind}`);
+                return (
+                  <button key={kind} onClick={() => onDownload(sheet, kind, urls)} disabled={busy}
+                    className={`ck-btn ck-btn-secondary min-h-[48px] w-full rounded-2xl text-sm ${busy ? "cursor-progress" : ""}`}>
+                    {busy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />}
+                    {busy ? "Generating PDF…" : pdfLabel[kind]}
+                  </button>
+                );
+              })}
             </>
           )}
 

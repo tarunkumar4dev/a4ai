@@ -12,11 +12,12 @@
 // blob: URL, gets it through an https signed URL with a download filename instead.
 
 import { pageBudget, TARGET_BYTES } from "@/lib/pdfCompress";
-import { countedTotal, signedUrls } from "./copyCheckerApi";
+import { countedTotal } from "./copyCheckerApi";
+import { pageUrls, renderInOrder } from "./copyPageImages";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
 import { effectiveTotal } from "./AiGradeBreakdown";
 import { publishedMarksText } from "./checkerExport";
-import { deliverPdf, type Delivery } from "./reportDownload";
+import { deliverPdf, type Delivery, type TeacherDownloads } from "./reportDownload";
 import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
@@ -44,28 +45,6 @@ function loadFont(): Promise<boolean> {
       .catch(() => false); // system cursive fallback
   }
   return _fontReady;
-}
-
-function loadImage(url: string, signal?: AbortSignal): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const cleanup = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", fail);
-      img.onload = img.onerror = null;
-    };
-    const fail = () => {
-      cleanup();
-      img.removeAttribute("src");
-      reject(new Error("Couldn't load a page of this copy. Check your connection and retry."));
-    };
-    const timer = setTimeout(fail, 30_000);
-    signal?.addEventListener("abort", fail, { once: true });
-    img.crossOrigin = "anonymous";
-    img.onload = () => { cleanup(); resolve(img); };
-    img.onerror = fail;
-    img.src = url;
-  });
 }
 
 const canvasMeasure = (ctx: CanvasRenderingContext2D): Measure => (text, font) => {
@@ -419,14 +398,12 @@ export function markedCopyFileName(session: CheckSession, sheet: CheckSheet, bli
 export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckSheet, options: MarkedCopyOptions): Promise<Blob> {
   const r = sheet.ai_result;
   if (!r) throw new Error("This copy has not been checked yet.");
-  await loadFont();
-  const { jsPDF } = await import("jspdf");
-
-  const all = markedCopyPages(sheet);
-  const missing = all.filter(p => !options.urls[p]);
-  const urls = missing.length ? { ...options.urls, ...(await signedUrls(missing)) } : options.urls;
-  const pages = all.filter(p => urls[p]);
-  if (!pages.length || pages.length < all.length) throw new Error("No page images to mark.");
+  options.signal?.throwIfAborted();
+  const pages = markedCopyPages(sheet);
+  if (!pages.length) throw new Error("No page images to mark.");
+  const [{ jsPDF }, urls] = await Promise.all([
+    import("jspdf"), pageUrls(pages, options.urls), loadFont(),
+  ]);
 
   const byPage = new Map<number, GradedQuestion[]>();
   const placeable = (q: GradedQuestion) => q.page_index != null && q.page_index >= 0 && q.page_index < pages.length;
@@ -473,9 +450,7 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
   };
 
   let nextMarker = 1;                          // ①, ② … count on across the whole copy
-  for (let i = 0; i < pages.length; i++) {
-    options.signal?.throwIfAborted();
-    const img = await loadImage(urls[pages[i]], options.signal);
+  await renderInOrder(urls, (img, i) => {
     const qs = (byPage.get(i) || []).map(q => ({ ...q, prefY: ((q.y_start ?? 500) / 1000) * img.naturalHeight }));
     const footer = `${options.blind ? "" : `${sheet.student_name} · `}${i + 1}/${pages.length}`;
     const { canvas, markersUsed } = renderPage(img, qs, {
@@ -488,7 +463,7 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     });
     nextMarker += markersUsed;
     addCanvas(canvas, pages.length - i + 1);
-  }
+  }, options.signal);
   const audience = options.audience ?? "parent";
   const summary = renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title, assignmentMode, audience);
   summary.forEach((c, index) => addCanvas(c, summary.length - index));
@@ -497,8 +472,11 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
 }
 
 /** Builds the marked copy and saves it on this device (reportDownload.ts). Teacher's own download. */
-export async function downloadMarkedCopy(session: CheckSession, sheet: CheckSheet, options: MarkedCopyOptions): Promise<Delivery> {
-  const blob = await buildMarkedCopyPdf(session, sheet, { ...options, audience: "teacher" });
-  return deliverPdf(blob, { sessionId: session.id, sheetId: sheet.id, kind: "marked",
-                            fileName: markedCopyFileName(session, sheet, options.blind) });
+export async function downloadMarkedCopy(
+  session: CheckSession, sheet: CheckSheet, options: MarkedCopyOptions, downloads?: TeacherDownloads,
+): Promise<Delivery> {
+  const target = { sessionId: session.id, sheetId: sheet.id, kind: "marked" as const,
+    fileName: markedCopyFileName(session, sheet, options.blind) };
+  const build = () => buildMarkedCopyPdf(session, sheet, { ...options, audience: "teacher" });
+  return downloads ? downloads.save(session, sheet, options.blind, target, build) : deliverPdf(await build(), target);
 }

@@ -11,7 +11,9 @@
 // Requires solutions (session) + advice (sheet) from the advanced pipeline (migration 48); without them the
 // report still has the marks, the crops and the marking points.
 
-import { countedTotal, signedUrls } from "./copyCheckerApi";
+import { mapPool } from "@/lib/uploadPool";
+import { countedTotal } from "./copyCheckerApi";
+import { loadImage, pageUrls } from "./copyPageImages";
 import type { CheckSession, CheckSheet, RubricQuestion } from "./copyCheckerApi";
 import type {
   Advice, AdviceLeaf, GradedQuestion, PointGrade, Solutions, StepStatus,
@@ -20,7 +22,7 @@ import { ERROR_LABEL, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGrad
 import { publishedMarksText, sheetTotal } from "./checkerExport";
 import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import { fitPages } from "./reportSize";
-import { deliverPdf, type Delivery } from "./reportDownload";
+import type { Delivery, TeacherDownloads } from "./reportDownload";
 import { safeList, safeText } from "./reportLanguage";
 import { classAverage, observations, topicsToFocus, type ClassAverage } from "./reportSummary";
 import { markedCopyPages } from "./markedCopyExport";
@@ -848,14 +850,23 @@ function stampPageNumbers(pdf: import("jspdf").jsPDF, pages: number) {
 
 // ── Main builder ──────────────────────────────────────────────────
 
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = url;
-  });
+// Questions can refer to any page and the appendix uses them all again. Bound the
+// number of concurrent requests and retry only failed pages with fresh signed URLs.
+async function reportImages(paths: string[], known: Record<string, string>) {
+  const images = new Map<number, HTMLImageElement>();
+  const indices = paths.map((_, i) => i);
+  for (const signed of [known, {}]) {
+    const missing = indices.filter(i => !images.has(i));
+    if (!missing.length) break;
+    const urls = await pageUrls(missing.map(i => paths[i]), signed);
+    const results = await mapPool(urls, 8, url => loadImage(url));
+    results.forEach((result, i) => {
+      if (result.ok) images.set(missing[i], result.value);
+    });
+  }
+  // A partial appendix must never become the cached report.
+  if (images.size !== paths.length) throw new Error("Couldn't load a page of this copy. Check your connection and retry.");
+  return images;
 }
 
 export async function buildAdvancedReportPdf(
@@ -867,19 +878,13 @@ export async function buildAdvancedReportPdf(
 ): Promise<Blob> {
   const r = sheet.ai_result;
   if (!r) throw new Error("This copy has not been checked yet.");
-  const { jsPDF } = await import("jspdf");
 
   const paperMax = session.rubric ? countedTotal(session.rubric) : (r.max_marks || 0);
   const all = r.graded_questions || [];
   const counted = all.filter(q => q.counted !== false);
 
   const pagePaths = markedCopyPages(sheet);
-  const missing = pagePaths.filter(p => !opts.urls[p]);
-  const urls = missing.length ? { ...opts.urls, ...(await signedUrls(missing)) } : opts.urls;
-  const images = new Map<number, HTMLImageElement>();
-  await Promise.all(pagePaths.map(async (p, i) => {
-    if (urls[p]) { try { images.set(i, await loadImage(urls[p])); } catch { /* that page's crops are skipped */ } }
-  }));
+  const [{ jsPDF }, images] = await Promise.all([import("jspdf"), reportImages(pagePaths, opts.urls)]);
   const regions = answerRegions(all, pagePaths.length);
   const rubricQ = new Map((session.rubric?.questions || []).map(q => [q.q_no, q] as const));
 
@@ -910,14 +915,16 @@ export function advancedReportFileName(session: CheckSession, sheet: CheckSheet,
   return `${clean(session.title) || "check"}_${who}_report.pdf`;
 }
 
-export async function downloadAdvancedReport(
+export function downloadAdvancedReport(
   session: CheckSession, sheet: CheckSheet,
   solutions: Solutions | null, advice: Advice | null,
-  opts: { urls: Record<string, string>; blind: boolean;
-          /** The session's other copies, for the class average. Omitted = no average shown. */
-          classSheets?: CheckSheet[] },
+  opts: { urls: Record<string, string>; blind: boolean; classSheets: CheckSheet[] },
+  downloads: TeacherDownloads,
 ): Promise<Delivery> {
-  const blob = await buildAdvancedReportPdf(session, sheet, solutions, advice, opts);
-  return deliverPdf(blob, { sessionId: session.id, sheetId: sheet.id, kind: "report",
-                            fileName: advancedReportFileName(session, sheet, opts.blind) });
+  const paperMax = session.rubric ? countedTotal(session.rubric) : (sheet.ai_result?.max_marks || 0);
+  const average = classAverage(opts.classSheets, paperMax);
+  return downloads.save(session, sheet, opts.blind, {
+    sessionId: session.id, sheetId: sheet.id, kind: "report",
+    fileName: advancedReportFileName(session, sheet, opts.blind),
+  }, () => buildAdvancedReportPdf(session, sheet, solutions, advice, opts), { solutions, advice, average });
 }
