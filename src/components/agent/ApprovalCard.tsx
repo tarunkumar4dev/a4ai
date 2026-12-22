@@ -12,6 +12,12 @@ type ApprovalBlock = Extract<Block, { kind: "approval" }>;
 const ACTION_LABEL: Record<string, { title: string; effect: string }> = {
   finalize_test: { title: "Test final karna hai", effect: "Paper lock ho jayega aur Test History me save hoga." },
   assign_to_section: { title: "Section ko assign karna hai", effect: "Students ko ye test dikhne lagega." },
+  // fee writes (a4ai migration 63): run in the database as you, once — a repeated Approve returns the same result
+  fee_record_payment: { title: "Fee payment record karni hai", effect: "Payment save hogi, receipt banegi aur parent ko jayegi. Galti ho to sirf reverse ho sakti hai." },
+  fee_waive: { title: "Fees waive karni hai", effect: "Ye amount pending se hat jayega; aapke naam se record hoga." },
+  fee_reverse: { title: "Payment reverse karni hai", effect: "Payment record rahega par 'Reversed' ho jayega aur amount phir pending ho jayega." },
+  fee_set_structure_amount: { title: "Fee ka amount badalna hai", effect: "Sirf aage banne wale installments par lagega; purane waise hi rahenge." },
+  fee_send_reminders: { title: "Parents ko fee reminder bhejna hai", effect: "Har parent ko ek WhatsApp jayega (aaj ek hi baar)." },
 };
 
 export const EDIT_PREFILL = "Approve se pehle ye badlo: ";
@@ -37,7 +43,10 @@ export function ApprovalCard({ block, busy, onApprove, onCancel, onEdit, onDownl
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-muted-foreground">Aapki approval chahiye</p>
           <h4 className="mt-0.5 text-sm font-semibold">{label.title}</h4>
-          <p className="mt-1 break-words text-sm text-foreground">{ev.summary}</p>
+          <p className="mt-1 whitespace-pre-line break-words text-sm text-foreground">{ev.summary}</p>
+          {state === "approved" && typeof (result as { receipt_number?: unknown } | undefined)?.receipt_number === "string" ? (
+            <p className="mt-1 text-sm font-medium text-foreground">Receipt {(result as { receipt_number: string }).receipt_number}</p>
+          ) : null}
           {open ? (
             <p className="mt-2 text-xs text-muted-foreground">
               {label.effect} <strong className="font-medium text-foreground">Approve ke baad wapas nahi hoga.</strong> Approve tak kuch nahi badlega.

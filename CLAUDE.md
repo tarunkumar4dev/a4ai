@@ -820,7 +820,22 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   secrets; pg_cron + pg_net. Until then every message fails "not configured" (visible in health) → "WhatsApp manually".
 - Known after S4: institutes has no contact / address column → receipts show name only. 'delivered' needs the
   backend Meta webhook to call fee_message_status (backend branch).
-- Next: S5 agent commands
+- [x] Fee S5 (22 Dec, NOT applied / NOT deployed): `63_fee_agent.sql` (+ rollback) + RAG-BACKEND branch
+  feat/fee-management (`agent/fees/`, commits dde433e S4 webhook + e915d5d S5). The agent is NOT privileged: every
+  fee call = PostgREST with the signed-in user's JWT (new env SUPABASE_ANON_KEY on the agent; never service role).
+  63 = lookups (fee_find_students / fee_find_classes / fee_payments_on_date / fee_unpaid_for_period /
+  fee_discount_students / fee_find_payment) + fee_agent_actions (pending plan, 15 min, creator only) with
+  fee_agent_action_create / _execute (runs 60/62's RPC once as the same user, replay = stored result, payment
+  idempotency key agent:<id>) / _cancel. Agent: 10 read intents (number first, ≤ 5 rows) + 5 write intents that
+  only ask ONE question or create a pending action; /agent/approve with "fee:<id>" executes it (live mode too).
+  Rules: several name matches → ask with class; never infer amount / default mode; reference asked once;
+  amount > pending → reject; odd / low-confidence amount → read back; oldest-first allocation; reverse by receipt
+  number only; bulk reminders preview (already-today / no phone / limit). ApprovalCard labels for fee_* actions.
+  Tests: 63 test ALL PASS; backend `AGENT_DB=embedded pytest tests/agent/test_fees.py` 15 (real Postgres via
+  tests/agent/fee_fixture = copies of 33/34/60–63 — re-copy when they change); webhook statuses test 2.
+- Known after S5: the agent service itself is still not deployed anywhere. Frontend Cancel on a fee card is local
+  (the action just expires in 15 min). Step labels for fee tools use the default text.
+- Next: S6
   (jsPDF) + reminders (wa.me, fee_reminders dedup) → S5 cron (pg_cron on live unconfirmed; late fee + installments +
   weekly summary) → S6 agent commands in RAG-BACKEND (agent not deployed; write tools disabled in live mode).
 - Known after S1: agent_ro has no fee read access yet (S6). Students with any payment can't be deleted (FK restrict —
