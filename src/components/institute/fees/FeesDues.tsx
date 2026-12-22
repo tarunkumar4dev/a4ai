@@ -15,7 +15,8 @@ interface Props {
   classId: string;
   onClass: (id: string) => void;
   onOpenStudent: (id: string) => void;
-  onRemind: (req: ReminderRequest) => void;
+  /** absent = no reminders from here (teacher view) */
+  onRemind?: (req: ReminderRequest) => void;
 }
 
 export default function FeesDues({ instituteId, classes, classId, onClass, onOpenStudent, onRemind }: Props) {
@@ -71,18 +72,22 @@ export default function FeesDues({ instituteId, classes, classId, onClass, onOpe
               <p className="text-[12px] text-slate-500">
                 {rows.length} student{rows.length === 1 ? "" : "s"} · {formatINR(rows.reduce((t, r) => t + r.outstanding, 0))} outstanding
               </p>
-              <button disabled={pickedRows.length === 0} onClick={() => onRemind({ studentIds: pickedRows.map(r => r.student_id) })}
-                className="btn-orange px-4 py-2.5 rounded-xl text-[13px] touch-target">
-                Send reminder to selected{pickedRows.length ? ` (${pickedRows.length})` : ""}
-              </button>
+              {onRemind && (
+                <button disabled={pickedRows.length === 0} onClick={() => onRemind({ studentIds: pickedRows.map(r => r.student_id) })}
+                  className="btn-orange px-4 py-2.5 rounded-xl text-[13px] touch-target">
+                  Send reminder to selected{pickedRows.length ? ` (${pickedRows.length})` : ""}
+                </button>
+              )}
             </div>
             <div className="bg-white rounded-2xl card-shadow border border-slate-50 overflow-x-auto">
               <table className="w-full min-w-[760px]">
                 <thead className="bg-slate-50/70"><tr>
-                  <th scope="col" className={`${th} w-10`}>
-                    <input type="checkbox" aria-label="Select everyone with dues" className="w-5 h-5 accent-[#FF7043]" checked={allPicked}
-                      onChange={() => setPicked(allPicked ? new Set() : new Set(withDues.map(r => r.student_id)))} />
-                  </th>
+                  {onRemind && (
+                    <th scope="col" className={`${th} w-10`}>
+                      <input type="checkbox" aria-label="Select everyone with dues" className="w-5 h-5 accent-[#FF7043]" checked={allPicked}
+                        onChange={() => setPicked(allPicked ? new Set() : new Set(withDues.map(r => r.student_id)))} />
+                    </th>
+                  )}
                   <SortHeader k="student_name" sort={sort} setSort={setSort}>Student</SortHeader>
                   <th scope="col" className={th}>Parent phone</th>
                   <th scope="col" className={`${th} text-right`}>Total due</th>
@@ -94,10 +99,12 @@ export default function FeesDues({ instituteId, classes, classId, onClass, onOpe
                 <tbody className="divide-y divide-slate-50">
                   {rows.slice(0, shown).map(r => (
                     <tr key={r.student_id} className={`cursor-pointer hover:bg-[#FFF5F2] ${severityBorder(r.days_overdue)}`} onClick={() => onOpenStudent(r.student_id)}>
-                      <td className={td} onClick={e => e.stopPropagation()}>
-                        <input type="checkbox" aria-label={`Select ${r.student_name}`} className="w-5 h-5 accent-[#FF7043]"
-                          disabled={r.outstanding <= 0} checked={picked.has(r.student_id)} onChange={() => toggle(r.student_id)} />
-                      </td>
+                      {onRemind && (
+                        <td className={td} onClick={e => e.stopPropagation()}>
+                          <input type="checkbox" aria-label={`Select ${r.student_name}`} className="w-5 h-5 accent-[#FF7043]"
+                            disabled={r.outstanding <= 0} checked={picked.has(r.student_id)} onChange={() => toggle(r.student_id)} />
+                        </td>
+                      )}
                       <td className={`${td} font-bold text-slate-800`}>
                         <button className="text-left hover:text-[#FF7043] min-h-[32px]" onClick={e => { e.stopPropagation(); onOpenStudent(r.student_id); }}>
                           {r.student_name}{r.roll_no ? <span className="text-slate-400 font-medium"> · {r.roll_no}</span> : null}

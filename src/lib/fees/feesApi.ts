@@ -305,3 +305,12 @@ export interface FeeHealth {
   failed: { id: string; kind: string; student_id: string | null; student_name: string | null; parent_name: string | null; phone: string; error: string | null; created_at: string; text: string | null }[];
 }
 export const fetchHealth = (inst: string) => rpc<FeeHealth>("fee_health", { p_institute_id: inst });
+
+/** Classes the caller may see fees of (admin: all; teacher: the ones they teach in) — migration 63. */
+export const fetchMyClasses = (inst: string) =>
+  rpc<{ class_id: string; name: string; student_count: number }[]>("fee_find_classes", { p_query: "", p_institute_id: inst })
+    .then(rows => rows.map(r => ({ id: r.class_id, name: r.name })));
+
+/** S6: does every total equal the sum of its ledger rows? (migration 64, admin) */
+export interface FeeReconcile { ok: boolean; checked_at: string; checks: { name: string; ok: boolean; discrepancy: number; details: unknown }[] }
+export const fetchReconcile = (inst: string) => rpc<FeeReconcile>("fee_reconcile", { p_institute_id: inst });

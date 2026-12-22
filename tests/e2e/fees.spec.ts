@@ -12,7 +12,8 @@ const exp = Math.floor(Date.now() / 1000) + 3600;
 const jwt = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: USER, role: "authenticated", aud: "authenticated", exp })}.sig`;
 const user = { id: USER, aud: "authenticated", role: "authenticated", email: "owner@example.com", user_metadata: { full_name: "Owner" }, app_metadata: { provider: "email" }, created_at: "2026-10-01T00:00:00Z" };
 const session = { access_token: jwt, refresh_token: "r1", token_type: "bearer", expires_in: 3600, expires_at: exp, user };
-const access = { institute_id: INST, institute_name: "MSIT", primary_role: "admin", home_route: "/institute", hod_department_ids: [], proctor_section_ids: [], teaching_batch_ids: [] };
+const adminAccess = { institute_id: INST, institute_name: "MSIT", primary_role: "admin", home_route: "/institute", hod_department_ids: [], proctor_section_ids: [], teaching_batch_ids: [] };
+const teacherAccess = { ...adminAccess, primary_role: "teacher", home_route: "/dashboard", teaching_batch_ids: ["b-1"] };
 
 const STUDENTS = [1, 2, 3].map(i => ({
   id: `stu-${i}`, institute_id: INST, name: `Student 0${i}`, roll_no: `${i}`, class_level: "10", parent_name: `Parent ${i}`,
@@ -31,6 +32,7 @@ class FeeDb {
   rpcBodies: Record<string, any[]> = {};
   generateError: { code: string; message: string } | null = null;
   remindedToday = new Set<string>();
+  access: Record<string, unknown> = adminAccess;
   senderKicks = 0;
 
   paid(id: string) { return this.payments.filter(p => !p.reversed).flatMap(p => p.allocs).filter(a => a.id === id).reduce((t, a) => t + a.amount, 0); }
@@ -69,7 +71,10 @@ class FeeDb {
     const one = (req.headers()["accept"] || "").includes("vnd.pgrst.object");
 
     switch (table) {
-      case "rpc/get_my_access": return this.json(route, [access]);
+      case "rpc/get_my_access": return this.json(route, [this.access]);
+      case "rpc/fee_find_classes": return this.json(route, [{ class_id: "d-1", name: "10th class", student_count: 3 }]);
+      case "rpc/fee_reconcile":
+        return this.json(route, { ok: true, checked_at: "2026-12-22T10:00:00Z", checks: [{ name: "allocations_equal_payments", ok: true, discrepancy: 0, details: {} }] });
       case "institutes": return q.get("owner_id") ? this.json(route, [{ id: INST }])
         : this.json(route, { id: INST, name: "MSIT", join_code: "JOIN42", max_teachers: 50, max_students: 500, monthly_test_limit: 100 });
       case "departments": return this.json(route, DEPTS);
@@ -324,6 +329,9 @@ test.describe("desktop", () => {
     const revPdf = page.waitForEvent("download");
     await page.getByRole("button", { name: "Receipt PDF" }).click();
     expect((await revPdf).suggestedFilename()).toBe("Receipt_MSI-2026-000001.pdf");
+    const stmt = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download statement" }).click();
+    expect((await stmt).suggestedFilename()).toBe("Fee_statement_Student_01.pdf");
     await page.getByRole("button", { name: "← Back" }).click();
     await expect(page.locator("table tbody tr")).toHaveCount(3);
 
@@ -353,6 +361,7 @@ test.describe("desktop", () => {
     await expect(page.getByText("Not running")).toHaveCount(2);
     await page.getByRole("button", { name: "See which parents" }).click();
     await expect(page.getByText("template not configured")).toBeVisible();
+    await expect(page.getByTestId("fee-reconcile")).toContainText("every total matches");
 
     // 9. report + CSV
     await feesNav(page, "Reports").click();
@@ -412,4 +421,30 @@ test("phone: record payment is full screen and nothing scrolls sideways", async 
     await page.waitForTimeout(300);
     expect(await sideways(), name).toBeLessThanOrEqual(1);
   }
+});
+
+test("teacher: Fees tab records a payment for own students; no reverse / waive / reminders", async ({ page }) => {
+  const db = new FeeDb();
+  db.access = teacherAccess;
+  db.structures.push({ id: "fs-1", name: "Tuition", amount: 4000, academic_year: "2026-27", classes: ["d-1"], is_active: true });
+  for (const s of STUDENTS) DUES.forEach((d, k) => db.installments.push({ id: `${s.id}-i${k}`, student_id: s.id, label: k ? "December 2026" : "November 2026", due_date: d, net: 4000, waived: 0 }));
+  await db.install(page);
+  await page.goto("/dashboard?tab=fees");
+  await expect(page.getByRole("heading", { name: "Fees", exact: true })).toBeVisible();
+  await expect(page.locator("table tbody tr")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: /Send reminder/ })).toHaveCount(0);
+  await page.locator("table tbody tr").first().click();
+  await expect(page.getByRole("button", { name: "Download statement" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reverse" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Waive" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send reminder" })).toHaveCount(0);
+  await page.getByTestId("teacher-record-fee").click();
+  await page.getByLabel("Student name or parent phone").fill("Student 02");
+  await page.getByRole("button", { name: /Student 02/ }).click();
+  await page.getByLabel(/Tuition — November 2026/).check();
+  await page.getByRole("radio", { name: "Cash" }).click();
+  await page.getByRole("button", { name: /^Review ₹4,000/ }).click();
+  await page.getByTestId("fee-confirm-payment").click();
+  await expect(page.getByText("Payment saved", { exact: true })).toBeVisible();
+  expect(db.rpcBodies.fee_record_payment[0]).toMatchObject({ p_student_id: "stu-2", p_total_amount: 4000, p_payment_mode: "cash" });
 });

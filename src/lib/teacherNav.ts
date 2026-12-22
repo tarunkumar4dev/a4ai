@@ -8,6 +8,8 @@ export function getTeacherSidebarNavItems(opts: {
   isProctor: boolean;
   proctorUiEnabled: boolean;
   hasAgentAccess: boolean;
+  /** fee recording + own classes' dues (feesEnabledFor the teacher's institute) */
+  hasFees?: boolean;
 }): TeacherSidebarNavItem[] {
   return [
     { id: "dashboard", label: "Dashboard", color: "text-blue-500" },
@@ -16,6 +18,7 @@ export function getTeacherSidebarNavItems(opts: {
     { id: "students", label: "Students", color: "text-orange-500" },
     { id: "analytics", label: "Analytics", color: "text-emerald-500" },
     { id: "assignments", label: "Assignments", color: "text-sky-500" },
+    ...(opts.hasFees ? [{ id: "fees", label: "Fees", color: "text-emerald-600" }] : []),
     { id: "modules", label: "Modules", color: "text-purple-500" },
     { id: "calendar", label: "Calendar", color: "text-indigo-500" },
     ...(opts.isProctor && opts.proctorUiEnabled

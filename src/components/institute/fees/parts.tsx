@@ -6,6 +6,22 @@ import { useNavigate } from "react-router-dom";
 import { modalsOf, useBackToClose } from "@/hooks/useBackToClose";
 import { SectionSkeleton } from "@/components/LazySection";
 import { formatINR, modeLabel, overdueSeverity, type Severity } from "@/lib/fees/format";
+import { customStyles } from "@/pages/institute/dashboardTheme";
+
+/**
+ * The institute theme's component classes (btn-orange, btn-ghost, field, card-shadow, …) scoped under .a4-fees, so the
+ * Fees screens look the same on the teacher dashboard without loading the institute theme's fonts / page rules.
+ * <FeesScope> renders it; Modal portals carry the class too.
+ */
+const SCOPED = ["card-shadow", "card-hover", "progress-bar-bg", "progress-fill", "stat-number", "btn-orange", "btn-ghost", "field", "touch-target"];
+// rules that START a line with one of the classes (so ".dark-mode .field { … }" is never picked up as ".field")
+export const FEES_SCOPED_CSS = (customStyles.match(/^[ \t]*\.[a-z-]+(?::{1,2}[a-z-]+)*[ \t]*\{[^}]*\}/gm) ?? [])
+  .map(rule => rule.trim().replace(/\s+/g, " "))   // one rule per line
+  .filter(rule => SCOPED.includes(rule.slice(1).split(/[\s:{]/)[0]))
+  .map(rule => `.a4-fees ${rule}`).join("\n");
+export function FeesScope({ children }: { children: React.ReactNode }) {
+  return <div className="a4-fees"><style dangerouslySetInnerHTML={{ __html: FEES_SCOPED_CSS }} />{children}</div>;
+}
 import type { DueStatus, FeeError, PaymentStatus } from "@/lib/fees/feesApi";
 
 export const label = "block text-[11px] font-bold text-slate-500 mb-1";
@@ -152,7 +168,7 @@ export function Modal({ id, title, subtitle, onClose, children, footer, wide }: 
   // Inside .dashboard-root so dark mode applies; above the header (z-150) and the sidebar (z-200).
   const host = (document.querySelector(".dashboard-root") as HTMLElement | null) ?? document.body;
   return createPortal(
-    <div className="fixed inset-0 z-[250] flex items-stretch sm:items-center justify-center sm:px-4 bg-slate-900/40"
+    <div className="a4-fees fixed inset-0 z-[250] flex items-stretch sm:items-center justify-center sm:px-4 bg-slate-900/40"
       role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}>
       <div className={`bg-white sm:rounded-[28px] p-5 sm:p-6 w-full ${wide ? "sm:max-w-3xl" : "sm:max-w-xl"} h-full sm:h-auto sm:max-h-[92vh] flex flex-col shadow-2xl border border-slate-100`}>
         <div className="flex items-start justify-between gap-3 mb-4">

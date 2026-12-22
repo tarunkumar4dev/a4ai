@@ -4,7 +4,7 @@
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { waLink } from "@/lib/whatsapp";
-import { feeKeys, fetchHealth } from "@/lib/fees/feesApi";
+import { feeKeys, fetchHealth, fetchReconcile } from "@/lib/fees/feesApi";
 import { Badge, ErrorState, Loading } from "./parts";
 
 const JOB: Record<string, string> = {
@@ -12,11 +12,20 @@ const JOB: Record<string, string> = {
   fee_cron_apply_late_fees: "Late fees (daily 08:00)",
   fee_cron_weekly_owner_summary: "Weekly owner summary (Mon 09:00)",
 };
+const CHECK: Record<string, string> = {
+  allocations_equal_payments: "Payment splits add up to the payments",
+  each_payment_balanced: "Every payment's split equals its amount",
+  installment_paid_matches: "Each installment's paid amount matches its payments",
+  no_over_allocation: "No installment received more than it owed",
+  summary_matches_classes: "Dashboard totals equal the class rows",
+  monthly_collection_matches: "Monthly reports equal that month's payments",
+};
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "never");
 
 export default function FeesHealth({ instituteId, extra }: { instituteId: string; extra?: React.ReactNode }) {
   const health = useQuery({ queryKey: feeKeys.health(instituteId), queryFn: () => fetchHealth(instituteId), refetchInterval: 60_000 });
   const [showFailed, setShowFailed] = useState(false);
+  const recon = useQuery({ queryKey: [...feeKeys.health(instituteId), "reconcile"], queryFn: () => fetchReconcile(instituteId), staleTime: 5 * 60_000 });
   if (health.isLoading) return <Loading what="system health" rows={2} />;
   if (health.isError) return <ErrorState error={health.error} onRetry={() => health.refetch()} />;
   const h = health.data!;
@@ -58,6 +67,19 @@ export default function FeesHealth({ instituteId, extra }: { instituteId: string
           ))}
         </ul>
       )}
+      <div className="mt-4 pt-4 border-t border-slate-100 text-[13px]" data-testid="fee-reconcile">
+        {recon.isLoading ? <span className="text-slate-400">Checking the ledger…</span>
+          : recon.isError ? <span className="text-slate-500">Ledger check unavailable.</span>
+          : recon.data?.ok ? <span className="text-green-700 font-bold">✓ Ledger check: every total matches its payments and installments.</span>
+          : (
+            <div role="alert" className="text-red-600">
+              <p className="font-bold">✗ Ledger check found a mismatch — tell the a4ai team before recording more payments.</p>
+              <ul className="list-disc pl-5 mt-1">
+                {recon.data?.checks.filter(c => !c.ok).map(c => <li key={c.name}>{CHECK[c.name] ?? c.name} (difference: {String(c.discrepancy)})</li>)}
+              </ul>
+            </div>
+          )}
+      </div>
       {extra}
     </section>
   );

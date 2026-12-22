@@ -835,7 +835,29 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   tests/agent/fee_fixture = copies of 33/34/60–63 — re-copy when they change); webhook statuses test 2.
 - Known after S5: the agent service itself is still not deployed anywhere. Frontend Cancel on a fee card is local
   (the action just expires in 15 min). Step labels for fee tools use the default text.
-- Next: S6
+- [x] Fee S6 (22 Dec, NOT applied): teacher dashboard "Fees" tab (`src/components/teacher/TeacherFeesPanel.tsx`: record
+  payment = same dialog / paise checks / idempotency key; own classes' dues via fee_find_classes; read-only ledger —
+  StudentLedger canManage=false hides reminders, manual WhatsApp, reverse, waive). Fee screens outside /institute
+  get the theme's component classes scoped under `.a4-fees` (FEES_SCOPED_CSS — never the institute page rules /
+  Google Fonts); Modal portals carry the class. Statement PDF (`downloadStatementPdf`, `statementRows`: running
+  balance in paise, reversed payments listed but not counted, last balance = outstanding). `64_fee_reconcile.sql`
+  fee_reconcile() — 6 checks from the base tables (allocations = payments, each payment balanced, installment paid
+  = allocations / view / report helper, no over-allocation, summary = Σ classes per year, monthly report = Σ
+  payments) → Settings health panel. Flag: `feesEnabledFor(id)` = VITE_FEES_INSTITUTES (ids or "*"; unset = off)
+  gates the institute + teacher Fees tabs (e2e build sets "*"). Tests: 64 ALL PASS (empty / real / tampered),
+  vitest feePdf statement + parts, e2e fees 6 (incl. teacher).
+- Migration numbers: 60–64 are free on origin and in every worktree. The product folder's UNCOMMITTED 57/58/59
+  (student engine / avatars / practice) collide with main's 57/58 (advice_stale / usage_events) — renumber them
+  before merging; they don't touch anything the fee migrations use (58 only adds profiles columns).
+- [ ] FEE ROLLOUT (human, in order): 1 snapshot live. 2 check 60–64 against live (tables / columns: institutes.logo_url,
+  profiles.full_name, auth.users.phone, institute_members.user_name, students.parent_phone/department_id, a4_* helpers
+  of 01/33/34). 3 run 60 → VERIFY → reload; 61; 62 (pg_cron / pg_net notices); 63; 64; reload after each.
+  4 `select fee_reconcile();` on the empty system must be ok. 5 frontend env VITE_FEES_INSTITUTES=<pilot id>
+  (Education Beast) → deploy. 6 by hand: teacher of inst A can't read B via any RPC incl. p_institute_id; UPDATE /
+  DELETE on fee_payments fails in the SQL editor; two parallel payments can't over-allocate; a reversed payment
+  leaves every total. 7 pilot ≥ 1 week, reconcile against the owner's register before institute #2.
+  WhatsApp: templates + secrets + deploy send-fee-whatsapp + vault secrets. Agent: deploy RAG feat/fee-management
+  with SUPABASE_ANON_KEY (the agent service is still undeployed overall).
   (jsPDF) + reminders (wa.me, fee_reminders dedup) → S5 cron (pg_cron on live unconfirmed; late fee + installments +
   weekly summary) → S6 agent commands in RAG-BACKEND (agent not deployed; write tools disabled in live mode).
 - Known after S1: agent_ro has no fee read access yet (S6). Students with any payment can't be deleted (FK restrict —

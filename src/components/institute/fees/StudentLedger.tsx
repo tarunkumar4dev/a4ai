@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/pages/institute/instituteToast";
 import { waLink } from "@/lib/whatsapp";
 import { fmtDate, formatINR, paiseToRupees, reminderText, toPaise } from "@/lib/fees/format";
-import { downloadReceiptPdf } from "@/lib/fees/feePdf";
+import { downloadReceiptPdf, downloadStatementPdf } from "@/lib/fees/feePdf";
 import { feeKeys, feesInvalidate, fetchLedger, fetchReceipt, reversePayment, waiveInstallment, type FeeError, type LedgerInstallment, type LedgerPayment, type ReminderRequest } from "@/lib/fees/feesApi";
 import { Badge, ErrorState, InstallmentBadges, Loading, ModeBadge, StatCard, td, th } from "./parts";
 import PromptModal from "./PromptModal";
@@ -20,9 +20,11 @@ interface Props {
   onBack: () => void;
   onRecordPayment: (s: PaymentStudent) => void;
   onRemind: (req: ReminderRequest) => void;
+  /** false = teacher view: no reminders, no manual WhatsApp, no reverse / waive (the RPCs refuse those anyway) */
+  canManage?: boolean;
 }
 
-export default function StudentLedger({ instituteId, instituteName, studentId, onBack, onRecordPayment, onRemind }: Props) {
+export default function StudentLedger({ instituteId, instituteName, studentId, onBack, onRecordPayment, onRemind, canManage = true }: Props) {
   const qc = useQueryClient();
   const ledger = useQuery({ queryKey: feeKeys.ledger(instituteId, studentId), queryFn: () => fetchLedger(studentId) });
   const [reverse, setReverse] = useState<LedgerPayment | null>(null);
@@ -59,10 +61,12 @@ export default function StudentLedger({ instituteId, instituteName, studentId, o
           </div>
           <div className="flex flex-wrap gap-2">
             <button onClick={() => onRecordPayment(paymentStudent)} className="btn-orange px-4 py-2.5 rounded-xl text-[13px] touch-target">Record payment</button>
-            <button disabled={L.summary.outstanding <= 0}
+            <button onClick={() => downloadStatementPdf(L, instituteName).catch(() => toast.error("Couldn't make the statement PDF"))}
+              className="btn-ghost px-4 py-2.5 rounded-xl text-[13px] touch-target">Download statement</button>
+            {canManage && <button disabled={L.summary.outstanding <= 0}
               onClick={() => onRemind({ studentIds: [st.id] })}
-              className="btn-ghost px-4 py-2.5 rounded-xl text-[13px] touch-target">Send reminder</button>
-            {st.parent_phone && L.summary.outstanding > 0 && (
+              className="btn-ghost px-4 py-2.5 rounded-xl text-[13px] touch-target">Send reminder</button>}
+            {canManage && st.parent_phone && L.summary.outstanding > 0 && (
               <a href={waLink(reminderText({ parentName: st.parent_name, studentName: st.name, amount: L.summary.outstanding,
                   daysOverdue: oldestOverdue, instituteName }), st.parent_phone)}
                 target="_blank" rel="noopener noreferrer" title="Opens WhatsApp on this device — not sent or logged by a4ai"
@@ -112,7 +116,7 @@ export default function StudentLedger({ instituteId, instituteName, studentId, o
                       <td className={`${td} text-right stat-number font-bold`}>{formatINR(i.balance)}</td>
                       <td className={td}><InstallmentBadges payment={i.payment_status} due={i.due_status} /></td>
                       <td className={`${td} text-right`}>
-                        {i.balance > 0 && <button onClick={() => setWaive(i)} className="text-[12px] font-bold text-slate-400 hover:text-[#FF7043] min-h-[32px] px-1">Waive</button>}
+                        {canManage && i.balance > 0 && <button onClick={() => setWaive(i)} className="text-[12px] font-bold text-slate-400 hover:text-[#FF7043] min-h-[32px] px-1">Waive</button>}
                       </td>
                     </tr>
                   ))}
@@ -150,9 +154,9 @@ export default function StudentLedger({ instituteId, instituteName, studentId, o
                     <td className={`${td} whitespace-normal`}>
                       {p.is_reversed ? (
                         <span><Badge text="Reversed" cls="bg-red-100 text-red-600" />{p.reversal_reason && <span className="block text-[11px] text-slate-500 mt-1">{p.reversal_reason}</span>}</span>
-                      ) : (
+                      ) : canManage ? (
                         <button onClick={() => setReverse(p)} className="text-[12px] font-bold text-slate-400 hover:text-red-600 min-h-[32px]">Reverse</button>
-                      )}
+                      ) : <span className="text-green-600 text-[12px] font-bold">Received</span>}
                     </td>
                   </tr>
                 ))}
