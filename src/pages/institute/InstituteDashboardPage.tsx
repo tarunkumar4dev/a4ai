@@ -52,8 +52,11 @@ const BatchStudentsModal = lazy(loadBatchStudents);
 const loadInstituteAnalytics = () => import("@/components/institute/InstituteAnalyticsTab");
 const InstituteAnalyticsTab = lazy(loadInstituteAnalytics);
 const DailyReportModal = lazy(() => import("@/pages/institute/DailyReportModal"));
+const loadFees = () => import("@/components/institute/fees/FeesTab");
+const FeesTab = lazy(loadFees);
 // keyed by nav tab id; preload the analytics tab (heavy — Recharts + the sub-views)
-const PRELOAD: Record<string, () => Promise<unknown>> = { attendance: loadAttendance, analytics: loadInstituteAnalytics };
+const PRELOAD: Record<string, () => Promise<unknown>> = { attendance: loadAttendance, analytics: loadInstituteAnalytics, fees: loadFees };
+const RupeeIcon = () => <span aria-hidden="true" className="inline-flex w-[18px] justify-center text-[16px] font-black leading-none">₹</span>;
 
 
 
@@ -936,6 +939,7 @@ export default function InstituteDashboardPage() {
     { id: "teachers", icon: Icons.Users, label: "Teachers", badge: totalTeachersAll || undefined },
     { id: "students", icon: Icons.User, label: "Students", badge: totalStudents || undefined },
     { id: "attendance", icon: Icons.Calendar, label: "Attendance & Marks" },
+    ...(isHod ? [] : [{ id: "fees", icon: RupeeIcon, label: "Fees" }]),
     { id: "analytics", icon: Icons.Chart, label: "Analytics" },
   ] : [
     { id: "overview", icon: Icons.Grid, label: "Dashboard" },
@@ -944,6 +948,7 @@ export default function InstituteDashboardPage() {
     { id: "students", icon: Icons.User, label: "Students", badge: totalStudents || undefined },
     { id: "batches", icon: Icons.Layers, label: "Batches", badge: totalBatches || undefined },
     { id: "attendance", icon: Icons.Calendar, label: "Attendance & Marks" },
+    ...(isHod ? [] : [{ id: "fees", icon: RupeeIcon, label: "Fees" }]),
     { id: "analytics", icon: Icons.Chart, label: "Analytics" },
   ];
 
@@ -1175,7 +1180,7 @@ export default function InstituteDashboardPage() {
           </div>
         </header>
 
-        <div className={`px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-28 lg:pb-8 mx-auto w-full ${activeTab === "attendance" ? "max-w-7xl" : "max-w-5xl"}`}>
+        <div className={`px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-28 lg:pb-8 mx-auto w-full ${activeTab === "attendance" || activeTab === "fees" ? "max-w-7xl" : "max-w-5xl"}`}>
 
           {/* ── OVERVIEW TAB ── */}
           {activeTab === "overview" && (
@@ -1822,6 +1827,20 @@ export default function InstituteDashboardPage() {
                 </LazySection>
               </div>
             </div>
+          )}
+
+          {/* ── FEES TAB (owner / admin; migrations 60 + 61) ── */}
+          {activeTab === "fees" && (
+            isHod ? (
+              <div role="alert" className="bg-white rounded-2xl p-8 text-center card-shadow border border-slate-50">
+                <p className="text-sm text-slate-600">You don't have access to this section. Contact your institute admin.</p>
+              </div>
+            ) : (
+              <LazySection label="Fees" fallback={<SectionSkeleton label="fees" rows={6} />}>
+                <FeesTab instituteId={institute.id} instituteName={institute.name}
+                  classes={departments.map(d => ({ id: d.id, name: d.name }))} />
+              </LazySection>
+            )
           )}
 
           {/* ── ANALYTICS TAB ── */}

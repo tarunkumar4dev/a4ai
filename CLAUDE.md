@@ -782,7 +782,24 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   (error if several). Teachers: only students they can see; dues_by_class also needs them to teach in the class.
   dues / defaulters / ledger = every academic year; summary = one year (default current). defaulters = oldest overdue
   installment ≥ min days. Test `supabase/tests/61_fee_reports_test.py` 76/76. Run 61 after 60.
-- Next: S3 "Fees" UI on /institute (+ teacher record-payment) → S4 receipts
+- [x] Fee S3 (22 Dec, same branch): /institute → "Fees" tab (owner / admin; hidden for HOD) =
+  `src/components/institute/fees/` (FeesTab shell + Overview · Dues · Defaulters · Reports · Settings, StudentLedger in
+  place, RecordPaymentModal, ReminderModal, FeeStructureModal, DiscountModal, AssignClassModal, PromptModal, parts.tsx).
+  Data `src/lib/fees/feesApi.ts` (keys ["institute", id, "fees", …]; feesInvalidate after every money change), pure
+  helpers `src/lib/fees/format.ts` (formatINR Indian grouping, money as whole paise, planAllocations = the server's
+  checks, IST dates, CSV with formula guard, Hinglish WhatsApp texts). URL: tab=fees&fv=<view>&fclass=&fstudent=
+  (FEE_PARAMS dropped when another tab opens). fee_generate_for_institute once per session (staleTime Infinity).
+  Record payment: one idempotency key per open dialog; its outstanding query never refetches in the background.
+  Reminders / receipts = wa.me (nothing logged in fee_reminders yet). Fee Modal: portaled into .dashboard-root at
+  z-[250] (the section's .anim-entrance keeps a transform → "fixed" would be relative to it); useBackToClose gets
+  open=true only after mount (true on the first render closed the dialog at once); buttons close through history
+  (useHistoryClose). checker's useConfirm / useEditDialog are NOT usable here (checker.css isn't loaded on /institute).
+  Tests: format.test.ts + URL test (vitest), `tests/e2e/fees.spec.ts` 4 (full flow on a mocked Supabase, no access,
+  fees not on the server, phone full-screen dialog + no sideways scroll). Not tried against a real DB (60/61 not applied).
+- Known after S3: teachers have no record-payment UI yet (RPC allows it). No "Download statement". The 4 stale
+  institute-dashboard e2e tests and 6 vitest failures (MathText, practiceApi.source, dashboardLanguage on
+  regenerateQuestion.ts, leaderboardRanks) fail on main too.
+- Next: S4 receipts
   (jsPDF) + reminders (wa.me, fee_reminders dedup) → S5 cron (pg_cron on live unconfirmed; late fee + installments +
   weekly summary) → S6 agent commands in RAG-BACKEND (agent not deployed; write tools disabled in live mode).
 - Known after S1: agent_ro has no fee read access yet (S6). Students with any payment can't be deleted (FK restrict —
