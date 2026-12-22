@@ -102,7 +102,8 @@ export function subjectDeleteBlock(s: SubjectNode, x: Blockers): string | null {
 }
 
 export function classDeleteBlock(c: ClassNode, studentsWithClass: number): string | null {
-  if (c.subjects.length > 0) return `This class has ${c.subjects.length} subject${c.subjects.length === 1 ? "" : "s"}. Delete them first.`;
+  const subjectsWithBatches = c.subjects.filter(s => s.batches.length > 0);
+  if (subjectsWithBatches.length > 0) return `${subjectsWithBatches.length} subject${subjectsWithBatches.length === 1 ? " has" : "s have"} batches. Delete those batches first.`;
   if (c.looseBatches.length > 0) return `This class has ${c.looseBatches.length} batch${c.looseBatches.length === 1 ? "" : "es"} without a subject. Move or delete them first.`;
   if (studentsWithClass > 0) return `${studentsWithClass} student${studentsWithClass === 1 ? " belongs" : "s belong"} to this class.`;
   return null;

@@ -72,12 +72,14 @@ describe("delete guards", () => {
     expect(subjectDeleteBlock(empty, { sessions: 0, slots: 1, allBatches: 0 })).toMatch(/timetable/);
     expect(subjectDeleteBlock(empty, { sessions: 0, slots: 0, allBatches: 0 })).toBeNull();
   });
-  it("class: blocked by subjects, loose batches and students", () => {
+  it("class: blocked by subjects with batches, loose batches and students", () => {
     const c11 = t.classes[0];
-    expect(classDeleteBlock(c11, 0)).toMatch(/2 subjects/);
+    expect(classDeleteBlock(c11, 0)).toMatch(/2 subjects have batches/);
     expect(classDeleteBlock({ ...c11, subjects: [] }, 0)).toMatch(/without a subject/);
     expect(classDeleteBlock({ ...c11, subjects: [], looseBatches: [] }, 5)).toMatch(/5 students belong/);
     expect(classDeleteBlock(t.classes[1], 0)).toBeNull();
+    const emptySubjects = c11.subjects.map(s => ({ ...s, batches: [] }));
+    expect(classDeleteBlock({ ...c11, subjects: emptySubjects, looseBatches: [] }, 0)).toBeNull();
   });
 });
 

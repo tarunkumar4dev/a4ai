@@ -171,6 +171,8 @@ export async function deleteSubject(db: Db, subjectId: string): Promise<void> {
 }
 
 export async function deleteClass(db: Db, classId: string): Promise<void> {
+  const { error: subErr } = await db.from("subjects").delete().eq("department_id", classId);
+  if (subErr) throw explain(subErr, "Could not delete the class's subjects");
   const { error } = await db.from("departments").delete().eq("id", classId);
   if (error) throw explain(error, "Could not delete the class");
 }
