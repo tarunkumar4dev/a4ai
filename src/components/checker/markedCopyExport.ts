@@ -4,7 +4,8 @@
 // emptiest spot near it (an ink map of the page keeps the red pen off the student's writing). The sub-part marks
 // and the comment go beside it only on blank paper; otherwise the marks get a marker (①) and the comment goes, in
 // full, into "Teacher's notes" in a white band added under that page. Page 1 has the circled total at the top;
-// a summary page at the end lists every question + review flags.
+// a summary page at the end lists every question. No review flag, confidence or "needs review" label is ever
+// drawn: this is the copy a student and their parent read, and the teacher keeps those signals in the checker view.
 // Layout rules: markedCopyLayout.ts (pure, tested). Plain Canvas + jsPDF; font served from /fonts (no CDN).
 // Pages: the backend's upright, student-ordered page images (ai_result.norm_pages — works for PDF uploads too);
 // older results without them use the uploaded photos. Stopgap until the backend renderer (checker v4, G4).
@@ -22,7 +23,7 @@ import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Note, type Rect, type Tick,
-  chipText, findSpot, inkGridFromLuma, layoutOnPage, marksText as qMarksText, questionComment, reviewFlags,
+  chipText, findSpot, inkGridFromLuma, layoutOnPage, marksText as qMarksText, questionComment,
   subpartLine, summaryRows, wrapText,
 } from "./markedCopyLayout";
 
@@ -266,10 +267,9 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
   return { canvas, markersUsed: layout.notes.length };
 }
 
-/** Summary page(s), A4 at 150 dpi: total, one row per question (Q, marks, max, comment), review flags. */
+/** Summary page(s), A4 at 150 dpi: total and one row per question (Q, marks, max, comment). */
 function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText: string | null, blind: boolean,
-                       title: string, assignmentMode = false,
-                       audience: MarkedCopyAudience = "parent"): HTMLCanvasElement[] {
+                       title: string, assignmentMode = false): HTMLCanvasElement[] {
   const W = 1240, H = 1754, P = 70;
   const cols = { q: P, marks: P + 110, max: P + 240, comment: P + 350 };
   const commentW = W - P - cols.comment;
@@ -321,9 +321,7 @@ function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText
   for (const r of rows) {
     const sub = r.sub ? wrapText(r.sub, commentW, measure, small) : [];
     const com = r.comment ? wrapText(r.comment, commentW, measure, body) : [];
-    // Parent copies never see per-answer review flags — "Low confidence" is a machine-tell.
-    const rev = audience === "teacher" && r.review.length ? wrapText(`Needs review: ${r.review.join(", ")}`, commentW, measure, small) : [];
-    const rowH = Math.max(30, sub.length * 24 + com.length * 28 + rev.length * 24) + 14;
+    const rowH = Math.max(30, sub.length * 24 + com.length * 28) + 14;
     if (y + rowH > H - P) newPage(false);
     ctx.fillStyle = "#111827"; ctx.font = `bold 21px ${SANS}`;
     ctx.fillText(`Q${r.q_no}`, cols.q, y);
@@ -335,38 +333,13 @@ function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText
     for (const l of sub) { ctx.fillText(l, cols.comment, cy); cy += 24; }
     ctx.font = body; ctx.fillStyle = "#111827";
     for (const l of com) { ctx.fillText(l, cols.comment, cy); cy += 28; }
-    ctx.font = small; ctx.fillStyle = "#B45309";
-    for (const l of rev) { ctx.fillText(l, cols.comment, cy); cy += 24; }
     y += rowH;
     ctx.strokeStyle = "#F3F4F6";
     ctx.beginPath(); ctx.moveTo(P, y - 7); ctx.lineTo(W - P, y - 7); ctx.stroke();
   }
 
-  // The "Needs review" section is the teacher's working — it names answers with low confidence or other
-  // machine-level signals. A parent reading "Low confidence" on a marked copy would see it as a tell
-  // that the checking is automated. So parent copies skip this section entirely (no heading, no gap).
-  if (audience === "teacher") {
-    const flags = reviewFlags((sheet as CheckSheet & { needs_review_reasons?: string[] | null }).needs_review_reasons, rows);
-    const flagLines = flags.flatMap(f => wrapText(`• ${f}`, W - 2 * P, measure, body));
-    if (y + 60 + flagLines.length * 28 > H - P) newPage(false);
-    y += 20;
-    ctx.fillStyle = "#111827"; ctx.font = `bold 24px ${SANS}`;
-    ctx.fillText("Needs review", P, y);
-    ctx.fillStyle = GREY; ctx.font = `18px ${SANS}`;
-    ctx.fillText("(only visible to you)", P + measure("Needs review  ", `bold 24px ${SANS}`), y + 4);
-    y += 38;
-    ctx.font = body;
-    if (!flagLines.length) { ctx.fillStyle = GREY; ctx.fillText("Nothing flagged.", P, y); }
-    ctx.fillStyle = "#B45309";
-    for (const l of flagLines) {
-      if (y + 28 > H - P) { newPage(false); ctx.font = body; ctx.fillStyle = "#B45309"; }
-      ctx.fillText(l, P, y); y += 28;
-    }
-  }
   return pages;
 }
-
-export type MarkedCopyAudience = "teacher" | "parent";
 
 export interface MarkedCopyOptions {
   /** Signed URL map path→url (from signedUrls()); missing pages are signed on demand. */
@@ -374,11 +347,6 @@ export interface MarkedCopyOptions {
   /** When true, the student's name appears nowhere in the PDF (content or file name). */
   blind: boolean;
   signal?: AbortSignal;
-  /** Who will read this PDF. `"parent"` suppresses the "Needs review" section and per-row review flags
-   *  entirely — nothing that reveals variable confidence reaches a student or parent. `"teacher"` renders
-   *  the section with "(only visible to you)" so the teacher knows it is private. Default `"parent"` so a
-   *  caller that forgets to pass it fails safe (no leak) rather than leaking review flags. */
-  audience?: MarkedCopyAudience;
 }
 
 /** Storage paths of the page images the grader's positions refer to. */
@@ -464,8 +432,7 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     nextMarker += markersUsed;
     addCanvas(canvas, pages.length - i + 1);
   }, options.signal);
-  const audience = options.audience ?? "parent";
-  const summary = renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title, assignmentMode, audience);
+  const summary = renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title, assignmentMode);
   summary.forEach((c, index) => addCanvas(c, summary.length - index));
 
   return pdf!.output("blob");
@@ -477,6 +444,7 @@ export async function downloadMarkedCopy(
 ): Promise<Delivery> {
   const target = { sessionId: session.id, sheetId: sheet.id, kind: "marked" as const,
     fileName: markedCopyFileName(session, sheet, options.blind) };
-  const build = () => buildMarkedCopyPdf(session, sheet, { ...options, audience: "teacher" });
+  // The same PDF the parent gets: teachers forward this download, so it carries nothing that is only theirs.
+  const build = () => buildMarkedCopyPdf(session, sheet, options);
   return downloads ? downloads.save(session, sheet, options.blind, target, build) : deliverPdf(await build(), target);
 }

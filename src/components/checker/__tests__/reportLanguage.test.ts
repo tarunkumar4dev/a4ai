@@ -99,6 +99,23 @@ describe("report language", () => {
     expect(bad.map(b => `${file}:${b.line} ${b.found.join(",")} → ${b.text.slice(0, 90)}`)).toEqual([]);
   });
 
+  // The checker's doubts are the teacher's working. "Needs review", "AI unsure", a confidence level: none is
+  // printed on what a student or parent reads — the teacher sees them in the checker view instead.
+  const LABELS = ["review", "unsure", "confidence", "confident", "flagged"];
+
+  it.each(REPORT_FACING)("%s prints no review or confidence label", file => {
+    const src = readFileSync(join(DIR, file), "utf8");
+    const bad = literals(src)
+      .map(l => ({ ...l, found: hits(l.text, LABELS) }))
+      .filter(l => l.found.length);
+    expect(bad.map(b => `${file}:${b.line} ${b.found.join(",")} → ${b.text.slice(0, 90)}`)).toEqual([]);
+  });
+
+  it("would catch a review label if one came back", () => {
+    const src = ['ctx.fillText("Needs review", P, y);', 'const s = "✗ Review";', 'label("AI unsure on 3");'].join("\n");
+    expect(literals(src).flatMap(l => hits(l.text, LABELS)).sort()).toEqual(["review", "review", "unsure"]);
+  });
+
   it("would catch a word if one came back", () => {
     // Guards the scanner itself: a test that can only pass is worth nothing. These are the exact lines
     // this change removed from the report.

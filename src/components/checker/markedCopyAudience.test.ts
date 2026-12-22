@@ -1,5 +1,6 @@
-// Tests that "Needs review" / "Low confidence" text never reaches a parent-facing marked copy,
-// and that the teacher's copy labels the section "(only visible to you)".
+// Tests that "Needs review" / "Low confidence" / "AI" text never reaches a marked copy — whoever builds it.
+// There is one marked copy, not a teacher's and a parent's: teachers forward their own download over WhatsApp,
+// so the review flags live only in the checker view.
 //
 // These run the real renderSummary logic (through buildMarkedCopyPdf) against a stand-in canvas
 // that captures every fillText call. The test checks the RENDERED TEXT, not which function was
@@ -92,57 +93,49 @@ const sheet: CheckSheet = {
 } as unknown as CheckSheet;
 
 // ── Helpers ─────────────────────────────────────────────────────────────────────
-async function buildWith(audience?: "teacher" | "parent") {
+async function build(target: CheckSheet = sheet) {
   rendered.length = 0;
   const urls: Record<string, string> = { "s1/sheets/c1/page1.jpg": "blob:fake" };
   const { buildMarkedCopyPdf } = await import("./markedCopyExport");
-  const opts = audience ? { urls, blind: false, audience } : { urls, blind: false };
-  await buildMarkedCopyPdf(session, sheet, opts);
-  return rendered.map(t => t.toLowerCase());
+  await buildMarkedCopyPdf(session, target, { urls, blind: false });
+  return rendered.join(" ").toLowerCase();
 }
 
+const MACHINE_TELLS = ["review", "confidence", "unsure", "flagged", "only visible to you", "⚠", "automated"];
+
 // ── Tests ───────────────────────────────────────────────────────────────────────
-describe("marked copy audience", () => {
-  it("parent copy never mentions review, confidence, or anything flagged", async () => {
-    const text = await buildWith("parent");
-    const all = text.join(" ");
-    expect(all).not.toContain("review");
-    expect(all).not.toContain("confidence");
-    expect(all).not.toContain("low confidence");
-    expect(all).not.toContain("needs review");
-    // The section heading itself must be absent
-    expect(text).not.toContainEqual("needs review");
-    expect(text).not.toContainEqual("nothing flagged.");
+describe("marked copy carries no review or confidence label", () => {
+  it("a copy with a low-confidence, review-flagged answer prints none of it", async () => {
+    const all = await build();
+    for (const w of MACHINE_TELLS) expect(all, w).not.toContain(w);
+    expect(all).not.toMatch(/\bai\b/);
   });
 
-  it("teacher copy shows the review section with the privacy label, and no AI-tell language", async () => {
-    const text = await buildWith("teacher");
-    const all = text.join(" ");
-    expect(all).toContain("needs review");
-    expect(all).toContain("(only visible to you)");
-    // The flagged answer appears with the neutral "to review" label — not "low confidence".
-    expect(all).toContain("to review");
-    expect(all).not.toContain("confidence");
+  it("keeps the marking itself: total, every question, the comment", async () => {
+    const all = await build();
+    expect(all).toContain("summary");
+    expect(all).toContain("total 4/8");
+    expect(all).toContain("q1");
+    expect(all).toContain("q2");
+    expect(all).toContain("incomplete derivation.");
+  });
+
+  it("drops a stored comment that names the AI or says it was unsure", async () => {
+    const gq = sheet.ai_result!.graded_questions;
+    const said = { ...sheet, ai_result: { ...sheet.ai_result!, graded_questions: [
+      gq[0], { ...gq[1], feedback: "The AI was unsure about this derivation." },
+    ] } } as CheckSheet;
+    const all = await build(said);
     expect(all).not.toContain("unsure");
+    expect(all).not.toMatch(/\bai\b/);
+    expect(all).toContain("q2");                  // the question and its marks are still there
   });
 
-  it("default audience (omitted) is treated as parent — fails safe", async () => {
-    const text = await buildWith();         // no audience param
-    const all = text.join(" ");
-    expect(all).not.toContain("review");
-    expect(all).not.toContain("confidence");
-  });
-
-  it("parentCopy.ts passes audience: 'parent' explicitly", async () => {
+  it("no caller can ask for a teacher-only version", async () => {
     const fs = await import("fs");
-    const src = fs.readFileSync("src/components/checker/parentCopy.ts", "utf-8");
-    expect(src).toContain('audience: "parent"');
-  });
-
-  it("downloadMarkedCopy forces audience: 'teacher'", async () => {
-    const fs = await import("fs");
-    const src = fs.readFileSync("src/components/checker/markedCopyExport.ts", "utf-8");
-    // downloadMarkedCopy spreads options with audience: "teacher"
-    expect(src).toMatch(/downloadMarkedCopy[\s\S]*?audience:\s*"teacher"/);
+    for (const f of ["src/components/checker/markedCopyExport.ts", "src/components/checker/parentCopy.ts",
+                     "src/components/teacher/copySubmissions/ReviewDrawer.tsx"]) {
+      expect(fs.readFileSync(f, "utf-8"), f).not.toMatch(/audience/);
+    }
   });
 });

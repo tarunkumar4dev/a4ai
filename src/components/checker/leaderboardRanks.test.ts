@@ -4,6 +4,7 @@ import {
   posterFileName, rankSheets, shareScopes,
 } from "./leaderboardRanks";
 import type { CheckSheet } from "./copyCheckerApi";
+import { isPublishable } from "./checkerExport";
 
 /** A checked copy: marks come from final_marks (status "approved"), grace marks on top. */
 const sheet = (id: string, marks: number | null, extra: Partial<CheckSheet> = {}): CheckSheet => ({
@@ -22,14 +23,16 @@ describe("rankSheets", () => {
     expect(rows.map(r => r.tied)).toEqual([false, true, true, false, false]);
   });
 
-  it("leaves out a copy the check held back, here and so in the shared poster too", () => {
-    // The poster is built from this ranking, so a copy that may not be gradeable must not reach a parent
-    // through it either (migration 55).
+  it("keeps a copy the check held back for the teacher, but the shared poster leaves it out", () => {
+    // A held-back copy (migration 55) was missing from both the leaderboard and the "not checked" list, so the
+    // teacher could not see the student at all. The teacher's ranking shows it; the poster parents see filters it
+    // with the same isPublishable test ShareLeaderboard.tsx applies.
     const rows = rankSheets([
       sheet("a", 25), sheet("b", 28, { review_blocked: true }), sheet("c", 20, { review_blocked: false }),
     ], 30, name);
-    expect(ids(rows)).toEqual(["a", "c"]);
-    expect(rows.map(r => r.rank)).toEqual([1, 2]);
+    expect(ids(rows)).toEqual(["b", "a", "c"]);
+    expect(rows.map(r => r.rank)).toEqual([1, 2, 3]);
+    expect(ids(rows.filter(r => isPublishable(r.s)))).toEqual(["a", "c"]);
   });
 
   it("counts grace marks, leaves out copies that are not checked, orders ties by name like before", () => {

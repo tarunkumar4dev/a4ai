@@ -3,7 +3,7 @@ import fixture from "./fixtures/markedCopy2Page.json";
 import type { GradedQuestion } from "../AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Rect, answerRegions, chipText, findSpot, inkGridFromLuma, inkIn, inkRowRuns, answerInkExtent,
-  layoutOnPage, questionComment, reviewFlags, subpartLine, summaryRows, tickOf, wrapText,
+  layoutOnPage, marksText, questionComment, subpartLine, summaryRows, tickOf, wrapText,
 } from "../markedCopyLayout";
 
 // 10 px per character: deterministic stand-in for canvas measureText
@@ -244,7 +244,7 @@ describe("answer regions (advanced report crops)", () => {
 });
 
 describe("summary page", () => {
-  it("one row per question with marks, max, full comment and review flags", () => {
+  it("one row per question with marks, max and full comment", () => {
     const rows = summaryRows(qs);
     expect(rows.map(r => [r.q_no, r.marks, r.max])).toEqual([
       ["1", "2", "2"], ["2", "1", "3"], ["8", "2", "4"], ["9", "3", "5"], ["10", "1", "3"], ["11", "3.5", "6"], ["12", "—", "2"],
@@ -252,7 +252,46 @@ describe("summary page", () => {
     expect(rows[0].comment).toBe("Correct");
     expect(rows[6].comment).toBe("Not attempted");
     expect(rows[5].sub).toBe("(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6");
-    expect(rows[3].review).toEqual(["Hard to read", "To review"]);
-    expect(reviewFlags(["bad_scan"], rows)).toEqual(["Bad scan", "Q9: Hard to read, To review", "Q11: To review"]);
+  });
+
+  it("carries no review flag or confidence, even for answers the check flagged", () => {
+    // Q9 is flagged (hard to read + needs_review) and Q11 has a sub-part to review in the fixture: the student's
+    // copy says nothing about it. The teacher sees those flags in the checker view, not on this PDF.
+    expect(qs.some(q => q.needs_review || q.legibility_issue)).toBe(true);
+    const rows = summaryRows(qs);
+    expect(rows.every(r => !("review" in r))).toBe(true);
+    const printed = rows.flatMap(r => [r.marks, r.max, r.sub ?? "", r.comment]).join(" ");
+    expect(printed).not.toMatch(/review|confiden|unsure|hard to read/i);
+  });
+});
+
+describe("what the parent reads", () => {
+  const base = qs[1];
+  const q = (o: Partial<GradedQuestion>) => ({ ...base, teacher_note: undefined, ...o }) as GradedQuestion;
+  const pt = (reason: string, got = 0) => ({ id: "p", text: "", expected: "", max_marks: 1, marks_awarded: got,
+    verdict: "none", evidence: "", reason, borderline: false });
+
+  it("drops a stored reason that names the AI or hedges, and keeps the others", () => {
+    const c = questionComment(q({ has_subparts: false, marks_awarded: 0, max_marks: 3, points: [
+      pt("Units missing in the final answer."), pt("The AI could not verify this step."), pt("The student seems to have misread it."),
+      pt("Formula is correct.", 1),
+    ] as never }));
+    expect(c).toBe("Units missing in the final answer.");
+  });
+
+  it("falls back to feedback only when the feedback itself is clean", () => {
+    const none = { has_subparts: false, marks_awarded: 0, max_marks: 3, points: [] as never };
+    expect(questionComment(q({ ...none, feedback: "Derivation incomplete." }))).toBe("Derivation incomplete.");
+    expect(questionComment(q({ ...none, feedback: "This is likely an AI misread." }))).toBeNull();
+  });
+
+  it("prints the teacher's own note as written", () => {
+    expect(questionComment(q({ teacher_note: "Seen in class; AI was strict here." }))).toBe("Seen in class; AI was strict here.");
+  });
+
+  it("a wrong assignment answer says Revise, never Review", () => {
+    const wrong = q({ marks_awarded: 0, max_marks: 2, not_attempted: false, teacher_marks: undefined });
+    expect(marksText(wrong, true)).toBe(`Q${wrong.q_no} ✗ Revise`);
+    expect(summaryRows([wrong], true)[0].marks).toBe("Revise");
   });
 });
