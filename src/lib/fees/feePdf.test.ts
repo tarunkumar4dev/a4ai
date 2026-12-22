@@ -4,7 +4,7 @@ import type { Ledger, ReceiptData } from "./feesApi";
 
 const r: ReceiptData = {
   receipt_number: "EDU-2026-000142", payment_date: "2026-12-10", academic_year: "2026-27",
-  institute: { name: "Education Beast", logo_url: null }, student: { name: "Rahul Kumar", roll_no: "12", class_name: "Class 10" },
+  institute: { name: "Education Beast", logo_url: null, contact_phone: "011-2345678", contact_email: null }, student: { name: "Rahul Kumar", roll_no: "12", class_name: "Class 10" },
   parent_name: "Suresh Kumar", lines: [{ fee_name: "Tuition", period: "December 2026", amount: 4000, balance_now: 0 }],
   total: 4000, mode: "cheque", reference: "123456", remarks: null, received_by_name: "Owner Sir",
   is_reversed: false, reversal: null, generated_at: "2026-12-22T10:00:00Z",

@@ -56,6 +56,11 @@ export default function FeeReceiptPage() {
               className="mt-5 w-full min-h-[44px] rounded-xl bg-slate-900 text-white font-bold text-[14px] disabled:opacity-50">
               {busy ? "Making PDF…" : "Download receipt (PDF)"}
             </button>
+            {(r.institute.contact_phone || r.institute.contact_email) && (
+              <p className="mt-3 text-center text-[12px] text-slate-400">
+                {[r.institute.contact_phone, r.institute.contact_email].filter(Boolean).join("  ·  ")}
+              </p>
+            )}
           </article>
         )}
       </div>

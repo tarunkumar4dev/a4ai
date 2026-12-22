@@ -849,6 +849,15 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - Migration numbers: 60–64 are free on origin and in every worktree. The product folder's UNCOMMITTED 57/58/59
   (student engine / avatars / practice) collide with main's 57/58 (advice_stale / usage_events) — renumber them
   before merging; they don't touch anything the fee migrations use (58 only adds profiles columns).
+- [x] Fee hardening (23 Dec): `65_fee_hardening.sql` (+ rollback, NOT applied) — additive on top of 60-64 (which are
+  on live): installments.late_fee_applied_at (fee_apply_late_fees stamps it; still idempotent), institutes.contact_phone
+  / contact_email on the receipt (public contact, separate from the owner's number). Receipt type/PDF/parent page show
+  the contact. Test `supabase/tests/65_fee_hardening_test.py` ALL PASS. `docs/fee-whatsapp-templates.md` = the 4 Meta
+  templates aligned EXACTLY to the live param arrays + full god-level edge-case checklist.
+- [ ] CRITICAL before any WhatsApp goes out: the templates another draft used (6-var reminder, "payment ₹{{3}}")
+  do NOT match the code — wrong var count = Meta 132000 (every send fails), and amount params already contain ₹
+  (would print ₹₹). Submit the 4 templates from docs/fee-whatsapp-templates.md instead; set FEE_WA_TEMPLATE_* +
+  FEE_WA_LANG=hi. Run 65 after 64.
 - [ ] FEE ROLLOUT (human, in order): 1 snapshot live. 2 check 60–64 against live (tables / columns: institutes.logo_url,
   profiles.full_name, auth.users.phone, institute_members.user_name, students.parent_phone/department_id, a4_* helpers
   of 01/33/34). 3 run 60 → VERIFY → reload; 61; 62 (pg_cron / pg_net notices); 63; 64; reload after each.
