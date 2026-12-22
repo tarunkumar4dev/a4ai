@@ -149,30 +149,113 @@ async function count(db: Db, table: string, col: string, id: string): Promise<nu
 
 export const sessionsOfBatch = (db: Db, batchId: string) => count(db, "class_sessions", "batch_id", batchId);
 export async function subjectBlockers(db: Db, subjectId: string) {
-  const [sessions, slots, allBatches] = await Promise.all([
+  const [sessions, slots] = await Promise.all([
     count(db, "class_sessions", "subject_id", subjectId),
     count(db, "timetable_slots", "subject_id", subjectId),
-    count(db, "batches", "subject_id", subjectId),
   ]);
-  return { sessions, slots, allBatches };
+  return { sessions, slots };
 }
 
-/** Soft delete (is_active = false), like the rest of the app, and drop the batch's teacher rows so none are left behind. */
+/** Work that keeps a batch alive. teaching_assignments / batch_teachers / teacher_batches / student_access_codes are
+ *  plain links (cascade or set null in the database), so they never make a batch worth keeping. */
+const BATCH_WORK: Array<[table: string, col: string]> = [
+  ["class_sessions", "batch_id"], ["class_tests", "batch_id"], ["student_batches", "batch_id"],
+  ["students", "batch_id"], ["students", "lab_batch_id"], ["assignments", "batch_id"],
+  ["announcements", "batch_id"], ["calendar_events", "batch_id"], ["timetable_slots", "batch_id"],
+  ["check_sessions", "batch_id"], ["attendance_sessions", "batch_id"], ["attendance_legacy", "batch_id"],
+];
+
+/** Deleting a subject cascades these away in the database, so they must block the delete instead. */
+const SUBJECT_WORK: Array<[table: string, col: string]> = [
+  ["class_sessions", "subject_id"], ["class_tests", "subject_id"],
+  ["timetable_slots", "subject_id"], ["attendance_sessions", "subject_id"],
+];
+
+/** Of `ids`, the ones that appear in any of `tables` — i.e. the rows that still hold work. */
+async function idsInUse(db: Db, tables: Array<[string, string]>, ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const used = new Set<string>();
+  await Promise.all(tables.map(async ([table, col]) => {
+    const { data, error } = await db.from(table).select(col).in(col, ids);
+    if (error) throw explain(error, `Could not check ${table}`);
+    for (const row of (data ?? []) as Array<Record<string, unknown>>) {
+      const v = row[col];
+      if (typeof v === "string") used.add(v);
+    }
+  }));
+  return used;
+}
+
+type BatchRef = { id: string; name: string };
+
+async function batchesBy(db: Db, col: "subject_id" | "department_id", id: string): Promise<BatchRef[]> {
+  const { data, error } = await db.from("batches").select("id,name").eq(col, id);
+  if (error) throw explain(error, "Could not list the batches");
+  return (data ?? []) as BatchRef[];
+}
+
+/** Remove for good every batch of `all` that holds nothing — deleted and lab batches included, since they keep the
+ *  subject's and the class's foreign key alive and the screen never shows them. Returns the ones that were kept. */
+async function purgeEmptyBatches(db: Db, all: BatchRef[]): Promise<BatchRef[]> {
+  if (all.length === 0) return [];
+  const ids = all.map(b => b.id);
+  const used = await idsInUse(db, BATCH_WORK, ids);
+  const empty = ids.filter(id => !used.has(id));
+  if (empty.length) {
+    const { error: taErr } = await db.from("teaching_assignments").delete().in("batch_id", empty);
+    if (taErr) throw explain(taErr, "Could not remove the batches' teachers");
+    const { error } = await db.from("batches").delete().in("id", empty);
+    if (error) throw explain(error, "Could not remove the empty batches");
+  }
+  return all.filter(b => used.has(b.id));
+}
+
+function keptMessage(what: string, kept: BatchRef[]): string {
+  const names = kept.map(b => `"${b.name}"`).join(", ");
+  return `${what} still has ${kept.length} batch${kept.length === 1 ? "" : "es"} with students or attendance (${names}). Empty ${kept.length === 1 ? "it" : "them"} first.`;
+}
+
+/** An empty batch is removed for good, so it can never block its subject or class later; one that holds work is kept
+ *  and only hidden (is_active = false), because the database would cascade its attendance away. */
 export async function deleteBatch(db: Db, instituteId: string, batchId: string): Promise<void> {
   const { error: taErr } = await db.from("teaching_assignments").delete().eq("batch_id", batchId).eq("institute_id", instituteId);
   if (taErr) throw explain(taErr, "Could not remove the batch's teachers");
+  const used = await idsInUse(db, BATCH_WORK, [batchId]);
+  if (!used.has(batchId)) {
+    const { error: delErr } = await db.from("batches").delete().eq("id", batchId);
+    if (!delErr) return;
+  }
   const { error } = await db.from("batches").update({ is_active: false }).eq("id", batchId);
   if (error) throw explain(error, "Could not delete the batch");
 }
 
 export async function deleteSubject(db: Db, subjectId: string): Promise<void> {
+  const kept = await purgeEmptyBatches(db, await batchesBy(db, "subject_id", subjectId));
+  if (kept.length) throw new ClassesError(keptMessage("This subject", kept));
   const { error } = await db.from("subjects").delete().eq("id", subjectId);
   if (error) throw explain(error, "Could not delete the subject");
 }
 
 export async function deleteClass(db: Db, classId: string): Promise<void> {
-  const { error: subErr } = await db.from("subjects").delete().eq("department_id", classId);
-  if (subErr) throw explain(subErr, "Could not delete the class's subjects");
+  const { data: subs, error: sErr } = await db.from("subjects").select("id").eq("department_id", classId);
+  if (sErr) throw explain(sErr, "Could not list the class's subjects");
+  const subjectIds = ((subs ?? []) as Array<{ id: string }>).map(s => s.id);
+
+  // every batch of the class: those under its subjects and those attached to the class alone
+  const all = await batchesBy(db, "department_id", classId);
+  for (const sid of subjectIds) {
+    for (const b of await batchesBy(db, "subject_id", sid)) if (!all.some(x => x.id === b.id)) all.push(b);
+  }
+  const kept = await purgeEmptyBatches(db, all);
+  if (kept.length) throw new ClassesError(keptMessage("This class", kept));
+
+  // the subjects go with the class (the column is nullable, so they would silently survive without a class)
+  if (subjectIds.length) {
+    const busy = await idsInUse(db, SUBJECT_WORK, subjectIds);
+    if (busy.size) throw new ClassesError(`Attendance or a timetable still exists for ${busy.size} subject${busy.size === 1 ? "" : "s"} of this class. It cannot be deleted.`);
+    const { error } = await db.from("subjects").delete().in("id", subjectIds);
+    if (error) throw explain(error, "Could not delete the class's subjects");
+  }
   const { error } = await db.from("departments").delete().eq("id", classId);
   if (error) throw explain(error, "Could not delete the class");
 }

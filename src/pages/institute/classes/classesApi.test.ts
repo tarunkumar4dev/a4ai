@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   createBatch, createClass, createSubject, setBatchTeacher, addTeacherToBatch, deleteBatch, explain, ClassesError,
-  subjectBlockers, renameClass,
+  subjectBlockers, renameClass, deleteSubject, deleteClass,
 } from "./classesApi";
 
-type Rec = { table: string; op: string; payload?: unknown; filters: [string, unknown][] };
+type Rec = { table: string; op: string; payload?: unknown; filters: [string, unknown][]; one?: boolean };
 
-/** Fake db: records every call; `fail` decides the error per (table, op). */
-function fakeDb(fail: (r: Rec) => { code?: string; message: string } | null = () => null, counts: Record<string, number> = {}) {
+/** Fake db: records every call; `fail` decides the error per (table, op), `rows` is what a list select returns. */
+function fakeDb(
+  fail: (r: Rec) => { code?: string; message: string } | null = () => null,
+  counts: Record<string, number> = {},
+  rows: Record<string, Array<Record<string, unknown>>> = {},
+) {
   const log: Rec[] = [];
   const db = {
     from(table: string) {
@@ -20,11 +24,13 @@ function fakeDb(fail: (r: Rec) => { code?: string; message: string } | null = ()
         select: (_c?: string, o?: { head?: boolean }) => { if (o?.head) rec.op = "count"; return b; },
         eq: (c: string, v: unknown) => { rec.filters.push([`eq:${c}`, v]); return b; },
         neq: (c: string, v: unknown) => { rec.filters.push([`neq:${c}`, v]); return b; },
-        single: () => b,
+        in: (c: string, v: unknown) => { rec.filters.push([`in:${c}`, v]); return b; },
+        single: () => { rec.one = true; return b; },
         then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
           const error = fail(rec);
-          const out = rec.op === "count" ? { count: counts[`${table}`] ?? 0, error }
-            : { data: error ? null : { id: `${table}-new` }, error };
+          const out = rec.op === "count" ? { count: counts[table] ?? 0, error }
+            : rec.one ? { data: error ? null : { id: `${table}-new` }, error }
+            : { data: error ? null : (rows[table] ?? []), error };
           return Promise.resolve(out).then(res, rej);
         },
       };
@@ -95,16 +101,62 @@ describe("batch = subject; the teacher is assigned to the batch only", () => {
 });
 
 describe("deletes", () => {
-  it("deleteBatch removes the batch's teacher rows first, then soft-deletes (no orphan assignments)", async () => {
+  it("deleteBatch removes the teacher rows first, then deletes an empty batch for good", async () => {
     const { db, log } = fakeDb();
     await deleteBatch(db, "i1", "b1");
-    expect(log.map(r => `${r.table}:${r.op}`)).toEqual(["teaching_assignments:delete", "batches:update"]);
-    expect(log[1].payload).toEqual({ is_active: false });
+    expect(log[0].table).toBe("teaching_assignments");
+    expect(log[0].op).toBe("delete");
+    const batches = log.filter(r => r.table === "batches");
+    expect(batches.map(r => r.op)).toEqual(["delete"]);
+    expect(log.some(r => r.op === "update")).toBe(false);
   });
-  it("subjectBlockers counts sessions, timetable slots and ALL batches (also inactive ones)", async () => {
-    const { db, log } = fakeDb(() => null, { class_sessions: 2, timetable_slots: 1, batches: 3 });
-    await expect(subjectBlockers(db, "s1")).resolves.toEqual({ sessions: 2, slots: 1, allBatches: 3 });
-    expect(log.map(r => r.table).sort()).toEqual(["batches", "class_sessions", "timetable_slots"]);
+  it("deleteBatch keeps (hides) a batch that still holds attendance, so the database cannot cascade it away", async () => {
+    const { db, log } = fakeDb(() => null, {}, { class_sessions: [{ batch_id: "b1" }] });
+    await deleteBatch(db, "i1", "b1");
+    const batches = log.filter(r => r.table === "batches");
+    expect(batches.map(r => r.op)).toEqual(["update"]);
+    expect(batches[0].payload).toEqual({ is_active: false });
+  });
+  it("subjectBlockers counts sessions and timetable slots (batches are handled by deleteSubject)", async () => {
+    const { db, log } = fakeDb(() => null, { class_sessions: 2, timetable_slots: 1 });
+    await expect(subjectBlockers(db, "s1")).resolves.toEqual({ sessions: 2, slots: 1 });
+    expect(log.map(r => r.table).sort()).toEqual(["class_sessions", "timetable_slots"]);
+  });
+
+  // The bug this guards: deleteBatch used to only set is_active = false, and the tree hides those rows, so a subject
+  // showing "0 batches" still had batches.subject_id pointing at it and could never be deleted.
+  it("deleteSubject clears the hidden empty batches that would block it, then deletes the subject", async () => {
+    const { db, log } = fakeDb(() => null, {}, { batches: [{ id: "b-dead", name: "Science Batch 1" }] });
+    await deleteSubject(db, "s1");
+    const purge = log.find(r => r.table === "batches" && r.op === "delete")!;
+    expect(purge.filters).toContainEqual(["in:id", ["b-dead"]]);
+    expect(log.some(r => r.table === "subjects" && r.op === "delete")).toBe(true);
+  });
+  it("deleteSubject names the batch it kept instead of deleting the subject", async () => {
+    const { db, log } = fakeDb(() => null, {}, {
+      batches: [{ id: "b1", name: "Eco Batch A" }],
+      student_batches: [{ batch_id: "b1" }],
+    });
+    await expect(deleteSubject(db, "s1")).rejects.toThrow(/"Eco Batch A"/);
+    expect(log.some(r => r.table === "subjects" && r.op === "delete")).toBe(false);
+  });
+  it("deleteClass clears hidden batches, then its subjects, then the class", async () => {
+    const { db, log } = fakeDb(() => null, {}, {
+      subjects: [{ id: "s1" }],
+      batches: [{ id: "b-dead", name: "Mathematics Batch 1" }],
+    });
+    await deleteClass(db, "c1");
+    const order = log.filter(r => r.op === "delete").map(r => r.table);
+    expect(order).toEqual(["teaching_assignments", "batches", "subjects", "departments"]);
+  });
+  it("deleteClass refuses when a subject still holds attendance (the database would cascade it away)", async () => {
+    const { db, log } = fakeDb(() => null, {}, {
+      subjects: [{ id: "s1" }],
+      batches: [],
+      class_sessions: [{ subject_id: "s1" }],
+    });
+    await expect(deleteClass(db, "c1")).rejects.toThrow(/Attendance or a timetable/);
+    expect(log.some(r => r.table === "departments" && r.op === "delete")).toBe(false);
   });
 });
 

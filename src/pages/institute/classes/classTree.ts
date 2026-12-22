@@ -85,7 +85,7 @@ export function buildClassTree(input: {
 
 /* ───────────────────────── delete guards (UI blocks the action and says why) ───────────────────────── */
 
-export interface Blockers { sessions: number; slots: number; allBatches: number }
+export interface Blockers { sessions: number; slots: number }
 
 export function batchDeleteBlock(b: BatchNode, sessions: number): string | null {
   if (b.students > 0) return `${b.students} student${b.students === 1 ? " is" : "s are"} enrolled in this batch. Move them to another batch first.`;
@@ -93,9 +93,10 @@ export function batchDeleteBlock(b: BatchNode, sessions: number): string | null 
   return null;
 }
 
+// Batches that are hidden from the tree (deleted ones, lab batches) still hold the subject's foreign key. They are not
+// listed here: deleteSubject removes the empty ones itself and names the ones that still hold work.
 export function subjectDeleteBlock(s: SubjectNode, x: Blockers): string | null {
   if (s.batches.length > 0) return `This subject has ${s.batches.length} batch${s.batches.length === 1 ? "" : "es"}. Delete or move them first.`;
-  if (x.allBatches > 0) return "Old (deleted) batches still point to this subject, so it cannot be deleted.";
   if (x.sessions > 0) return `Attendance exists for this subject (${x.sessions} class session${x.sessions === 1 ? "" : "s"}).`;
   if (x.slots > 0) return "This subject is used in the timetable.";
   return null;
