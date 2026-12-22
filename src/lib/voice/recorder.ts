@@ -15,6 +15,7 @@ export interface RecorderOptions {
   onLevel?: (rms: number) => void;             // for the meter (skipped on lite mode by the caller)
   onAutoStop?: (reason: "stop" | "empty") => void;
   meter?: boolean;                              // false = no AnalyserNode at all (slow phones / lite)
+  stream?: MediaStream;                         // an already-open mic (barge-in hand-over): no second getUserMedia
 }
 
 export class MicDenied extends Error { constructor() { super("mic_denied"); } }
@@ -25,16 +26,31 @@ export async function startRecording(opts: RecorderOptions = {}): Promise<Record
   const mime = pickMimeType((t) => MediaRecorder.isTypeSupported(t));
   if (!mime) throw new MicUnsupported();
   let stream: MediaStream;
+  const handed = opts.stream && opts.stream.getAudioTracks().some((t) => t.readyState === "live") ? opts.stream : null;
+  if (handed) stream = handed;
+  else {
+    opts.stream?.getTracks().forEach((t) => t.stop());
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
+    } catch (e) {
+      const name = (e as { name?: string })?.name;
+      if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") throw new MicDenied();
+      throw new MicUnsupported();
+    }
+  }
+  let rec: MediaRecorder;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS });
-  } catch (e) {
-    const name = (e as { name?: string })?.name;
-    if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") throw new MicDenied();
+    rec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 24_000 });
+  } catch {
+    stream.getTracks().forEach((t) => t.stop());
     throw new MicUnsupported();
   }
-  const rec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 24_000 });
   const chunks: BlobPart[] = [];
   rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  // Capture first, everything else after: the teacher starts talking the moment the mic looks live, and words said
+  // while the meter is being built would otherwise be lost.
+  rec.start(250);
+  try { navigator.vibrate?.(15); } catch { /* no haptics */ }   // "now speak" cue on Android
 
   let ctx: AudioContext | null = null;
   let raf = 0;
@@ -61,9 +77,13 @@ export async function startRecording(opts: RecorderOptions = {}): Promise<Record
   };
 
   // level meter + silence detection (transform-only UI on the other side; here just numbers)
+  let metering = false;
   if (opts.meter !== false && typeof AudioContext === "function") {
     try {
       ctx = new AudioContext();
+      // created after an await (getUserMedia), so iOS Safari / some Android WebViews start it "suspended": the
+      // analyser would read zeros and the clip would look silent. The detector also treats an all-zero meter as dead.
+      if (ctx.state === "suspended") void ctx.resume().catch(() => { /* meterDead covers it */ });
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
@@ -84,10 +104,11 @@ export async function startRecording(opts: RecorderOptions = {}): Promise<Record
         if (verdict) { opts.onAutoStop?.(verdict); stopNow(); }
       };
       raf = requestAnimationFrame(tick);
+      metering = true;
     } catch { /* no meter: the hard timer below still stops the recording */ }
   }
-  timer = setTimeout(() => { opts.onAutoStop?.(detector.hasSpeech || opts.meter === false ? "stop" : "empty"); stopNow(); }, MAX_MS);
-  rec.start(250);
+  // without a working meter nothing can say the clip is silent: upload it and let STT decide
+  timer = setTimeout(() => { opts.onAutoStop?.(detector.worthUploading || !metering ? "stop" : "empty"); stopNow(); }, MAX_MS);
 
   return {
     mimeType: mime,
@@ -97,13 +118,15 @@ export async function startRecording(opts: RecorderOptions = {}): Promise<Record
 }
 
 /** Hot mic while the answer is spoken (barge-in): level only, nothing is recorded or sent. `onBargeIn` fires once
- *  when BargeInDetector hears the user talking over the answer; the caller stops playback and starts a recording.
+ *  when BargeInDetector hears the user talking over the answer and HANDS OVER the open mic stream, so the recording
+ *  starts at once (no second permission round-trip that would swallow the first words); the caller owns it then.
  *  Echo cancellation (AUDIO_CONSTRAINTS) keeps the answer's own audio mostly out of the mic. Returns stop(). */
-export async function startBargeInMonitor(onBargeIn: () => void): Promise<() => void> {
+export async function startBargeInMonitor(onBargeIn: (stream: MediaStream) => void): Promise<() => void> {
   if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext !== "function") return () => undefined;
   let stream: MediaStream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS }); } catch { return () => undefined; }
   const ctx = new AudioContext();
+  if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
   ctx.createMediaStreamSource(stream).connect(analyser);
@@ -127,7 +150,12 @@ export async function startBargeInMonitor(onBargeIn: () => void): Promise<() => 
     analyser.getFloatTimeDomainData(buf);
     let sum = 0;
     for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-    if (det.feed(Math.sqrt(sum / buf.length), now)) { stop(); onBargeIn(); }
+    if (det.feed(Math.sqrt(sum / buf.length), now)) {
+      live = false;                       // stop listening, but keep the tracks: the recording takes this stream
+      cancelAnimationFrame(raf);
+      void ctx.close().catch(() => undefined);
+      onBargeIn(stream);
+    }
   };
   raf = requestAnimationFrame(tick);
   return stop;
