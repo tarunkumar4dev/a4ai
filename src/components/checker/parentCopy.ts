@@ -101,7 +101,7 @@ async function verifyRecipient(session: CheckSession, sheet: CheckSheet, phone: 
 }
 
 async function renderCopy(session: CheckSession, sheet: CheckSheet, signal: AbortSignal) {
-  const blob = await buildMarkedCopyPdf(session, sheet, { urls: {}, blind: false, signal });
+  const blob = await buildMarkedCopyPdf(session, sheet, { urls: {}, blind: false, signal, audience: "parent" });
   signal.throwIfAborted();
   return blob.size > UPLOAD_LIMIT_BYTES ? shrinkPdf(blob, { name: "Checked copy" }) : blob;
 }

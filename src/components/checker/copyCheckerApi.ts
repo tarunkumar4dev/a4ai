@@ -4,8 +4,12 @@
 // (check_jobs, migration 46) builds the marking scheme and checks copies, even with this page closed.
 
 import { supabase } from "@/lib/supabaseClient";
-import { compressImage } from "@/lib/imageCompress";
+import { compressImage, MAX_SIDE, QUALITY } from "@/lib/imageCompress";
+import { compressPhoto } from "@/lib/uploadLink/compressWorker";
 import { UPLOAD_LIMIT_BYTES, mb, shrinkPdf } from "@/lib/pdfCompress";
+import {
+  UPLOAD_PARALLEL, createGate, isDuplicateUploadError, mapPool, retryTransient, type RetryOptions,
+} from "@/lib/uploadPool";
 import type { AiResult } from "./AiGradeBreakdown";
 import { backendUrl } from "@/lib/apiBase";
 import { checkerFetch, humanError } from "./checkerFetch";
@@ -14,7 +18,9 @@ export type Strictness = "easy" | "medium" | "hard" | "extreme";
 export type ReportLevel = "simple" | "advanced";
 export type SheetStatus = "pending" | "uploaded" | "checking" | "checked" | "failed" | "approved";
 export type SolutionsStatus = "none" | "building" | "ready" | "failed";
-export type AdviceStatus = "none" | "building" | "ready" | "failed";
+/** "stale" (migration 57): advice that was built for marks the copy no longer has — after a re-check, a
+ *  teacher's change, or a question given to the class. It is kept on the row but never drawn on a report. */
+export type AdviceStatus = "none" | "building" | "ready" | "failed" | "stale";
 
 export interface RubricPoint { id: string; text: string; expected: string; marks: number }
 export interface RubricQuestion {
@@ -309,17 +315,32 @@ export interface PrepareOptions {
 export const compressedText = (e: { name: string; fromBytes: number; toBytes: number }) =>
   `${e.name} compressed: ${mb(e.fromBytes)} MB → ${mb(e.toBytes)} MB`;
 
+const IMAGE_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+const nameExt = (name: string) => (name.split(".").pop() || "").toLowerCase();
+
+/** Photos are re-encoded to ~1600 px JPEG in a Web Worker when the browser has one (the page stays responsive and
+ *  several photos prepare while others upload); otherwise on the main thread. Other files pass through unchanged. */
+async function compressForUpload(file: File): Promise<{ blob: Blob; ext: string; type: string }> {
+  if (!file.type.startsWith("image/")) return compressImage(file);
+  const { blob, type } = await compressPhoto(file, MAX_SIDE, QUALITY);
+  return { blob, type, ext: IMAGE_EXT[type] ?? (nameExt(file.name) || "jpg") };
+}
+
+/** Only one big PDF is rebuilt at a time: it is the one step that is heavy on memory (pdf.js + canvas). */
+const pdfShrinkGate = createGate(1);
+
 /** A file ready for the bucket (15 MB limit): photos compressed, a PDF over 15 MB made smaller in the browser
  *  (src/lib/pdfCompress.ts). Throws with a message for the teacher when it can't fit. */
 export async function prepareUpload(file: File, opts: PrepareOptions = {}): Promise<PreparedUpload> {
-  let { blob, ext, type } = await compressImage(file);
+  let { blob, ext, type } = await compressForUpload(file);
   const pdf = type === "application/pdf" || ext === "pdf";
   if (pdf && blob.size > UPLOAD_LIMIT_BYTES) {
     const fromBytes = blob.size;
-    blob = await shrinkPdf(blob, {
+    const source = blob;
+    blob = await pdfShrinkGate.run(() => shrinkPdf(source, {
       name: file.name, maxPages: opts.maxPdfPages,
       onProgress: (page, pages) => opts.onPdf?.({ kind: "progress", name: file.name, page, pages }),
-    });
+    }));
     ext = "pdf"; type = "application/pdf";
     opts.onPdf?.({ kind: "done", name: file.name, fromBytes, toBytes: blob.size });
   }
@@ -327,14 +348,53 @@ export async function prepareUpload(file: File, opts: PrepareOptions = {}): Prom
   return { blob, ext, type, name: file.name };
 }
 
-/** Upload one file into the teacher's private folder (a File is prepared first). Returns the storage path. */
+/** Prepares several files at once (order kept). Throws the error of the FIRST file, in file order, that can't be
+ *  uploaded — before anything is created, so no half-made check is left behind. */
+export async function prepareUploads(files: readonly File[], opts: PrepareOptions = {}): Promise<PreparedUpload[]> {
+  const results = await mapPool(files, UPLOAD_PARALLEL, f => prepareUpload(f, opts));
+  const bad = results.find(r => !r.ok);
+  if (bad) throw bad.error;
+  return results.map(r => r.value as PreparedUpload);
+}
+
+/** Upload one file into the teacher's private folder (a File is prepared first). Returns the storage path.
+ *  A dropped connection or a busy server is retried (2×, growing wait): the path is made once, so a try whose answer
+ *  was lost and is repeated finds its own file already there, which counts as done. */
 export async function uploadPage(userId: string, sessionId: string, folder: string, file: File | PreparedUpload,
-                                 opts: PrepareOptions = {}): Promise<string> {
+                                 opts: PrepareOptions & { retry?: RetryOptions } = {}): Promise<string> {
   const { blob, ext, type } = file instanceof File ? await prepareUpload(file, opts) : file;
   const path = `${userId}/${sessionId}/${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: false });
-  if (error) throw new Error(`Upload failed: ${humanError(error)}`);
+  try {
+    await retryTransient(async attempt => {
+      const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: false });
+      if (error && !(attempt > 1 && isDuplicateUploadError(error))) throw error;
+    }, opts.retry);
+  } catch (error) {
+    throw new Error(`Upload failed: ${humanError(error)}`);
+  }
   return path;
+}
+
+export interface UploadJob { file: File | PreparedUpload; folder: string }
+export type PageResult =
+  | { ok: true; path: string; prepared: PreparedUpload; error?: undefined }
+  | { ok: false; error: unknown; path?: undefined; prepared?: undefined };
+
+/**
+ * Prepares and uploads many files with a few in flight at once: while one photo is being compressed, others are on
+ * the wire. Results are in job order; one failed page does not stop the rest. `onResult` fires as each one finishes
+ * (completion order) so the screen can show pages as they arrive.
+ */
+export async function uploadPages(
+  userId: string, sessionId: string, jobs: readonly UploadJob[],
+  opts: PrepareOptions & { limit?: number; retry?: RetryOptions; onResult?: (index: number, result: PageResult) => void } = {},
+): Promise<PageResult[]> {
+  const settled = await mapPool(jobs, opts.limit ?? UPLOAD_PARALLEL, async (job): Promise<PageResult> => {
+    const prepared = job.file instanceof File ? await prepareUpload(job.file, opts) : job.file;
+    const path = await uploadPage(userId, sessionId, job.folder, prepared, { retry: opts.retry });
+    return { ok: true, path, prepared };
+  }, (i, r) => opts.onResult?.(i, r.ok ? r.value : { ok: false, error: r.error }));
+  return settled.map((r): PageResult => (r.ok ? r.value : { ok: false, error: r.error }));
 }
 
 export async function signedUrls(paths: string[]): Promise<Record<string, string>> {
@@ -415,9 +475,30 @@ const ADVANCED_POLL_MS = 3_000;
 export const ADVANCED_WAIT_MS = 75_000;
 
 /** Reads the model answers + this copy's advice. Advice is built on demand (migration 54), so a copy whose
- *  advice has never been built ("none") is requested once here. While either part is still being prepared it
- *  reads again every few seconds, up to `waitMs`; `onWait` is called once when it starts waiting. Never throws
- *  for "not ready": the caller builds the advanced report with whatever is there. */
+ *  advice was never built ("none"), failed, or went stale after its marks changed ("stale", migration 57)
+ *  is requested ONCE here — a download is the only thing that ever pays for advice. While either part is
+ *  still being prepared it reads again every few seconds, up to `waitMs`; `onWait` is called once when it
+ *  starts waiting. Never throws for "not ready": the caller builds the report with whatever is there.
+ *
+ *  `advice` comes back only when it is ready. A stale or half-rebuilt advice describes marks the copy no
+ *  longer has, so drawing it would put the old reasons next to the new marks; the report is better without
+ *  it, and adviceMissingNote() tells the teacher so. */
+const wantsAdvice = (p: AdvancedParts) =>
+  (p.advice_status === "none" && !p.advice) || p.advice_status === "failed" || p.advice_status === "stale";
+
+/** Advice is only ever used once it is ready; see freshAdvancedParts. */
+const usable = (p: AdvancedParts): AdvancedParts =>
+  p.advice_status === "ready" ? p : { ...p, advice: null };
+
+/** What to tell the teacher when the report was made without advice, or null when it has it.
+ *  Teacher-facing (a toast), not report text. */
+export function adviceMissingNote(parts: Pick<AdvancedParts, "advice" | "advice_status">): string | null {
+  if (parts.advice) return null;
+  return parts.advice_status === "failed"
+    ? "The personal tips couldn't be prepared, so this report doesn't include them. Try the download again in a minute."
+    : "The personal tips aren't ready yet, so this report doesn't include them. Download it again in a minute.";
+}
+
 export async function freshAdvancedParts(sessionId: string, sheetId: string,
   opts: { waitMs?: number; onWait?: () => void; sleep?: (ms: number) => Promise<void> } = {}): Promise<AdvancedParts> {
   const waitMs = opts.waitMs ?? ADVANCED_WAIT_MS;
@@ -437,18 +518,21 @@ export async function freshAdvancedParts(sessionId: string, sheetId: string,
       advice: (sh?.advice as Record<string, unknown> | null) ?? null,
       advice_status: (sh?.advice_status as AdviceStatus) ?? "none",
     };
-    // Not built yet: ask once, then fall through to the normal wait. A server that has not run
-    // migration 54 has no request_advice, so a failure here is not fatal — the report is still built.
-    if (!asked && parts.advice_status === "none" && !parts.advice) {
+    // Nothing usable yet: ask once. "failed" is asked again too — a failed build used to be left alone for
+    // ever, so the report silently came out without its tips — but only once per download, so a copy that
+    // keeps failing costs one more attempt each time a person asks for the report, never a loop.
+    // A server without migration 54 has no request_advice; that is not fatal, the report is still built.
+    if (!asked && wantsAdvice(parts)) {
       asked = true;
       try {
-        parts.advice_status = await requestAdvice(sheetId);
+        await requestAdvice(sheetId);
       } catch {
-        return parts;
+        return usable(parts);
       }
-    }
+      continue;       // read again: the server's answer (ready, because another tab built it first; or building)
+    }                 // is what counts, not whatever the status said before the request
     const pending = parts.advice_status === "building" || parts.solutions_status === "building";
-    if (!pending || Date.now() - started >= waitMs) return parts;
+    if (!pending || Date.now() - started >= waitMs) return usable(parts);
     if (!waited) { waited = true; opts.onWait?.(); }
     await sleep(ADVANCED_POLL_MS);
   }

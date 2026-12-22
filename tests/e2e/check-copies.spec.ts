@@ -6,6 +6,7 @@
 // Migration 47: a checked copy is final at once (no Approve), the AI's marks can't be edited, grace marks show as
 // "3+1*"; a student's ⋯ menu downloads the checked copy as a PDF.
 // A PDF over the 15 MB bucket limit is compressed in the browser (real pdf.js + jsPDF) before it is uploaded.
+import { readFile } from "node:fs/promises";
 import { test, expect, type Page, type Route } from "@playwright/test";
 
 if (process.env.PW_CHROMIUM_PATH) test.use({ launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH } });
@@ -75,6 +76,12 @@ class Db {
   storage: string[] = [];
   /** file uploads into the bucket: path + request body (multipart: the file plus a few form fields) */
   uploads: { path: string; size: number; body: string }[] = [];
+  /** answer each upload after this many ms (in arrival order; the last value repeats), and count how many are open at once */
+  uploadDelays: number[] = [];
+  uploadsOpen = 0;
+  peakUploads = 0;
+  /** a real database takes ~100-300 ms per write; 0 = instant */
+  sheetWriteDelay = 0;
   rpc(name: string) { return this.calls.filter(c => c.path === `rpc/${name}`); }
   writes(path: string, method: string) { return this.calls.filter(c => c.path === path && c.method === method); }
 
@@ -123,11 +130,19 @@ class Db {
     if (req.method() === "POST" && p.startsWith("/object/answer-sheets/")) {
       const buf = req.postDataBuffer();
       this.uploads.push({ path: p, size: buf?.length ?? -1, body: buf?.toString("latin1") ?? "" });
+      if (this.uploadDelays.length) {
+        const wait = this.uploadDelays.length > 1 ? this.uploadDelays.shift()! : this.uploadDelays[0];
+        this.peakUploads = Math.max(this.peakUploads, ++this.uploadsOpen);
+        return new Promise<void>(r => setTimeout(r, wait)).then(() => {
+          this.uploadsOpen--;
+          return this.json(route, { Key: p.split("/object/")[1] || "" });
+        });
+      }
     }
     return this.json(route, { Key: p.split("/object/")[1] || "" });
   }
 
-  private handle(route: Route) {
+  private async handle(route: Route) {
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const url = new URL(req.url());
@@ -139,6 +154,7 @@ class Db {
     let body: any = null;
     try { body = JSON.parse(req.postData() || "null"); } catch { /* not JSON */ }
     this.calls.push({ method: req.method(), path, body });
+    if (this.sheetWriteDelay && req.method() === "PATCH" && path === "check_sheets") await new Promise(r => setTimeout(r, this.sheetWriteDelay));
     const one = (req.headers()["accept"] || "").includes("vnd.pgrst.object");
     const q = url.searchParams;
 
@@ -246,7 +262,7 @@ test("copies are sent while the scheme is being prepared; the result shows up on
 
   db.finishOnServer([4, 2]);
   await expect(page.getByRole("heading", { name: "Leaderboard" })).toBeVisible({ timeout: 20_000 });
-  const rows = page.locator('section[aria-labelledby="ck-leaderboard-title"] ol > li');
+  const rows = page.getByRole("region", { name: "Leaderboard" }).getByRole("listitem");
   await expect(rows.nth(0)).toContainText("Asha Verma");
   await expect(rows.nth(1)).toContainText("Ravi Kumar");
   expect(oldBackendCalls(db)).toEqual([]);
@@ -279,6 +295,76 @@ test("add student → photo → Done queues the copy and opens the form for the 
   await expect(page.getByRole("heading", { name: "The papers are being checked…" })).toBeVisible();
   await expect(page.getByLabel("Student name", { exact: true })).toBeFocused();
   expect(oldBackendCalls(db)).toEqual([]);
+});
+
+test("several pages upload together, stay in the order picked, and are saved in few writes", async ({ page }) => {
+  const db = new Db();
+  Object.assign(db.session, { rubric: RUBRIC, rubric_status: "ready", total_marks: 5 });
+  db.jobs = [{ sheet_id: null, state: "done", error: null, idempotency_key: `srubric:${SID}` }];
+  // the first page is the slowest to arrive, so the pages finish out of order
+  db.uploadDelays = [400, 60, 60, 60, 60, 60];
+  db.sheetWriteDelay = 150;
+  await openCheck(page, db);
+
+  await page.getByRole("button", { name: "Add student" }).click();
+  await page.getByLabel("Student name", { exact: true }).fill("Meera Iyer");
+  await page.getByLabel("Roll no").fill("7");
+  await page.getByRole("button", { name: /Add & open camera/ }).click();
+  const copy = page.getByRole("dialog", { name: /Meera Iyer/ });
+  await expect(copy).toBeVisible();
+
+  // six pages of strictly growing size (a PNG ignores bytes after its end), so the order is readable afterwards
+  const pages = Array.from({ length: 6 }, (_, i) => ({ name: `page${i + 1}.png`, mimeType: "image/png", buffer: Buffer.concat([PNG, Buffer.alloc(40 * (i + 1), 7)]) }));
+  const started = Date.now();
+  await copy.locator('input[type="file"][multiple]').setInputFiles(pages);
+  await expect(copy.getByText("6 pages")).toBeVisible();
+  const took = Date.now() - started;
+
+  expect(db.uploads).toHaveLength(6);
+  expect(db.peakUploads).toBeGreaterThanOrEqual(2);          // really in parallel…
+  expect(db.peakUploads).toBeLessThanOrEqual(3);              // …but never more than three at once
+  // the saved list is the pick order: each saved page is a bigger file than the one before it
+  const saved: string[] = db.sheets[0].pages;
+  expect(saved).toHaveLength(6);
+  const sizes = saved.map(path => db.uploads.find(u => u.path.endsWith(path))!.size);
+  expect([...sizes].sort((a, b) => a - b)).toEqual(sizes);
+  // fewer saves than pages (coalesced), and the last one has them all
+  const saves = db.writes("check_sheets", "PATCH").filter(c => c.body && "pages" in c.body);
+  expect(saves.length).toBeLessThan(6);
+  expect(saves.at(-1)!.body.pages).toHaveLength(6);
+  expect(saves.at(-1)!.body.status).toBe("uploaded");
+  // one at a time it would be at least 400 + 5 × 60 ms of waiting for the uploads alone
+  expect(took).toBeLessThan(400 + 5 * 60 + 600);
+});
+
+test("a page photographed while the last one is still uploading is not lost", async ({ page }) => {
+  const db = new Db();
+  Object.assign(db.session, { rubric: RUBRIC, rubric_status: "ready", total_marks: 5 });
+  db.jobs = [{ sheet_id: null, state: "done", error: null, idempotency_key: `srubric:${SID}` }];
+  db.uploadDelays = [600, 40];                 // page 1 is slow, page 2 arrives and finishes first
+  db.sheetWriteDelay = 120;
+  await openCheck(page, db);
+
+  await page.getByRole("button", { name: "Add student" }).click();
+  await page.getByLabel("Student name", { exact: true }).fill("Meera Iyer");
+  await page.getByLabel("Roll no").fill("7");
+  await page.getByRole("button", { name: /Add & open camera/ }).click();
+  const copy = page.getByRole("dialog", { name: /Meera Iyer/ });
+  await expect(copy).toBeVisible();
+
+  const input = copy.locator('input[type="file"][multiple]');
+  const shot = (i: number) => ({ name: `page${i}.png`, mimeType: "image/png", buffer: Buffer.concat([PNG, Buffer.alloc(40 * i, 7)]) });
+  await input.setInputFiles(shot(1));
+  await expect.poll(() => db.uploads.length).toBe(1);        // page 1 is on its way (slow)…
+  await input.setInputFiles(shot(2));                         // …and the teacher photographs page 2
+  await expect(copy.getByText("2 pages")).toBeVisible({ timeout: 15_000 });
+
+  const saved: string[] = db.sheets[0].pages;
+  expect(saved).toHaveLength(2);                              // used to end with only the last page saved
+  const sizes = saved.map(path => db.uploads.find(u => u.path.endsWith(path))!.size);
+  expect(sizes[0]).toBeLessThan(sizes[1]);                    // page 1 first, as photographed
+  const saves = db.writes("check_sheets", "PATCH").filter(c => c.body && "pages" in c.body);
+  expect(saves.at(-1)!.body.pages).toHaveLength(2);
 });
 
 test("a copy held by the daily limit does not keep the page on the waiting screen", async ({ page }) => {
@@ -377,7 +463,7 @@ test("a checked copy is final: no Approve, the AI's marks can't be edited, grace
   db.addSheet("Ravi Kumar", "2", { pages: ["p"], ...checkedFields(4) });
   await openCheck(page, db);
 
-  const board = page.locator('section[aria-labelledby="ck-leaderboard-title"]');
+  const board = page.getByRole("region", { name: "Leaderboard" });
   await expect(board.locator("ol > li").nth(0)).toContainText("Ravi Kumar");
   await expect(board.locator("ol > li").nth(1)).toContainText("3/5");
   await expect(page.getByRole("button", { name: /Approve/ })).toHaveCount(0);     // nothing to approve
@@ -399,13 +485,13 @@ test("a checked copy is final: no Approve, the AI's marks can't be edited, grace
 
   // 3 by the AI + 1 grace: shown as 3+1*, ties with Ravi's 4 on the total
   await expect(board).toContainText("3+1*/5");
-  await expect(board).toContainText("grace marks you added on top of the AI's marks");
+  await expect(board).toContainText("grace marks you added on top of the checked marks");
 
   // the copy: the score with the star, no ✎ on a question, no Approve; the bottom button just moves on
   await board.getByText("Asha Verma").click();
   const copy = page.getByRole("dialog", { name: /Asha Verma/ });
   await expect(copy.getByText("3+1*", { exact: true })).toBeVisible();
-  await expect(copy.getByText("3 by the AI + 1 grace marks (*) = 4")).toBeVisible();
+  await expect(copy.getByText("3 checked + 1 grace (*) = 4")).toBeVisible();
   await expect(copy.getByRole("button", { name: /Change marks for Q/ })).toHaveCount(0);
   await expect(copy.getByRole("button", { name: /Approve/ })).toHaveCount(0);
   await expect(copy.getByRole("button", { name: "Change grace marks (+1)" })).toBeVisible();
@@ -434,6 +520,142 @@ test("open copy: tap the name to edit; Check again re-queues a checked copy", as
   await expect(copy.getByText(/Being checked on the server/)).toBeVisible();
 });
 
+const rendered = (db: { storage: string[] }) => ({
+  uploaded: db.storage.some(c => new RegExp(`^POST /object/answer-sheets/${USER}/${SID}/sh-1/rendered/marked_\\d+\\.pdf$`).test(c)),
+  signed: db.storage.some(c => c.startsWith(`POST /object/sign/answer-sheets/${USER}/${SID}/sh-1/rendered/`)),
+});
+
+async function downloadFromMenu(page: Page) {
+  await rowMenu(page, "Asha Verma").click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 30_000 }),
+    page.getByRole("menuitem", { name: "Download checked copy" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("Biology unit test_Asha Verma_marked.pdf");
+  return download;
+}
+
+async function scannedPage(page: Page) {
+  const scan = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 1240;
+    c.height = 1754;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, c.width, c.height);
+    for (let y = 100; y < c.height; y += 60) {
+      ctx.fillStyle = "#bed2ed";
+      ctx.fillRect(0, y, c.width, 2);
+      ctx.fillStyle = "#204692";
+      ctx.font = "30px cursive";
+      ctx.fillText("Photosynthesis converts light energy to chemical energy.", 80, y - 6);
+    }
+    return c.toDataURL("image/jpeg", 0.85).split(",")[1];
+  });
+  return Buffer.from(scan, "base64");
+}
+
+for (const level of ["simple", "advanced"]) {
+  test(`teacher PDF on a slow connection (${level})`, async ({ page }) => {
+    const db = readyDb();
+    Object.assign(db.session, { report_level: level, solutions: { by_leaf: {} }, solutions_status: "ready" });
+    const pages = Array.from({ length: 8 }, (_, i) => `${USER}/${SID}/sh-1/norm/p${i}.jpg`);
+    db.addSheet("Asha Verma", "1", { ...checkedFields(4), pages, advice: { by_leaf: {} }, advice_status: "ready" });
+    await openCheck(page, db);
+    const photo = await scannedPage(page);
+    let reads = 0, active = 0, peak = 0;
+    await page.route("**/storage/v1/object/page/**", async route => {
+      reads++;
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setTimeout(resolve, 150));
+      active--;
+      await route.fulfill({ status: 200, headers: { ...cors, "content-type": "image/jpeg" }, body: photo });
+    });
+    const save = async () => {
+      await rowMenu(page, "Asha Verma").click();
+      const start = Date.now();
+      const [file] = await Promise.all([
+        page.waitForEvent("download", { timeout: 30_000 }),
+        page.getByRole("menuitem", { name: level === "simple" ? "Download checked copy" : "Download advanced report" }).click(),
+      ]);
+      const data = await readFile((await file.path())!);
+      if (process.env.PW_REPORT_TIMINGS) console.log(level, Date.now() - start, "ms", { reads, peak, bytes: data.length });
+      return data;
+    };
+    const first = await save();
+    const count = first.toString("latin1").match(/\/Type \/Page\b/g)?.length;
+    if (level === "simple") expect(count).toBe(9);
+    else expect(count).toBeGreaterThan(8);
+    expect(reads).toBe(8);
+    if (level === "simple") {
+      expect(peak).toBeGreaterThan(1);
+      expect(peak).toBeLessThanOrEqual(3);
+    }
+    const second = await save();
+    expect(second.equals(first)).toBe(true);
+    expect(reads).toBe(8);
+    expect(db.storage.filter(c => c === "POST /object/sign/answer-sheets")).toHaveLength(1);
+    expect(db.uploads).toHaveLength(0);
+  });
+}
+
+test("an advanced report retries just the missing page and includes the complete appendix", async ({ page }) => {
+  const db = readyDb();
+  Object.assign(db.session, { report_level: "advanced", solutions: { by_leaf: {} }, solutions_status: "ready" });
+  db.addSheet("Asha Verma", "1", { ...checkedFields(4), pages: ["p0.jpg", "p1.jpg", "p2.jpg"],
+    advice: { by_leaf: {} }, advice_status: "ready" });
+  await openCheck(page, db);
+  const attempts: string[] = [];
+  await page.route("**/storage/v1/object/page/**", async route => {
+    const name = new URL(route.request().url()).pathname.split("/").pop()!;
+    const fail = name === "p1.jpg" && !attempts.includes(name);
+    attempts.push(name);
+    return fail ? route.abort() : route.fallback();
+  });
+  await rowMenu(page, "Asha Verma").click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("menuitem", { name: "Download advanced report" }).click(),
+  ]);
+  expect(attempts.sort()).toEqual(["p0.jpg", "p1.jpg", "p1.jpg", "p2.jpg"]);
+  const pdf = await readFile((await download.path())!, "latin1");
+  expect(pdf.match(/\/Type \/Page\b/g)?.length).toBeGreaterThan(3);
+});
+
+test("an advanced check can download just the marked pages without waiting for personal tips", async ({ page }) => {
+  const db = readyDb();
+  db.session.report_level = "advanced";
+  db.addSheet("Asha Verma", "1", { pages: ["p0.jpg"], ...checkedFields(4), advice_status: "none" });
+  await openCheck(page, db);
+  const first = await downloadFromMenu(page);
+  const board = page.getByRole("region", { name: "Leaderboard" });
+  await board.getByText("Asha Verma").click();
+  const copy = page.getByRole("dialog", { name: /Asha Verma/ });
+  await expect(copy.getByRole("button", { name: "Download advanced report" })).toBeVisible();
+  const [second] = await Promise.all([
+    page.waitForEvent("download"),
+    copy.getByRole("button", { name: "Download checked copy" }).click(),
+  ]);
+  expect((await readFile((await first.path())!)).equals(await readFile((await second.path())!))).toBe(true);
+  expect(db.rpc("request_advice")).toHaveLength(0);
+});
+
+test("the open check rebuilds a downloaded PDF after grace marks change", async ({ page }) => {
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: ["p0.jpg"], ...checkedFields(4) });
+  await openCheck(page, db);
+  const first = await downloadFromMenu(page);
+  await rowMenu(page, "Asha Verma").click();
+  await page.getByRole("menuitem", { name: "Give grace marks" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Grace marks · Asha Verma" });
+  await dialog.getByLabel(/Grace marks/).fill("1");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("region", { name: "Leaderboard" })).toContainText("4+1*/5");
+  const second = await downloadFromMenu(page);
+  expect(db.storage.filter(c => c === "POST /object/sign/answer-sheets")).toHaveLength(2);
+  expect((await readFile((await first.path())!)).equals(await readFile((await second.path())!))).toBe(false);
+});
+
 test("a student's ⋯ menu downloads the checked copy as a PDF", async ({ page }) => {
   const db = readyDb();
   db.addSheet("Asha Verma", "1", { pages: [`${USER}/${SID}/sheets/sh-1/a.jpg`], ...checkedFields(4, 1) });
@@ -446,17 +668,36 @@ test("a student's ⋯ menu downloads the checked copy as a PDF", async ({ page }
   await expect(page.getByRole("menuitem", { name: "Download checked copy" })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  await rowMenu(page, "Asha Verma").click();
-  const [download] = await Promise.all([
-    page.waitForEvent("download", { timeout: 30_000 }),
-    page.getByRole("menuitem", { name: "Download checked copy" }).click(),
-  ]);
-  expect(download.suggestedFilename()).toBe("Biology unit test_Asha Verma_marked.pdf");
-  // built in the browser from the page photo, stored next to the copy, then downloaded through a signed link
+  // built in the browser from the page photo and saved straight from it: nothing is uploaded
+  await downloadFromMenu(page);
   expect(db.storage).toContainEqual("POST /object/sign/answer-sheets");
-  expect(db.storage.some(c => new RegExp(`^POST /object/answer-sheets/${USER}/${SID}/sh-1/rendered/marked_\\d+\\.pdf$`).test(c))).toBe(true);
-  expect(db.storage.some(c => c.startsWith(`POST /object/sign/answer-sheets/${USER}/${SID}/sh-1/rendered/`))).toBe(true);
+  expect(rendered(db)).toEqual({ uploaded: false, signed: false });
   await expect(page.getByText("Download started")).toBeVisible();
+
+  // if the file never arrived, the same message sends it through a signed link instead
+  await Promise.all([
+    page.waitForEvent("download", { timeout: 30_000 }),
+    page.getByRole("button", { name: "Didn't get it?" }).click(),
+  ]);
+  expect(rendered(db)).toEqual({ uploaded: true, signed: true });
+  expect(oldBackendCalls(db)).toEqual([]);
+});
+
+test("the Android app, which cannot save a file itself, gets the copy through a signed link", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {
+    get: () => "Mozilla/5.0 (Linux; Android 13; Pixel 5; wv) AppleWebKit/537.36 Version/4.0 Chrome/120.0 Mobile Safari/537.36",
+  }));
+  const db = readyDb();
+  db.addSheet("Asha Verma", "1", { pages: [`${USER}/${SID}/sheets/sh-1/a.jpg`], ...checkedFields(4, 1) });
+  await openCheck(page, db);
+
+  await downloadFromMenu(page);
+  expect(rendered(db)).toEqual({ uploaded: true, signed: true });
+  await expect(page.getByText("Download started")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Didn't get it?" })).toHaveCount(0);
+  await downloadFromMenu(page);
+  expect(db.uploads).toHaveLength(1);
+  expect(db.linkLifetimes).toEqual([600, 600]);
   expect(oldBackendCalls(db)).toEqual([]);
 });
 
@@ -671,7 +912,7 @@ test("parents: individual WhatsApp chats use only that student's marked PDF and 
   expect(message).toContain("Asha Verma");
   expect(message).toContain("4/5");
   expect(message).toContain("80%");
-  expect(message).toContain("1 grace");
+  expect(message).not.toMatch(/grace/i);          // the total already includes it; parents get one number
   expect(message).not.toContain("Ravi");
   expect(message).toContain("http://localhost:4173/p/" + "sh-1".padStart(22, "a"));
   expect(message).not.toMatch(/token=|supabase|rendered/);
@@ -850,23 +1091,7 @@ test("parents: a missing page stops sharing, retry sends all 30 marked pages plu
     pages: [`${USER}/${SID}/sheets/sh-1/long.pdf`], ai_result: { ...aiResult(3), norm_pages },
   });
   const { dialog } = await openParents(page, db, true);
-  const scan = await page.evaluate(() => {
-    const c = document.createElement("canvas");
-    c.width = 1240;
-    c.height = 1754;
-    const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, c.width, c.height);
-    for (let y = 100; y < c.height; y += 60) {
-      ctx.fillStyle = "#bed2ed";
-      ctx.fillRect(0, y, c.width, 2);
-      ctx.fillStyle = "#204692";
-      ctx.font = "30px cursive";
-      ctx.fillText("Photosynthesis converts light energy to chemical energy.", 80, y - 6);
-    }
-    return c.toDataURL("image/jpeg", 0.85).split(",")[1];
-  });
-  const photo = Buffer.from(scan, "base64");
+  const photo = await scannedPage(page);
   await page.route("**/storage/v1/object/page/**", route => route.fulfill({
     status: 200, headers: { ...cors, "content-type": "image/jpeg" }, body: photo,
   }));

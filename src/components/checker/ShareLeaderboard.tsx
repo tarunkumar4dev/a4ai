@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { Copy, Download, Share2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useBackToClose } from "@/hooks/useBackToClose";
-import { graceOf, marksText } from "./checkerExport";
+import { graceOf, isPublishable, marksText } from "./checkerExport";
 import {
   averagePct, defaultScope, pickRows, podiumOf, posterFileName, shareScopes, type RankedRow, type ShareScope,
 } from "./leaderboardRanks";
@@ -32,7 +32,8 @@ interface Props {
 
 const today = () => new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
-export default function ShareLeaderboard({ rows, nameOf, title, meta, batch, onClose }: Props) {
+export default function ShareLeaderboard({ rows: allRows, nameOf, title, meta, batch, onClose }: Props) {
+  const rows = useMemo(() => allRows.filter(r => isPublishable(r.s)), [allRows]);
   const scopes = useMemo(() => shareScopes(rows.length), [rows.length]);
   const [scope, setScope] = useState<ShareScope>(() => defaultScope(rows.length));
   const [shot, setShot] = useState<{ file: File; url: string } | null>(null);

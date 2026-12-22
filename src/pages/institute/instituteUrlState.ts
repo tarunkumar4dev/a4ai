@@ -3,7 +3,7 @@
 // profile — or a reload — lands on the same tab with the same filters instead of the Dashboard tab.
 // Tab changes are history entries (Back goes to the previous tab); filters / search replace the current entry.
 
-export const INSTITUTE_TABS = ["overview", "departments", "teachers", "students", "batches", "attendance", "analytics", "classes"] as const;
+export const INSTITUTE_TABS = ["overview", "departments", "teachers", "students", "batches", "attendance", "analytics", "classes", "fees"] as const;
 export type InstituteTab = (typeof INSTITUTE_TABS)[number];
 
 export interface InstituteView { tab: InstituteTab; dept: string; section: string; q: string }
@@ -19,8 +19,12 @@ export function readInstituteView(sp: URLSearchParams): InstituteView {
 }
 
 /** New search params with `patch` applied; "" / null / "overview" (the default tab) remove the key. */
+/** The Fees tab's own params (FeesTab): dropped when another tab opens. */
+export const FEE_PARAMS = ["fv", "fclass", "fstudent"] as const;
+
 export function patchInstituteView(sp: URLSearchParams, patch: Partial<InstituteView>): URLSearchParams {
   const next = new URLSearchParams(sp);
+  if ("tab" in patch && patch.tab !== "fees") FEE_PARAMS.forEach(k => next.delete(k));
   for (const [k, v] of Object.entries(patch)) {
     if (v == null || v === "" || (k === "tab" && v === "overview")) next.delete(k);
     else next.set(k, v);

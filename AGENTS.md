@@ -789,6 +789,20 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   the signed PDF only on click. Links use the current origin and expire after 7 days. Local
   Postgres checks, production build and 9 mocked parent-sharing Chrome tests passed. Live run pending.
 
+- [x] Faster Test Checker downloads (20 Dec, bugs). Simple PDFs load three page images at a time and
+  draw them in order. Advanced checks also offer Download checked copy immediately, without requesting
+  personal tips. The full advanced report still checks for fresh tips and model answers. It fetches up to
+  eight images concurrently and retries failed images once before reporting an incomplete copy.
+  TeacherDownloads serializes large exports per open check and keeps only the latest PDF in memory for
+  two minutes. Grading changes, edits, hidden names and report data are part of the cache key. Android
+  WebView can re-sign a previously uploaded PDF. Parent exports remain separate. Frontend only.
+  For timings, set PW_REPORT_TIMINGS=1 on the Playwright tests matching "teacher PDF on" (eight scans,
+  150 ms per image, mocked storage). Three-run Chrome medians in ms, first / repeat: marked 1879 / 455
+  to 863 / 136, advanced with tips ready 780 / 450 to 707 / 157. Production build, changed-file lint,
+  67 focused unit tests and all 33 mocked Check Copies browser tests passed on a clean run.
+  Six unrelated unit failures and 55 TypeScript errors also reproduce at b29ba9c4. Live logins, physical
+  WebView and deployment remain unverified.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

@@ -756,6 +756,113 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   quality_flags.grammar_book_classes "9,10" (4,096 rows). No frontend change (Class 9/10 already list English).
   'duplicate' needs duplicate_of (table check) — hide with 'junk'. Runbook: RAG `docs/grammar-ingestion.md`.
 
+- [x] Fee Management Phase 1 — S1 (22 Dec, branch feat/fee-management, NOT applied): `60_fee_management.sql` (+ rollback).
+  Decided with the user: fees attach to a CLASS (departments); WhatsApp = wa.me links for now (no automated sender exists,
+  Meta templates blocked); no REST API — RPCs; no accountant role (doesn't exist). 12 fee_* tables (structures + classes,
+  discounts + links, assignments, installments, payments, allocations, reversals, waivers, receipt_counters, reminders),
+  view fee_installment_status (security_invoker; payment_status paid/partially_paid/unpaid/waived + due_status
+  upcoming/due/overdue, derived, never stored). Clients: SELECT only (admin: institute; staff: a4_can_view_student).
+  RPCs: fee_save_structure / fee_structure_impact / fee_set_structure_active, fee_save_discount / fee_set_discount_active,
+  fee_assign_students / fee_assign_class_preview / fee_assign_class / fee_update_assignment, fee_record_payment
+  (admin or staff who see the student; FOR UPDATE locks; idempotency key 24 h; receipt `<3 letters of institute>-<AY start>-000001`
+  per institute + academic year), fee_reverse_payment, fee_waive_installment (admin; logged in fee_waivers),
+  fee_generate_for_institute. Internal: fee_generate_installments, fee_apply_late_fees (one-time, idempotent).
+  Installments are created when their period STARTS (amounts snapshotted then) → a fee change affects only months not
+  started; until the S5 cron the dashboard must call fee_generate_for_institute on open. AY "2026-27" = 1 Apr–31 Mar.
+  Payments / allocations / reversals / waivers are immutable by trigger (SQL editor too); allocations = total and
+  installment cap are also deferred constraint triggers (SECURITY DEFINER — at commit they run as the caller).
+  Local test `supabase/tests/60_fee_management_test.py` 99/99 (incl. two connections paying the same installment).
+- [ ] Run 60 on live + VERIFY + `notify pgrst, 'reload schema';` (after review). Migration numbers: main has 57/58,
+  the product folder's uncommitted work has 57–59 → 60 is free only if nobody else takes it.
+- [x] Fee S2 (22 Dec, same branch, NOT applied): `61_fee_reports.sql` (+ rollback), read-only RPCs on 60:
+  fee_dues_by_class(class) · fee_dues_summary(inst?, academic_year?) · fee_defaulters(min_days=1, inst?) ·
+  fee_collection_summary(month, year, inst?) · fee_student_ledger(student) · fee_recent_payments(limit=20, inst?).
+  All built on internal a4_fee_rows(inst) (paid = non-reversed allocations, overdue = past due + grace, like 60's view).
+  p_institute_id only picks which institute (caller must be its admin); omitted = the caller's only admin institute
+  (error if several). Teachers: only students they can see; dues_by_class also needs them to teach in the class.
+  dues / defaulters / ledger = every academic year; summary = one year (default current). defaulters = oldest overdue
+  installment ≥ min days. Test `supabase/tests/61_fee_reports_test.py` 76/76. Run 61 after 60.
+- [x] Fee S3 (22 Dec, same branch): /institute → "Fees" tab (owner / admin; hidden for HOD) =
+  `src/components/institute/fees/` (FeesTab shell + Overview · Dues · Defaulters · Reports · Settings, StudentLedger in
+  place, RecordPaymentModal, ReminderModal, FeeStructureModal, DiscountModal, AssignClassModal, PromptModal, parts.tsx).
+  Data `src/lib/fees/feesApi.ts` (keys ["institute", id, "fees", …]; feesInvalidate after every money change), pure
+  helpers `src/lib/fees/format.ts` (formatINR Indian grouping, money as whole paise, planAllocations = the server's
+  checks, IST dates, CSV with formula guard, Hinglish WhatsApp texts). URL: tab=fees&fv=<view>&fclass=&fstudent=
+  (FEE_PARAMS dropped when another tab opens). fee_generate_for_institute once per session (staleTime Infinity).
+  Record payment: one idempotency key per open dialog; its outstanding query never refetches in the background.
+  Reminders / receipts = wa.me (nothing logged in fee_reminders yet). Fee Modal: portaled into .dashboard-root at
+  z-[250] (the section's .anim-entrance keeps a transform → "fixed" would be relative to it); useBackToClose gets
+  open=true only after mount (true on the first render closed the dialog at once); buttons close through history
+  (useHistoryClose). checker's useConfirm / useEditDialog are NOT usable here (checker.css isn't loaded on /institute).
+  Tests: format.test.ts + URL test (vitest), `tests/e2e/fees.spec.ts` 4 (full flow on a mocked Supabase, no access,
+  fees not on the server, phone full-screen dialog + no sideways scroll). Not tried against a real DB (60/61 not applied).
+- Known after S3: teachers have no record-payment UI yet (RPC allows it). No "Download statement". The 4 stale
+  institute-dashboard e2e tests and 6 vitest failures (MathText, practiceApi.source, dashboardLanguage on
+  regenerateQuestion.ts, leaderboardRanks) fail on main too.
+- [x] Fee S4 (22 Dec, same branch, NOT applied): `62_fee_notifications.sql` (+ rollback) + edge function
+  `supabase/functions/send-fee-whatsapp` (Meta Cloud API — same provider / secrets as send-whatsapp-otp; attendance
+  notices are wa.me only, there was no automated parent sender to reuse). Outbox `fee_messages` (1 row = 1 WhatsApp;
+  dedup_key unique; queued → sending → sent/delivered/failed/cancelled; 2 retries after 1 min / 5 min). fee_reminders
+  (60) + message_id + payment_id, triggered_by also 'receipt'. fee_reminder_preview / fee_reminder_send: one message
+  per parent phone per day (siblings in ONE message), dedup {installment}:{IST day}:{trigger}, ≤ 200 reminder
+  messages / institute / day, skips reported (never fails the call). Receipts: deferred constraint trigger on
+  fee_payments queues one per payment at COMMIT (never blocks the payment); reversal cancels an unsent receipt or
+  queues a "reversed" note. fee_receipt_data / fee_receipt_link / fee_receipt_by_token (anon, 180-day token) +
+  /fee-receipt/:token page + jsPDF receipt (`src/lib/fees/feePdf.ts`, "Rs." — no ₹ glyph in PDF fonts; reversed =
+  watermark + red banner). Cron (pg_cron, only if enabled — like 18): fee_cron_generate_installments 00:30 IST,
+  fee_cron_apply_late_fees 08:00, fee_cron_weekly_owner_summary Mon 09:00 (owner phone = auth.users.phone),
+  fee_cron_dispatch every minute; runs logged in fee_job_runs. fee_ensure_installments (Fees screen safety net: no-op
+  after today's good run) · fee_health → Settings "System health" panel. Wake-up: pg_net kick after commit (vault
+  fee_whatsapp_url + fee_whatsapp_secret), minute cron, app → functions.invoke. Tests: 62 test ALL PASS, deno
+  logic_test 4, vitest feePdf, e2e fees 5.
+- [ ] Before WhatsApp works: approved Meta utility templates (blocked on Meta, see Step 7 note) named in
+  FEE_WA_TEMPLATE_REMINDER / _RECEIPT / _REVERSAL / _WEEKLY_SUMMARY; FEE_DISPATCH_SECRET; deploy the function; vault
+  secrets; pg_cron + pg_net. Until then every message fails "not configured" (visible in health) → "WhatsApp manually".
+- Known after S4: institutes has no contact / address column → receipts show name only. 'delivered' needs the
+  backend Meta webhook to call fee_message_status (backend branch).
+- [x] Fee S5 (22 Dec, NOT applied / NOT deployed): `63_fee_agent.sql` (+ rollback) + RAG-BACKEND branch
+  feat/fee-management (`agent/fees/`, commits dde433e S4 webhook + e915d5d S5). The agent is NOT privileged: every
+  fee call = PostgREST with the signed-in user's JWT (new env SUPABASE_ANON_KEY on the agent; never service role).
+  63 = lookups (fee_find_students / fee_find_classes / fee_payments_on_date / fee_unpaid_for_period /
+  fee_discount_students / fee_find_payment) + fee_agent_actions (pending plan, 15 min, creator only) with
+  fee_agent_action_create / _execute (runs 60/62's RPC once as the same user, replay = stored result, payment
+  idempotency key agent:<id>) / _cancel. Agent: 10 read intents (number first, ≤ 5 rows) + 5 write intents that
+  only ask ONE question or create a pending action; /agent/approve with "fee:<id>" executes it (live mode too).
+  Rules: several name matches → ask with class; never infer amount / default mode; reference asked once;
+  amount > pending → reject; odd / low-confidence amount → read back; oldest-first allocation; reverse by receipt
+  number only; bulk reminders preview (already-today / no phone / limit). ApprovalCard labels for fee_* actions.
+  Tests: 63 test ALL PASS; backend `AGENT_DB=embedded pytest tests/agent/test_fees.py` 15 (real Postgres via
+  tests/agent/fee_fixture = copies of 33/34/60–63 — re-copy when they change); webhook statuses test 2.
+- Known after S5: the agent service itself is still not deployed anywhere. Frontend Cancel on a fee card is local
+  (the action just expires in 15 min). Step labels for fee tools use the default text.
+- [x] Fee S6 (22 Dec, NOT applied): teacher dashboard "Fees" tab (`src/components/teacher/TeacherFeesPanel.tsx`: record
+  payment = same dialog / paise checks / idempotency key; own classes' dues via fee_find_classes; read-only ledger —
+  StudentLedger canManage=false hides reminders, manual WhatsApp, reverse, waive). Fee screens outside /institute
+  get the theme's component classes scoped under `.a4-fees` (FEES_SCOPED_CSS — never the institute page rules /
+  Google Fonts); Modal portals carry the class. Statement PDF (`downloadStatementPdf`, `statementRows`: running
+  balance in paise, reversed payments listed but not counted, last balance = outstanding). `64_fee_reconcile.sql`
+  fee_reconcile() — 6 checks from the base tables (allocations = payments, each payment balanced, installment paid
+  = allocations / view / report helper, no over-allocation, summary = Σ classes per year, monthly report = Σ
+  payments) → Settings health panel. Flag: `feesEnabledFor(id)` = VITE_FEES_INSTITUTES (ids or "*"; unset = off)
+  gates the institute + teacher Fees tabs (e2e build sets "*"). Tests: 64 ALL PASS (empty / real / tampered),
+  vitest feePdf statement + parts, e2e fees 6 (incl. teacher).
+- Migration numbers: 60–64 are free on origin and in every worktree. The product folder's UNCOMMITTED 57/58/59
+  (student engine / avatars / practice) collide with main's 57/58 (advice_stale / usage_events) — renumber them
+  before merging; they don't touch anything the fee migrations use (58 only adds profiles columns).
+- [ ] FEE ROLLOUT (human, in order): 1 snapshot live. 2 check 60–64 against live (tables / columns: institutes.logo_url,
+  profiles.full_name, auth.users.phone, institute_members.user_name, students.parent_phone/department_id, a4_* helpers
+  of 01/33/34). 3 run 60 → VERIFY → reload; 61; 62 (pg_cron / pg_net notices); 63; 64; reload after each.
+  4 `select fee_reconcile();` on the empty system must be ok. 5 frontend env VITE_FEES_INSTITUTES=<pilot id>
+  (Education Beast) → deploy. 6 by hand: teacher of inst A can't read B via any RPC incl. p_institute_id; UPDATE /
+  DELETE on fee_payments fails in the SQL editor; two parallel payments can't over-allocate; a reversed payment
+  leaves every total. 7 pilot ≥ 1 week, reconcile against the owner's register before institute #2.
+  WhatsApp: templates + secrets + deploy send-fee-whatsapp + vault secrets. Agent: deploy RAG feat/fee-management
+  with SUPABASE_ANON_KEY (the agent service is still undeployed overall).
+  (jsPDF) + reminders (wa.me, fee_reminders dedup) → S5 cron (pg_cron on live unconfirmed; late fee + installments +
+  weekly summary) → S6 agent commands in RAG-BACKEND (agent not deployed; write tools disabled in live mode).
+- Known after S1: agent_ro has no fee read access yet (S6). Students with any payment can't be deleted (FK restrict —
+  deactivate instead). Teacher scope = a4_can_view_student (main batch, extra batches, proctor section, HOD dept).
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

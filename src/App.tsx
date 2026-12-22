@@ -88,6 +88,7 @@ const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage"));
 
 /* ---------- NEW QUIZ PAGE ---------- */
 const QuizPage = lazy(() => import("./pages/Quiz"));
+const FeeReceiptPage = lazy(() => import("./pages/FeeReceiptPage"));
 
 /* ---------- Lazy PYQ Practice Pages ---------- */
 /* Practice = NCERT question bank (the old PYQ / daily-practice pages ran on mock data or 32 questions) */
@@ -390,6 +391,8 @@ const App = () => {
                       <Route path="/features" element={<FeaturesPage />} />
                       <Route path="/student" element={<StudentPortalPage />} />
                       <Route path="/s/:token" element={<AssignmentLinkRoute />} />
+                      {/* parent's receipt link from WhatsApp (no sign-in; fee_receipt_by_token) */}
+                      <Route path="/fee-receipt/:token" element={<FeeReceiptPage />} />
                       <Route path="/pricing" element={<PricingPage />} />
                       <Route path="/api" element={<ApiPage />} />
                       <Route path="/about" element={<AboutPage />} />

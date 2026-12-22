@@ -37,3 +37,15 @@ export const CLASS_SUBJECT_BATCH_ENABLED = true;
 export function sectionsVisible(hierarchyMode: string | null | undefined, enabled = CLASS_SUBJECT_BATCH_ENABLED): boolean {
   return !enabled || hierarchyMode === "full";
 }
+
+/**
+ * Fee management (migrations 60–63) — off by default, on per pilot institute while it is proven on real data.
+ * VITE_FEES_INSTITUTES = comma-separated institute ids, or "*" for everyone. Unset / empty = hidden everywhere.
+ * Controls only the UI (institute "Fees" tab, teacher "Fees" tab); the RPCs check roles and scope regardless.
+ */
+export function feesEnabledFor(instituteId: string | null | undefined,
+                               setting: string | undefined = import.meta.env.VITE_FEES_INSTITUTES as string | undefined): boolean {
+  const s = (setting ?? "").trim();
+  if (!s || !instituteId) return false;
+  return s === "*" || s.split(",").map(x => x.trim().toLowerCase()).includes(instituteId.toLowerCase());
+}

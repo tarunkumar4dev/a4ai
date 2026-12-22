@@ -252,7 +252,7 @@ describe("summary page", () => {
     expect(rows[0].comment).toBe("Correct");
     expect(rows[6].comment).toBe("Not attempted");
     expect(rows[5].sub).toBe("(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6");
-    expect(rows[3].review).toEqual(["Hard to read", "Low confidence"]);
-    expect(reviewFlags(["bad_scan"], rows)).toEqual(["Bad scan", "Q9: Hard to read, Low confidence", "Q11: Low confidence"]);
+    expect(rows[3].review).toEqual(["Hard to read", "To review"]);
+    expect(reviewFlags(["bad_scan"], rows)).toEqual(["Bad scan", "Q9: Hard to read, To review", "Q11: To review"]);
   });
 });

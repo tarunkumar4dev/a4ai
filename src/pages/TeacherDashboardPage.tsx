@@ -15,7 +15,7 @@ import { downloadTestDocument } from "@/utils/testPdfExporter";
 import { toast } from "sonner";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
 import { isAssignmentDocument } from "@/lib/documentContract";
-import { effectiveHomeRoute, PROCTOR_UI_ENABLED } from "@/config/features";
+import { effectiveHomeRoute, PROCTOR_UI_ENABLED, feesEnabledFor } from "@/config/features";
 import { getTeacherSidebarNavItems } from "@/lib/teacherNav";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
 
@@ -28,6 +28,7 @@ const WorksheetGenerator = lazy(() => import("@/components/teacher/WorksheetGene
 const TeacherCalendarTab = lazy(() => import("@/components/teacher/TeacherCalendarTab"));
 const TeacherStudentsTab = lazy(() => import("@/components/teacher/TeacherStudentsTab"));
 const TeacherAnalyticsTab = lazy(() => import("@/components/teacher/TeacherAnalyticsTab"));
+const TeacherFeesPanel = lazy(() => import("@/components/teacher/TeacherFeesPanel"));
 const AgentWorkspace = lazy(() => import("@/components/agent/AgentWorkspace"));
 const MyTestsView = lazy(() => import("@/components/teacher/MyTestsView"));
 const TabFallback = () => (
@@ -734,7 +735,7 @@ export default function TeacherDashboardPage() {
   useEffect(() => {
     const tab = new URLSearchParams(location.search).get("tab");
     // "tests" = the agent's "dashboard.tests" key (Test History)
-    if (tab === "assignments" || tab === "modules" || tab === "agent" || tab === "analytics" || tab === "tests") setActiveTab(tab);
+    if (tab === "assignments" || tab === "modules" || tab === "agent" || tab === "analytics" || tab === "tests" || tab === "fees") setActiveTab(tab);
   }, [location.search]);
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -870,6 +871,7 @@ export default function TeacherDashboardPage() {
     isProctor,
     proctorUiEnabled: PROCTOR_UI_ENABLED,
     hasAgentAccess: Boolean(access && access.primary_role !== "none"),
+    hasFees: !!access && access.primary_role !== "none" && feesEnabledFor(access.institute_id),
   }).map((item) => ({ ...item, label: t(item.label), Icon: NAV_ICON_BY_ID[item.id] || Icons.Grid }));
 
   return (
@@ -1688,6 +1690,8 @@ export default function TeacherDashboardPage() {
             )}
 
             {activeTab === "agent" && <AgentWorkspace />}
+
+            {activeTab === "fees" && <TeacherFeesPanel />}
 
             {/* ===== ANALYTICS TAB ===== */}
             {activeTab === "analytics" && (
