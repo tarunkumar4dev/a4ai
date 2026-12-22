@@ -774,7 +774,15 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   Local test `supabase/tests/60_fee_management_test.py` 99/99 (incl. two connections paying the same installment).
 - [ ] Run 60 on live + VERIFY + `notify pgrst, 'reload schema';` (after review). Migration numbers: main has 57/58,
   the product folder's uncommitted work has 57–59 → 60 is free only if nobody else takes it.
-- Next: S2 dues / defaulters / collection RPCs → S3 "Fees" UI on /institute (+ teacher record-payment) → S4 receipts
+- [x] Fee S2 (22 Dec, same branch, NOT applied): `61_fee_reports.sql` (+ rollback), read-only RPCs on 60:
+  fee_dues_by_class(class) · fee_dues_summary(inst?, academic_year?) · fee_defaulters(min_days=1, inst?) ·
+  fee_collection_summary(month, year, inst?) · fee_student_ledger(student) · fee_recent_payments(limit=20, inst?).
+  All built on internal a4_fee_rows(inst) (paid = non-reversed allocations, overdue = past due + grace, like 60's view).
+  p_institute_id only picks which institute (caller must be its admin); omitted = the caller's only admin institute
+  (error if several). Teachers: only students they can see; dues_by_class also needs them to teach in the class.
+  dues / defaulters / ledger = every academic year; summary = one year (default current). defaulters = oldest overdue
+  installment ≥ min days. Test `supabase/tests/61_fee_reports_test.py` 76/76. Run 61 after 60.
+- Next: S3 "Fees" UI on /institute (+ teacher record-payment) → S4 receipts
   (jsPDF) + reminders (wa.me, fee_reminders dedup) → S5 cron (pg_cron on live unconfirmed; late fee + installments +
   weekly summary) → S6 agent commands in RAG-BACKEND (agent not deployed; write tools disabled in live mode).
 - Known after S1: agent_ro has no fee read access yet (S6). Students with any payment can't be deleted (FK restrict —
