@@ -756,6 +756,12 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   quality_flags.grammar_book_classes "9,10" (4,096 rows). No frontend change (Class 9/10 already list English).
   'duplicate' needs duplicate_of (table check) — hide with 'junk'. Runbook: RAG `docs/grammar-ingestion.md`.
 
+- [x] Agent mic fix (22 Dec, branch fix/agent-mic-roles): teachers / institute owners WITHOUT an institute membership
+  (get_my_access primary_role 'none') had no Ask a4ai button, floating mic or agent tab — 'none' was taken as the role.
+  `agentRole(access, signupRole)` in `src/lib/homeRoute.ts` = the only agent-visibility rule (launcher + teacher sidebar):
+  staff → their role, 'none' → signup role, student / access still loading → hidden. Not tested with a real 'none' account.
+  The product folder has an uncommitted AskA4aiLauncher.tsx change (fail-closed role) from another session — conflicts.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.
