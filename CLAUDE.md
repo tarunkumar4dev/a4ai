@@ -756,6 +756,30 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   quality_flags.grammar_book_classes "9,10" (4,096 rows). No frontend change (Class 9/10 already list English).
   'duplicate' needs duplicate_of (table check) — hide with 'junk'. Runbook: RAG `docs/grammar-ingestion.md`.
 
+- [x] Fee Management Phase 1 — S1 (22 Dec, branch feat/fee-management, NOT applied): `60_fee_management.sql` (+ rollback).
+  Decided with the user: fees attach to a CLASS (departments); WhatsApp = wa.me links for now (no automated sender exists,
+  Meta templates blocked); no REST API — RPCs; no accountant role (doesn't exist). 12 fee_* tables (structures + classes,
+  discounts + links, assignments, installments, payments, allocations, reversals, waivers, receipt_counters, reminders),
+  view fee_installment_status (security_invoker; payment_status paid/partially_paid/unpaid/waived + due_status
+  upcoming/due/overdue, derived, never stored). Clients: SELECT only (admin: institute; staff: a4_can_view_student).
+  RPCs: fee_save_structure / fee_structure_impact / fee_set_structure_active, fee_save_discount / fee_set_discount_active,
+  fee_assign_students / fee_assign_class_preview / fee_assign_class / fee_update_assignment, fee_record_payment
+  (admin or staff who see the student; FOR UPDATE locks; idempotency key 24 h; receipt `<3 letters of institute>-<AY start>-000001`
+  per institute + academic year), fee_reverse_payment, fee_waive_installment (admin; logged in fee_waivers),
+  fee_generate_for_institute. Internal: fee_generate_installments, fee_apply_late_fees (one-time, idempotent).
+  Installments are created when their period STARTS (amounts snapshotted then) → a fee change affects only months not
+  started; until the S5 cron the dashboard must call fee_generate_for_institute on open. AY "2026-27" = 1 Apr–31 Mar.
+  Payments / allocations / reversals / waivers are immutable by trigger (SQL editor too); allocations = total and
+  installment cap are also deferred constraint triggers (SECURITY DEFINER — at commit they run as the caller).
+  Local test `supabase/tests/60_fee_management_test.py` 99/99 (incl. two connections paying the same installment).
+- [ ] Run 60 on live + VERIFY + `notify pgrst, 'reload schema';` (after review). Migration numbers: main has 57/58,
+  the product folder's uncommitted work has 57–59 → 60 is free only if nobody else takes it.
+- Next: S2 dues / defaulters / collection RPCs → S3 "Fees" UI on /institute (+ teacher record-payment) → S4 receipts
+  (jsPDF) + reminders (wa.me, fee_reminders dedup) → S5 cron (pg_cron on live unconfirmed; late fee + installments +
+  weekly summary) → S6 agent commands in RAG-BACKEND (agent not deployed; write tools disabled in live mode).
+- Known after S1: agent_ro has no fee read access yet (S6). Students with any payment can't be deleted (FK restrict —
+  deactivate instead). Teacher scope = a4_can_view_student (main batch, extra batches, proctor section, HOD dept).
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.
