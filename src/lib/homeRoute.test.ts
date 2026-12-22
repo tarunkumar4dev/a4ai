@@ -6,7 +6,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isStudentOnly, resolveHomeRoute } from "./homeRoute";
+import { agentRole, isStudentOnly, resolveHomeRoute } from "./homeRoute";
+import { showAskA4ai } from "@/components/agent/AskA4aiLauncher";
 import { HOD_ENABLED } from "@/config/features";
 
 const auth = { role: "student" as string | null };
@@ -48,6 +49,28 @@ describe("resolveHomeRoute", () => {
     expect(isStudentOnly(hod, "student")).toBe(false);
     expect(isStudentOnly(none, "teacher")).toBe(false);
     expect(isStudentOnly(null, "student")).toBe(false);
+  });
+});
+
+// The bug: a teacher or institute owner without an institute membership (primary_role 'none') had no
+// agent launcher, floating mic or agent tab.
+describe("agentRole", () => {
+  it("teacher / institute owner without an institute keep the agent", () => {
+    expect(agentRole(none, "teacher")).toBe("teacher");
+    expect(agentRole(none, "institute")).toBe("institute");
+    expect(agentRole(none, null)).toBe("teacher");
+    expect(showAskA4ai("/dashboard", agentRole(none, "teacher"))).toBe(true);
+    expect(showAskA4ai("/institute", agentRole(none, "institute"))).toBe(true);
+  });
+  it("institute staff → their institute role", () => {
+    expect(agentRole(hod, "student")).toBe("hod");
+    expect(agentRole({ primary_role: "admin", home_route: "/institute" }, "teacher")).toBe("admin");
+  });
+  it("students and unresolved access never get it", () => {
+    expect(agentRole(none, "student")).toBeNull();
+    expect(agentRole(none, " Student ")).toBeNull();
+    expect(agentRole(null, "teacher")).toBeNull();
+    expect(showAskA4ai("/dashboard", agentRole(none, "student"))).toBe(false);
   });
 });
 

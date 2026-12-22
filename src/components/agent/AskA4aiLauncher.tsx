@@ -11,6 +11,7 @@ import type { AgentLang } from "@/lib/agent/i18n/types";
 import { IconTip, iconBtn } from "./IconTip";
 import { useAccess } from "@/context/AccessProvider";
 import { useAuth } from "@/providers/AuthProvider";
+import { agentRole } from "@/lib/homeRoute";
 import { LazyFloatingMic } from "@/components/voice";
 import { useVoiceNavigation } from "@/lib/voice/useVoiceNavigation";
 import { onAgentOpenRequest, requestComposerFocus, useAgentWorkspaceOpen } from "@/lib/agent/surface";
@@ -39,7 +40,7 @@ const readWide = () => { try { return localStorage.getItem(WIDE_KEY) === "1"; } 
 
 export default function AskA4aiLauncher() {
   const { access } = useAccess();
-  const { user } = useAuth();
+  const { user, role: signupRole } = useAuth();
   const { pathname, search } = useLocation();
   const [open, setOpen] = useState(false);
   const closeSheet = useCallback(() => setOpen(false), []);
@@ -53,8 +54,8 @@ export default function AskA4aiLauncher() {
   const btn = useRef<HTMLButtonElement>(null);
   const historyBtn = useRef<HTMLButtonElement>(null);
   const workspaceOpen = useAgentWorkspaceOpen();
-  const effectiveRole = access?.primary_role || (user?.user_metadata as any)?.role || (pathname.startsWith("/institute") ? "admin" : pathname.startsWith("/hod") ? "hod" : "teacher");
-  const staffRoute = AGENT_DASHBOARD_ROUTES.test(pathname) && !!effectiveRole && !["none", "student"].includes(effectiveRole);
+  const effectiveRole = agentRole(access, signupRole);
+  const staffRoute = AGENT_DASHBOARD_ROUTES.test(pathname) && !!effectiveRole;
   const visible = !workspaceOpen && showAskA4ai(pathname, effectiveRole, search);
 
   useEffect(() => { if (!open) setHistory(false); }, [open]);

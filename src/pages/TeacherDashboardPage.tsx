@@ -7,6 +7,7 @@ import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { useSubscription } from "@/hooks/useSubscription";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
+import { agentRole } from "@/lib/homeRoute";
 import { supabase } from "@/lib/supabaseClient";
 import ProctorSectionView, { useProctorCheck } from "@/components/attendance/ProctorSectionView";
 import { downloadTestDocument } from "@/utils/testPdfExporter";
@@ -701,7 +702,7 @@ function AssignmentsWithWorksheet({ initialSubTab = 'assignments' }: { initialSu
 /* ------------------- MAIN PAGE ------------------- */
 export default function TeacherDashboardPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, role: signupRole } = useAuth();
   const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Teacher";
 
   const { isProctor } = useProctorCheck();
@@ -865,7 +866,7 @@ export default function TeacherDashboardPage() {
   const finalNavItems = getTeacherSidebarNavItems({
     isProctor,
     proctorUiEnabled: PROCTOR_UI_ENABLED,
-    hasAgentAccess: Boolean(access && access.primary_role !== "none"),
+    hasAgentAccess: agentRole(access, signupRole) !== null,
   }).map((item) => ({ ...item, label: t(item.label), Icon: NAV_ICON_BY_ID[item.id] || Icons.Grid }));
 
   return (

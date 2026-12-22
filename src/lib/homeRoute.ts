@@ -19,6 +19,19 @@ export function resolveHomeRoute(access: AccessLike, signupRole: string | null |
   return "/dashboard";
 }
 
+/**
+ * Role the a4ai Agent (launcher, floating mic, agent tab) runs as; null = hidden. Same rule as resolveHomeRoute:
+ * a teacher or institute owner without an institute membership ('none') keeps the agent; a student never gets it.
+ * null while access is still loading, so a student doesn't see the mic for a moment.
+ */
+export function agentRole(access: AccessLike, signupRole: string | null | undefined): string | null {
+  if (!access) return null;
+  if (access.primary_role !== "none") return access.primary_role;
+  const role = (signupRole || "").toLowerCase().trim();
+  if (role === "student") return null;
+  return role === "institute" ? "institute" : "teacher";
+}
+
 /** A signed-up student with no institute role: never the teacher dashboard. */
 export const isStudentOnly = (access: AccessLike, signupRole: string | null | undefined) =>
   !!access && access.primary_role === "none" && (signupRole || "").toLowerCase().trim() === "student";
