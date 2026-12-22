@@ -9,6 +9,7 @@
 
 import { effectiveMarks } from "./AiGradeBreakdown";
 import type { GradedQuestion } from "./AiGradeBreakdown";
+import { isClean } from "./reportLanguage";
 
 /** Width of `text` in px when drawn with `font` (canvas measureText in the app, a stub in tests). */
 export type Measure = (text: string, font: string) => number;
@@ -64,8 +65,13 @@ export function questionComment(q: GradedQuestion): string | null {
   if (q.not_attempted || effectiveMarks(q) >= q.max_marks) return null;
   const counted = q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false) : [];
   const points = q.has_subparts ? counted.flatMap(s => s.points || []) : q.points || [];
-  const lost = points.filter(p => p.marks_awarded < p.max_marks && p.reason?.trim()).map(p => p.reason.trim());
-  const text = (lost.length ? lost.join(" ") : q.feedback || "").trim();
+  // The model's words, written on a copy the parent reads: each reason is checked on its own (reportLanguage.ts)
+  // so one stored line with "AI" or a hedge in it costs that line, not the whole remark. The teacher's own note
+  // above is printed as they wrote it.
+  const lost = points.filter(p => p.marks_awarded < p.max_marks && p.reason?.trim() && isClean(p.reason))
+    .map(p => p.reason.trim());
+  const feedback = isClean(q.feedback) ? q.feedback || "" : "";
+  const text = (lost.length ? lost.join(" ") : feedback).trim();
   return text && text !== "See sub-part feedback" ? text : null;
 }
 
@@ -73,7 +79,7 @@ export function marksText(q: GradedQuestion, assignmentMode = false): string {
   if (q.not_attempted) return `Q${q.q_no} —`;
   const got = effectiveMarks(q);
   if (assignmentMode === true) {
-    const status = got >= q.max_marks ? "✓ Checked" : got > 0 ? "◐ Partial" : "✗ Review";
+    const status = got >= q.max_marks ? "✓ Checked" : got > 0 ? "◐ Partial" : "✗ Revise";
     return `Q${q.q_no} ${status}`;
   }
   const tick = got >= q.max_marks ? "✓ " : got === 0 ? "✗ " : "";
@@ -415,38 +421,22 @@ export function answerInkExtent(g: InkGrid, edgeRows: number, minCells = 2):
   return runs.length ? { first: runs[0].first, last: runs[runs.length - 1].last, end } : null;
 }
 
-/** One row of the summary page. */
-export interface SummaryRow { q_no: string; marks: string; max: string; sub: string | null; comment: string; review: string[] }
-
-export const REVIEW_TEXT: Record<string, string> = {
-  empty_answer: "Empty answer", illegible: "Hard to read", low_confidence: "To review", key_missing: "No answer key",
-  blank_pages: "Blank pages", bad_scan: "Bad scan",
-};
-const reviewText = (r: string) => REVIEW_TEXT[r] || r.replace(/_/g, " ");
+/** One row of the summary page. Review flags and confidence are the teacher's working: they stay in the checker
+ *  view and never reach this PDF, which is the copy a student and their parent read. */
+export interface SummaryRow { q_no: string; marks: string; max: string; sub: string | null; comment: string }
 
 export function summaryRows(questions: GradedQuestion[], assignmentMode = false): SummaryRow[] {
   const isAsg = assignmentMode === true;
   return questions.filter(q => q.counted !== false).map(q => {
     const got = effectiveMarks(q);
-    const statusStr = q.not_attempted ? "—" : got >= q.max_marks ? "Correct" : got > 0 ? "Partial" : "Review";
+    const statusStr = q.not_attempted ? "—" : got >= q.max_marks ? "Correct" : got > 0 ? "Partial" : "Revise";
     return {
       q_no: q.q_no,
       marks: isAsg ? statusStr : (q.not_attempted ? "—" : fmt(got)),
       max: isAsg ? "" : fmt(q.max_marks),
       sub: subpartLine(q, isAsg),
       comment: q.not_attempted ? "Not attempted" : questionComment(q) || (got >= q.max_marks ? "Correct" : ""),
-      review: [
-        ...(q.needs_review || q.review_reasons?.length ? (q.review_reasons?.length ? q.review_reasons : ["low_confidence"]) : []),
-        ...(q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false).flatMap(s => s.review_reasons || []) : []),
-        ...(q.legibility_issue ? ["illegible"] : []),
-      ].filter((r, i, a) => a.indexOf(r) === i).map(reviewText),
     };
   });
 }
 
-/** Review flags of the whole copy: the sheet's reasons + every question that needs a look. */
-export function reviewFlags(sheetReasons: string[] | null | undefined, rows: SummaryRow[]): string[] {
-  const out = (sheetReasons || []).map(reviewText);
-  for (const r of rows) if (r.review.length) out.push(`Q${r.q_no}: ${r.review.join(", ")}`);
-  return out.filter((r, i, a) => a.indexOf(r) === i);
-}

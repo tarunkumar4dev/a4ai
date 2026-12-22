@@ -97,7 +97,7 @@ export default function ReviewDrawer({ attempt, student, onClose, onChanged }: {
     if (!sheet || !session) return;
     setPenBusy(true);
     try {
-      const blob = await buildMarkedCopyPdf(session, sheet, { urls: {}, blind: false, audience: "teacher" });
+      const blob = await buildMarkedCopyPdf(session, sheet, { urls: {}, blind: false });
       if (penUrl) URL.revokeObjectURL(penUrl);
       setPenUrl(URL.createObjectURL(blob));
     } catch (e) {
