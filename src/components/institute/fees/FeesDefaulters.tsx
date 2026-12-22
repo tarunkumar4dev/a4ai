@@ -3,15 +3,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fmtDate, formatINR } from "@/lib/fees/format";
-import { feeKeys, fetchDefaulters, type DefaulterRow } from "@/lib/fees/feesApi";
+import { feeKeys, fetchDefaulters, type ReminderRequest } from "@/lib/fees/feesApi";
 import { EmptyState, ErrorState, Loading, OverdueDays, SortHeader, input, label, severityBorder, td, th } from "./parts";
-import type { ReminderTarget } from "./ReminderModal";
 
 type Key = "student_name" | "days_overdue" | "overdue_amount" | "total_outstanding";
 const PAGE = 50;
 
 export default function FeesDefaulters({ instituteId, onOpenStudent, onRemind }: {
-  instituteId: string; onOpenStudent: (id: string) => void; onRemind: (t: ReminderTarget[]) => void;
+  instituteId: string; onOpenStudent: (id: string) => void; onRemind: (req: ReminderRequest) => void;
 }) {
   const [minText, setMinText] = useState("1");
   const [minDays, setMinDays] = useState(1);
@@ -42,8 +41,6 @@ export default function FeesDefaulters({ instituteId, onOpenStudent, onRemind }:
       });
   }, [list.data, q, sort]);
 
-  const target = (r: DefaulterRow): ReminderTarget => ({ student_id: r.student_id, student_name: r.student_name, parent_name: r.parent_name,
-    parent_phone: r.parent_phone, amount: r.overdue_amount, days_overdue: r.days_overdue });
   const toggle = (id: string) => setPicked(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allPicked = rows.length > 0 && rows.every(r => picked.has(r.student_id));
   return (
@@ -69,9 +66,9 @@ export default function FeesDefaulters({ instituteId, onOpenStudent, onRemind }:
                 {rows.length} defaulter{rows.length === 1 ? "" : "s"} · {formatINR(rows.reduce((t, r) => t + r.overdue_amount, 0))} overdue
               </p>
               <div className="flex flex-wrap gap-2">
-                <button disabled={picked.size === 0} onClick={() => onRemind(rows.filter(r => picked.has(r.student_id)).map(target))}
+                <button disabled={picked.size === 0} onClick={() => onRemind({ studentIds: rows.filter(r => picked.has(r.student_id)).map(r => r.student_id), overdueOnly: true })}
                   className="btn-ghost px-4 py-2.5 rounded-xl text-[13px] touch-target">Remind selected{picked.size ? ` (${picked.size})` : ""}</button>
-                <button onClick={() => onRemind(rows.map(target))} className="btn-orange px-4 py-2.5 rounded-xl text-[13px] touch-target">Send reminder to all defaulters</button>
+                <button onClick={() => onRemind({ studentIds: rows.map(r => r.student_id), overdueOnly: true })} className="btn-orange px-4 py-2.5 rounded-xl text-[13px] touch-target">Send reminder to all defaulters</button>
               </div>
             </div>
             <div className="bg-white rounded-2xl card-shadow border border-slate-50 overflow-x-auto">

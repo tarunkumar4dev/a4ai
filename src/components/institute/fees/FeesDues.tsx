@@ -3,9 +3,8 @@
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fmtDate, formatINR } from "@/lib/fees/format";
-import { feeKeys, fetchDues, type DuesRow } from "@/lib/fees/feesApi";
+import { feeKeys, fetchDues, type ReminderRequest } from "@/lib/fees/feesApi";
 import { EmptyState, ErrorState, Loading, OverdueDays, SortHeader, input, label, severityBorder, td, th } from "./parts";
-import type { ReminderTarget } from "./ReminderModal";
 
 type Key = "student_name" | "outstanding" | "days_overdue" | "total_paid";
 const PAGE = 50;
@@ -16,7 +15,7 @@ interface Props {
   classId: string;
   onClass: (id: string) => void;
   onOpenStudent: (id: string) => void;
-  onRemind: (targets: ReminderTarget[]) => void;
+  onRemind: (req: ReminderRequest) => void;
 }
 
 export default function FeesDues({ instituteId, classes, classId, onClass, onOpenStudent, onRemind }: Props) {
@@ -42,8 +41,6 @@ export default function FeesDues({ instituteId, classes, classId, onClass, onOpe
   const toggle = (id: string) => setPicked(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const withDues = rows.filter(r => r.outstanding > 0);
   const allPicked = withDues.length > 0 && withDues.every(r => picked.has(r.student_id));
-  const target = (r: DuesRow): ReminderTarget => ({ student_id: r.student_id, student_name: r.student_name, parent_name: r.parent_name,
-    parent_phone: r.parent_phone, amount: r.outstanding, days_overdue: r.days_overdue });
 
   if (!classes.length) return <EmptyState text="No classes yet. Create a class first (Classes tab)." />;
 
@@ -74,7 +71,7 @@ export default function FeesDues({ instituteId, classes, classId, onClass, onOpe
               <p className="text-[12px] text-slate-500">
                 {rows.length} student{rows.length === 1 ? "" : "s"} · {formatINR(rows.reduce((t, r) => t + r.outstanding, 0))} outstanding
               </p>
-              <button disabled={pickedRows.length === 0} onClick={() => onRemind(pickedRows.map(target))}
+              <button disabled={pickedRows.length === 0} onClick={() => onRemind({ studentIds: pickedRows.map(r => r.student_id) })}
                 className="btn-orange px-4 py-2.5 rounded-xl text-[13px] touch-target">
                 Send reminder to selected{pickedRows.length ? ` (${pickedRows.length})` : ""}
               </button>

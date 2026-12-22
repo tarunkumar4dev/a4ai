@@ -30,6 +30,8 @@ class FeeDb {
   payments: Pay[] = [];
   rpcBodies: Record<string, any[]> = {};
   generateError: { code: string; message: string } | null = null;
+  remindedToday = new Set<string>();
+  senderKicks = 0;
 
   paid(id: string) { return this.payments.filter(p => !p.reversed).flatMap(p => p.allocs).filter(a => a.id === id).reduce((t, a) => t + a.amount, 0); }
   out(i: Inst) { return Math.max(0, i.net - i.waived - this.paid(i.id)); }
@@ -51,13 +53,14 @@ class FeeDb {
     return route.fulfill({ status, headers: { ...cors, "content-type": "application/json", ...extra }, body: JSON.stringify(body) });
   }
 
-  private handle(route: Route) {
+  handle(route: Route) {
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const url = new URL(req.url());
     if (url.pathname.startsWith("/auth/v1/user")) return this.json(route, user);
     if (url.pathname.startsWith("/auth/")) return this.json(route, {});
     if (url.pathname.startsWith("/storage/")) return route.fulfill({ status: 404, headers: cors, body: "" });
+    if (url.pathname.startsWith("/functions/v1/send-fee-whatsapp")) { this.senderKicks++; return this.json(route, { sent: 0, failed: 0, retried: 0 }); }
     const table = url.pathname.replace("/rest/v1/", "");
     const q = url.searchParams;
     let body: any = null;
@@ -76,8 +79,44 @@ class FeeDb {
         const list = name?.startsWith("ilike.") ? STUDENTS.filter(s => s.name.toLowerCase().includes(name.slice(6).replace(/[%*]/g, "").toLowerCase())) : STUDENTS;
         return this.json(route, list, 200, { "content-range": `0-${list.length - 1}/${list.length}` });
       }
-      case "rpc/fee_generate_for_institute":
+      case "rpc/fee_ensure_installments":
         return this.generateError ? this.json(route, this.generateError, 403) : this.json(route, 0);
+      case "rpc/fee_health":
+        return this.json(route, { jobs: [
+          { job_name: "fee_cron_generate_installments", last_success_at: "2026-12-22T19:00:00Z", last_status: "success", last_run_at: "2026-12-22T19:00:00Z", last_error: null, stale: false },
+          { job_name: "fee_cron_apply_late_fees", last_success_at: null, last_status: null, last_run_at: null, last_error: null, stale: true },
+          { job_name: "fee_cron_weekly_owner_summary", last_success_at: null, last_status: null, last_run_at: null, last_error: null, stale: true }],
+          sent_7d: 4, failed_7d: 1, queued_now: 0,
+          failed: [{ id: "m-1", kind: "reminder", student_id: "stu-2", student_name: "Student 02", parent_name: "Parent 2", phone: "9876500020", error: "template not configured", created_at: "2026-12-22T10:00:00Z", text: "Namaste" }] });
+      case "rpc/fee_reminder_preview": {
+        const want = new Set<string>(body.p_student_ids ?? []);
+        const recipients = STUDENTS.filter(s => want.has(s.id)).flatMap(s => {
+          const items = this.installments.filter(i => i.student_id === s.id && this.out(i) > 0 && (!body.p_overdue_only || this.overdue(i)));
+          if (!items.length) return [];
+          return [{ phone: s.parent_phone, parent_name: s.parent_name, students: [s.name], total: items.reduce((t, i) => t + this.out(i), 0),
+            days_overdue: this.days(items[0].due_date), status: this.remindedToday.has(s.parent_phone) ? "already_reminded_today" : "will_send",
+            items: items.map(i => ({ installment_id: i.id, student_id: s.id, student_name: s.name, fee_name: "Tuition", label: i.label, outstanding: this.out(i), days_overdue: this.days(i.due_date) })) }];
+        });
+        const send = recipients.filter(r => r.status === "will_send");
+        return this.json(route, { recipients, will_send: send.length, already_today: recipients.length - send.length, no_phone: 0, over_limit: 0,
+          total_pending: send.reduce((t, r) => t + r.total, 0), installment_ids: send.flatMap(r => r.items.map(i => i.installment_id)), daily_limit: 200, sent_today: this.remindedToday.size });
+      }
+      case "rpc/fee_reminder_send": {
+        const phones = new Set(this.installments.filter(i => body.p_installment_ids.includes(i.id)).map(i => this.student(i.student_id).parent_phone));
+        phones.forEach(ph => this.remindedToday.add(ph));
+        return this.json(route, { queued: phones.size, skipped: 0, skipped_reasons: [], message_ids: [...phones].map((_, k) => `msg-${k}`) });
+      }
+      case "rpc/fee_receipt_data":
+      case "rpc/fee_receipt_by_token": {
+        const p = table.endsWith("by_token") ? this.payments[0] : this.payments.find(x => x.id === body.p_payment_id)!;
+        if (!p) return this.json(route, { code: "P0002", message: "This receipt link has expired or is not valid" }, 404);
+        const s = this.student(p.student_id);
+        return this.json(route, { receipt_number: p.receipt, payment_date: p.date, academic_year: "2026-27", institute: { name: "MSIT", logo_url: null },
+          student: { name: s.name, roll_no: s.roll_no, class_name: "10th class" }, parent_name: s.parent_name,
+          lines: p.allocs.map(a => ({ fee_name: "Tuition", period: this.installments.find(i => i.id === a.id)!.label, amount: a.amount, balance_now: 1000 })),
+          total: p.amount, mode: p.mode, reference: null, remarks: null, received_by_name: "Owner", is_reversed: p.reversed,
+          reversal: p.reversed ? { reason: p.reason, reversed_at: "2026-12-22T10:00:00Z" } : null, generated_at: "2026-12-22T10:00:00Z" });
+      }
       case "fee_structures":
         return this.json(route, this.structures.map(s => ({ id: s.id, name: s.name, fee_type: "recurring", recurrence: "monthly", amount: s.amount,
           academic_year: s.academic_year, due_day: 10, late_fee_amount: 0, late_fee_after_days: 0, is_active: s.is_active,
@@ -207,7 +246,7 @@ test.describe("desktop", () => {
     page.on("pageerror", e => errors.push(e.message));
     await openFees(page, db);
     await expect(nav(page, "Fees")).toBeVisible();
-    expect(db.rpcBodies.fee_generate_for_institute).toEqual([{ p_institute_id: INST }]);
+    expect(db.rpcBodies.fee_ensure_installments).toEqual([{ p_institute_id: INST }]);
 
     // 1. no fee yet → create one
     await expect(page.getByText("No fee structures yet. Create your first fee structure to get started.")).toBeVisible();
@@ -252,9 +291,14 @@ test.describe("desktop", () => {
     expect(pay).toMatchObject({ p_student_id: "stu-1", p_total_amount: 3000, p_payment_mode: "upi", p_reference_number: "UPI-778",
       p_allocations: [{ fee_installment_id: "stu-1-i0", amount: 3000 }] });
     expect(pay.p_idempotency_key.length).toBeGreaterThanOrEqual(8);
-    const wa = await page.getByRole("link", { name: "Send receipt to parent (WhatsApp)" }).getAttribute("href");
+    await expect(page.getByText("The receipt goes to the parent on WhatsApp automatically.")).toBeVisible();
+    expect(db.senderKicks).toBeGreaterThan(0);
+    const wa = await page.getByRole("link", { name: "WhatsApp manually" }).getAttribute("href");
     expect(wa).toContain("wa.me/919876500010");
     expect(decodeURIComponent(wa!)).toContain("MSI-2026-000001");
+    const pdf = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download receipt (PDF)" }).click();
+    expect((await pdf).suggestedFilename()).toBe("Receipt_MSI-2026-000001.pdf");
     await page.getByRole("button", { name: "Close", exact: true }).last().click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
@@ -276,19 +320,41 @@ test.describe("desktop", () => {
     await expect(page.getByText("Receipt MSI-2026-000001 reversed")).toBeVisible();
     expect(db.rpcBodies.fee_reverse_payment[0]).toEqual({ p_payment_id: "p-1", p_reason: "Wrong student" });
     await expect(page.getByText("Wrong student")).toBeVisible();
+    expect(await page.getByRole("link", { name: "WhatsApp manually" }).getAttribute("href")).toContain("wa.me/919876500010");
+    const revPdf = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Receipt PDF" }).click();
+    expect((await revPdf).suggestedFilename()).toBe("Receipt_MSI-2026-000001.pdf");
     await page.getByRole("button", { name: "← Back" }).click();
     await expect(page.locator("table tbody tr")).toHaveCount(3);
 
     // 7. defaulters → remind all (the list is the confirmation; wa.me per parent)
     await feesNav(page, "Defaulters").click();
     await page.getByRole("button", { name: "Send reminder to all defaulters" }).click();
-    await expect(page.getByRole("heading", { name: "Remind 3 parents" })).toBeVisible();
-    const link = await page.getByRole("link", { name: "WhatsApp" }).first().getAttribute("href");
-    expect(decodeURIComponent(link!)).toMatch(/din se overdue hai/);
+    await expect(page.getByRole("heading", { name: "Send fee reminders" })).toBeVisible();
+    expect(db.rpcBodies.fee_reminder_preview.at(-1)).toMatchObject({ p_overdue_only: true });
+    expect(db.rpcBodies.fee_reminder_preview.at(-1).p_student_ids).toHaveLength(3);
+    const manualLink = await page.getByRole("link", { name: "WhatsApp manually" }).first().getAttribute("href");
+    expect(decodeURIComponent(manualLink!)).toMatch(/din se overdue hai/);
+    await page.getByTestId("fee-send-reminders").click();
+    await expect(page.getByText("3 reminders queued for WhatsApp.")).toBeVisible();
+    expect(db.rpcBodies.fee_reminder_send[0].p_triggered_by).toBe("manual");
+    expect(db.rpcBodies.fee_reminder_send[0].p_installment_ids.length).toBeGreaterThan(0);
     await page.getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    // a second send the same day: the server says they were reminded already
+    await page.getByRole("button", { name: "Send reminder to all defaulters" }).click();
+    await expect(page.getByText(/3 already got one today/)).toBeVisible();
+    await expect(page.getByTestId("fee-send-reminders")).toBeDisabled();
+    await page.getByRole("button", { name: "Cancel" }).click();
 
-    // 8. report + CSV
+    // 8. health panel on Settings
+    await feesNav(page, "Settings").click();
+    await expect(page.getByRole("heading", { name: "System health" })).toBeVisible();
+    await expect(page.getByText("Not running")).toHaveCount(2);
+    await page.getByRole("button", { name: "See which parents" }).click();
+    await expect(page.getByText("template not configured")).toBeVisible();
+
+    // 9. report + CSV
     await feesNav(page, "Reports").click();
     await expect(page.getByText("By payment mode")).toBeVisible();
     const download = page.waitForEvent("download");
@@ -296,6 +362,18 @@ test.describe("desktop", () => {
     expect((await download).suggestedFilename()).toMatch(/^MSIT_fees_\d{4}-\d{2}\.csv$/);
 
     expect(errors).toEqual([]);
+  });
+
+  test("parent opens the WhatsApp receipt link without signing in; reversed receipts say so", async ({ page }) => {
+    const db = new FeeDb();
+    db.installments.push({ id: "stu-1-i0", student_id: "stu-1", label: "November 2026", due_date: "2026-11-10", net: 4000, waived: 0 });
+    db.payments.push({ id: "p-1", receipt: "MSI-2026-000007", student_id: "stu-1", amount: 4000, date: "2026-12-01", mode: "cash", reversed: true, reason: "Cheque bounced", allocs: [{ id: "stu-1-i0", amount: 4000 }], key: "k" });
+    await page.route(`${MOCK}/**`, (route: Route) => db.handle(route));
+    await page.goto("/fee-receipt/AbCdEfGhIjKlMnOpQrStUv");
+    await expect(page.getByRole("heading", { name: "MSIT" })).toBeVisible();
+    await expect(page.getByText("MSI-2026-000007")).toBeVisible();
+    await expect(page.getByText(/This payment was reversed/)).toBeVisible();
+    await expect(page.getByText(/Cheque bounced/)).toBeVisible();
   });
 
   test("a non-admin gets the no-access message", async ({ page }) => {

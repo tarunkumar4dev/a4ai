@@ -12,8 +12,10 @@ import {
   receiptText, rupeesToPaise, type AllocationRow,
 } from "@/lib/fees/format";
 import {
-  feeKeys, feesInvalidate, fetchOutstanding, recordPayment, searchStudents, type FeeError, type RecordedPayment, type StudentHit,
+  feeKeys, feesInvalidate, fetchOutstanding, fetchReceipt, kickSender, recordPayment, searchStudents,
+  type FeeError, type RecordedPayment, type StudentHit,
 } from "@/lib/fees/feesApi";
+import { downloadReceiptPdf } from "@/lib/fees/feePdf";
 import { ErrorState, Modal, input, label, useHistoryClose } from "./parts";
 
 export interface PaymentStudent { id: string; name: string; parent_name?: string | null; parent_phone?: string | null; class_name?: string | null }
@@ -99,6 +101,7 @@ export default function RecordPaymentModal({ instituteId, instituteName, classNa
       setStep("done");
       toast.success(res.duplicate ? `Already saved — receipt ${res.receipt_number}` : `Payment saved · ${res.receipt_number}`);
       void feesInvalidate(qc, instituteId);
+      void kickSender();   // the receipt was queued at commit (migration 62)
     } catch (e) {
       setSaveError((e as FeeError).message);
     } finally {
@@ -264,17 +267,25 @@ export default function RecordPaymentModal({ instituteId, instituteName, classNa
           <div className="w-14 h-14 rounded-full bg-green-100 text-green-600 flex items-center justify-center text-2xl mx-auto mb-3" aria-hidden="true">✓</div>
           <p className="text-lg font-black text-slate-900">{result.duplicate ? "This payment was already saved" : "Payment saved"}</p>
           <p className="text-sm text-slate-500 mt-1">Receipt <b className="text-slate-800">{result.receipt_number}</b> · {formatINR(result.total_amount)}</p>
-          <div className="flex flex-col sm:flex-row gap-2 justify-center mt-5">
-            {student.parent_phone ? (
-              <a className="btn-orange px-5 py-2.5 rounded-xl text-[13px] touch-target inline-flex items-center justify-center" target="_blank" rel="noopener noreferrer"
+          <p className="text-[12px] text-slate-500 mt-3">
+            {student.parent_phone ? "The receipt goes to the parent on WhatsApp automatically." : "No parent phone saved — add it in the student's profile to send receipts."}
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2 justify-center mt-4">
+            <button className="btn-orange px-5 py-2.5 rounded-xl text-[13px] touch-target"
+              onClick={async () => { try { await downloadReceiptPdf(await fetchReceipt(result.id)); } catch (e) { toast.error((e as FeeError).message); } }}>
+              Download receipt (PDF)
+            </button>
+            {student.parent_phone && (
+              <a className="btn-ghost px-5 py-2.5 rounded-xl text-[13px] touch-target inline-flex items-center justify-center" target="_blank" rel="noopener noreferrer"
+                title="Opens WhatsApp on this device — use it if the automatic message fails"
                 href={waLink(receiptText({
                   parentName: student.parent_name, studentName: student.name, receiptNumber: result.receipt_number,
                   amount: result.total_amount, date: result.payment_date, mode: result.payment_mode, instituteName,
                   lines: result.allocations.map(a => ({ fee: a.fee_name, period: a.installment_label, amount: a.amount })),
                 }), student.parent_phone)}>
-                Send receipt to parent (WhatsApp)
+                WhatsApp manually
               </a>
-            ) : <p className="text-[12px] text-slate-500">No parent phone saved — add it in the student's profile to send receipts.</p>}
+            )}
           </div>
         </div>
       )}

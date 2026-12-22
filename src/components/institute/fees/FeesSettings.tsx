@@ -13,6 +13,7 @@ import { Badge, EmptyState, ErrorState, Loading, td, th } from "./parts";
 import FeeStructureModal from "./FeeStructureModal";
 import DiscountModal from "./DiscountModal";
 import AssignClassModal from "./AssignClassModal";
+import FeesHealth from "./FeesHealth";
 
 const REPEAT: Record<string, string> = { monthly: "Monthly", quarterly: "Quarterly", half_yearly: "Half-yearly", yearly: "Yearly" };
 
@@ -45,6 +46,7 @@ export default function FeesSettings({ instituteId, classes }: { instituteId: st
 
   return (
     <div className="space-y-6">
+      <FeesHealth instituteId={instituteId} />
       <section>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 className="text-[16px] font-bold text-slate-800">Fee structures</h3>

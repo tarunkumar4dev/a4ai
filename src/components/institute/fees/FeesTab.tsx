@@ -1,12 +1,12 @@
 // src/components/institute/fees/FeesTab.tsx — the "Fees" section of /institute (owner / admin; the RPCs check that).
 // Sub-views Overview · Dues · Defaulters · Reports · Settings; a student's ledger opens in place. The view lives in
 // the URL (fv = view, fclass = class of Dues, fstudent = open ledger), so Back and reload keep it.
-// Installments are created when their period starts (migration 60), so the first open of Fees in a session runs
-// fee_generate_for_institute once (idempotent) before anything is shown.
+// Installments are created when their period starts (migration 60) by the 00:30 cron (62); the first open of Fees in
+// a session also runs fee_ensure_installments once as a safety net (an instant no-op after a good cron run).
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { feeKeys, generateInstallments } from "@/lib/fees/feesApi";
+import { ensureInstallments, feeKeys, type ReminderRequest } from "@/lib/fees/feesApi";
 import { ErrorState, Loading } from "./parts";
 import FeesOverview from "./FeesOverview";
 import FeesDues from "./FeesDues";
@@ -15,7 +15,7 @@ import FeesReports from "./FeesReports";
 import FeesSettings from "./FeesSettings";
 import StudentLedger from "./StudentLedger";
 import RecordPaymentModal, { type PaymentStudent } from "./RecordPaymentModal";
-import ReminderModal, { type ReminderTarget } from "./ReminderModal";
+import ReminderModal from "./ReminderModal";
 
 export type FeeView = "overview" | "dues" | "defaulters" | "reports" | "settings";
 const VIEWS: { id: FeeView; label: string }[] = [
@@ -39,7 +39,7 @@ export default function FeesTab({ instituteId, instituteName, classes }: Props) 
   const ledgerOpenedHere = useRef(false);
   const top = useRef<HTMLDivElement>(null);
   const [payment, setPayment] = useState<PaymentStudent | "blank" | null>(null);
-  const [reminders, setReminders] = useState<ReminderTarget[] | null>(null);
+  const [reminders, setReminders] = useState<ReminderRequest | null>(null);
   const classNames = useMemo(() => new Map(classes.map(c => [c.id, c.name])), [classes]);
 
   const patch = (p: Record<string, string | null>, push = false) => {
@@ -57,7 +57,7 @@ export default function FeesTab({ instituteId, instituteName, classes }: Props) 
 
   const gen = useQuery({
     queryKey: feeKeys.generate(instituteId),
-    queryFn: () => generateInstallments(instituteId),
+    queryFn: () => ensureInstallments(instituteId),   // no-op once today's 00:30 cron run succeeded
     staleTime: Infinity, gcTime: Infinity, retry: 1, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
 
@@ -80,7 +80,7 @@ export default function FeesTab({ instituteId, instituteName, classes }: Props) 
       {gen.isLoading ? <Loading what="this month's fees" rows={5} />
         : gen.isError ? <ErrorState error={gen.error} onRetry={() => gen.refetch()} />
         : studentId ? (
-          <StudentLedger instituteId={instituteId} studentId={studentId} onBack={closeStudent}
+          <StudentLedger instituteId={instituteId} instituteName={instituteName} studentId={studentId} onBack={closeStudent}
             onRecordPayment={s => setPayment(s)} onRemind={setReminders} />
         ) : view === "overview" ? (
           <FeesOverview instituteId={instituteId} onNav={go} onRecordPayment={() => setPayment("blank")}
@@ -100,7 +100,7 @@ export default function FeesTab({ instituteId, instituteName, classes }: Props) 
         <RecordPaymentModal instituteId={instituteId} instituteName={instituteName} classNames={classNames}
           student={payment === "blank" ? null : payment} onClose={() => setPayment(null)} />
       )}
-      {reminders && <ReminderModal targets={reminders} instituteName={instituteName} onClose={() => setReminders(null)} />}
+      {reminders && <ReminderModal instituteId={instituteId} instituteName={instituteName} request={reminders} onClose={() => setReminders(null)} />}
     </div>
   );
 }

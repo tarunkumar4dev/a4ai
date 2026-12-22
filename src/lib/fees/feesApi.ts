@@ -40,6 +40,8 @@ export const feeKeys = {
   discounts: (inst: string) => ["institute", inst, "fees", "discounts"] as const,
   monthPayments: (inst: string, month: number, year: number) => ["institute", inst, "fees", "monthPayments", year, month] as const,
   outstanding: (inst: string, studentId: string) => ["institute", inst, "fees", "outstanding", studentId] as const,
+  reminderPreview: (inst: string, req: unknown) => ["institute", inst, "fees", "reminderPreview", JSON.stringify(req)] as const,
+  health: (inst: string) => ["institute", inst, "fees", "health"] as const,
 };
 
 /** After any money change: every fee screen refetches (generation is not re-run). */
@@ -254,3 +256,52 @@ export const previewClassAssign = (structureId: string, classId: string) =>
 export const assignClass = (structureId: string, classId: string, from: string | null, discountId: string | null) =>
   rpc<{ assigned: number; installments_created: number; already_count: number }>("fee_assign_class", {
     p_structure_id: structureId, p_department_id: classId, p_effective_from: from, p_discount_id: discountId });
+
+/* ─────────────── S4: reminders through the outbox, receipts, health (migration 62) ─────────────── */
+export const ensureInstallments = (inst: string) => rpc<number>("fee_ensure_installments", { p_institute_id: inst });
+
+export type RecipientStatus = "will_send" | "already_reminded_today" | "no_parent_phone" | "institute_daily_limit";
+export interface ReminderRecipient {
+  phone: string | null; parent_name: string | null; students: string[]; total: number; days_overdue: number; status: RecipientStatus;
+  items: { installment_id: string; student_id: string; student_name: string; fee_name: string; label: string; outstanding: number; days_overdue: number }[];
+}
+export interface ReminderPreview {
+  recipients: ReminderRecipient[]; will_send: number; already_today: number; no_phone: number; over_limit?: number;
+  total_pending: number; installment_ids: string[]; daily_limit: number; sent_today: number;
+}
+export interface ReminderRequest { studentIds?: string[]; installmentIds?: string[]; overdueOnly?: boolean }
+export const previewReminders = (r: ReminderRequest) => rpc<ReminderPreview>("fee_reminder_preview", {
+  p_student_ids: r.studentIds?.length ? r.studentIds : null, p_installment_ids: r.installmentIds?.length ? r.installmentIds : null,
+  p_overdue_only: !!r.overdueOnly,
+});
+export interface ReminderSendResult {
+  queued: number; skipped: number; message_ids: string[];
+  skipped_reasons: { student_id: string; student_name: string; installment_id?: string; reason: string }[];
+}
+export const sendReminders = (installmentIds: string[], triggeredBy: "manual" | "agent_command" = "manual") =>
+  rpc<ReminderSendResult>("fee_reminder_send", { p_installment_ids: installmentIds, p_triggered_by: triggeredBy });
+
+/** Wake the WhatsApp sender now (it also runs every minute and right after each commit). Never throws. */
+export async function kickSender(): Promise<void> {
+  try { await supabase.functions.invoke("send-fee-whatsapp", { body: {} }); } catch { /* the cron picks it up */ }
+}
+
+export interface ReceiptData {
+  receipt_number: string; payment_date: string; academic_year: string;
+  institute: { name: string; logo_url: string | null };
+  student: { name: string; roll_no: string | null; class_name: string | null };
+  parent_name: string | null;
+  lines: { fee_name: string; period: string; amount: number; balance_now: number }[];
+  total: number; mode: string; reference: string | null; remarks: string | null; received_by_name: string;
+  is_reversed: boolean; reversal: { reason: string; reversed_at: string } | null; generated_at: string;
+}
+export const fetchReceipt = (paymentId: string) => rpc<ReceiptData>("fee_receipt_data", { p_payment_id: paymentId });
+export const receiptLink = (paymentId: string) => rpc<string>("fee_receipt_link", { p_payment_id: paymentId });
+export const fetchReceiptByToken = (token: string) => rpc<ReceiptData>("fee_receipt_by_token", { p_token: token });
+
+export interface FeeHealth {
+  jobs: { job_name: string; last_success_at: string | null; last_status: string | null; last_run_at: string | null; last_error: string | null; stale: boolean }[];
+  sent_7d: number; failed_7d: number; queued_now: number;
+  failed: { id: string; kind: string; student_id: string | null; student_name: string | null; parent_name: string | null; phone: string; error: string | null; created_at: string; text: string | null }[];
+}
+export const fetchHealth = (inst: string) => rpc<FeeHealth>("fee_health", { p_institute_id: inst });

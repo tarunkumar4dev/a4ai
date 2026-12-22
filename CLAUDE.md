@@ -799,7 +799,28 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - Known after S3: teachers have no record-payment UI yet (RPC allows it). No "Download statement". The 4 stale
   institute-dashboard e2e tests and 6 vitest failures (MathText, practiceApi.source, dashboardLanguage on
   regenerateQuestion.ts, leaderboardRanks) fail on main too.
-- Next: S4 receipts
+- [x] Fee S4 (22 Dec, same branch, NOT applied): `62_fee_notifications.sql` (+ rollback) + edge function
+  `supabase/functions/send-fee-whatsapp` (Meta Cloud API — same provider / secrets as send-whatsapp-otp; attendance
+  notices are wa.me only, there was no automated parent sender to reuse). Outbox `fee_messages` (1 row = 1 WhatsApp;
+  dedup_key unique; queued → sending → sent/delivered/failed/cancelled; 2 retries after 1 min / 5 min). fee_reminders
+  (60) + message_id + payment_id, triggered_by also 'receipt'. fee_reminder_preview / fee_reminder_send: one message
+  per parent phone per day (siblings in ONE message), dedup {installment}:{IST day}:{trigger}, ≤ 200 reminder
+  messages / institute / day, skips reported (never fails the call). Receipts: deferred constraint trigger on
+  fee_payments queues one per payment at COMMIT (never blocks the payment); reversal cancels an unsent receipt or
+  queues a "reversed" note. fee_receipt_data / fee_receipt_link / fee_receipt_by_token (anon, 180-day token) +
+  /fee-receipt/:token page + jsPDF receipt (`src/lib/fees/feePdf.ts`, "Rs." — no ₹ glyph in PDF fonts; reversed =
+  watermark + red banner). Cron (pg_cron, only if enabled — like 18): fee_cron_generate_installments 00:30 IST,
+  fee_cron_apply_late_fees 08:00, fee_cron_weekly_owner_summary Mon 09:00 (owner phone = auth.users.phone),
+  fee_cron_dispatch every minute; runs logged in fee_job_runs. fee_ensure_installments (Fees screen safety net: no-op
+  after today's good run) · fee_health → Settings "System health" panel. Wake-up: pg_net kick after commit (vault
+  fee_whatsapp_url + fee_whatsapp_secret), minute cron, app → functions.invoke. Tests: 62 test ALL PASS, deno
+  logic_test 4, vitest feePdf, e2e fees 5.
+- [ ] Before WhatsApp works: approved Meta utility templates (blocked on Meta, see Step 7 note) named in
+  FEE_WA_TEMPLATE_REMINDER / _RECEIPT / _REVERSAL / _WEEKLY_SUMMARY; FEE_DISPATCH_SECRET; deploy the function; vault
+  secrets; pg_cron + pg_net. Until then every message fails "not configured" (visible in health) → "WhatsApp manually".
+- Known after S4: institutes has no contact / address column → receipts show name only. 'delivered' needs the
+  backend Meta webhook to call fee_message_status (backend branch).
+- Next: S5 agent commands
   (jsPDF) + reminders (wa.me, fee_reminders dedup) → S5 cron (pg_cron on live unconfirmed; late fee + installments +
   weekly summary) → S6 agent commands in RAG-BACKEND (agent not deployed; write tools disabled in live mode).
 - Known after S1: agent_ro has no fee read access yet (S6). Students with any payment can't be deleted (FK restrict —

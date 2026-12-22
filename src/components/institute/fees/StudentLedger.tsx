@@ -1,29 +1,39 @@
 // src/components/institute/fees/StudentLedger.tsx — one student's fee history (fee_student_ledger): totals, every fee
 // with its installments, payments (reversed ones struck through with the reason), waivers. Actions: record a
-// payment, WhatsApp reminder, reverse a payment / waive an installment (owner / admin — the RPCs check that).
+// payment, WhatsApp reminder (server outbox) + a manual WhatsApp fallback, receipt PDFs, the message log, reverse a
+// payment / waive an installment (owner / admin — the RPCs check that).
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/pages/institute/instituteToast";
-import { fmtDate, formatINR, paiseToRupees, toPaise } from "@/lib/fees/format";
-import { feeKeys, feesInvalidate, fetchLedger, reversePayment, waiveInstallment, type LedgerInstallment, type LedgerPayment } from "@/lib/fees/feesApi";
+import { waLink } from "@/lib/whatsapp";
+import { fmtDate, formatINR, paiseToRupees, reminderText, toPaise } from "@/lib/fees/format";
+import { downloadReceiptPdf } from "@/lib/fees/feePdf";
+import { feeKeys, feesInvalidate, fetchLedger, fetchReceipt, reversePayment, waiveInstallment, type FeeError, type LedgerInstallment, type LedgerPayment, type ReminderRequest } from "@/lib/fees/feesApi";
 import { Badge, ErrorState, InstallmentBadges, Loading, ModeBadge, StatCard, td, th } from "./parts";
 import PromptModal from "./PromptModal";
 import type { PaymentStudent } from "./RecordPaymentModal";
-import type { ReminderTarget } from "./ReminderModal";
 
 interface Props {
   instituteId: string;
+  instituteName: string;
   studentId: string;
   onBack: () => void;
   onRecordPayment: (s: PaymentStudent) => void;
-  onRemind: (t: ReminderTarget[]) => void;
+  onRemind: (req: ReminderRequest) => void;
 }
 
-export default function StudentLedger({ instituteId, studentId, onBack, onRecordPayment, onRemind }: Props) {
+export default function StudentLedger({ instituteId, instituteName, studentId, onBack, onRecordPayment, onRemind }: Props) {
   const qc = useQueryClient();
   const ledger = useQuery({ queryKey: feeKeys.ledger(instituteId, studentId), queryFn: () => fetchLedger(studentId) });
   const [reverse, setReverse] = useState<LedgerPayment | null>(null);
   const [waive, setWaive] = useState<LedgerInstallment | null>(null);
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const receiptPdf = async (paymentId: string) => {
+    setPdfBusy(paymentId);
+    try { await downloadReceiptPdf(await fetchReceipt(paymentId)); }
+    catch (e) { toast.error((e as FeeError).message || "Couldn't make the receipt PDF"); }
+    finally { setPdfBusy(null); }
+  };
 
   const back = (
     <button onClick={onBack} className="text-[13px] font-bold text-slate-500 hover:text-[#FF7043] min-h-[44px] pr-3">← Back</button>
@@ -50,9 +60,14 @@ export default function StudentLedger({ instituteId, studentId, onBack, onRecord
           <div className="flex flex-wrap gap-2">
             <button onClick={() => onRecordPayment(paymentStudent)} className="btn-orange px-4 py-2.5 rounded-xl text-[13px] touch-target">Record payment</button>
             <button disabled={L.summary.outstanding <= 0}
-              onClick={() => onRemind([{ student_id: st.id, student_name: st.name, parent_name: st.parent_name, parent_phone: st.parent_phone,
-                amount: L.summary.outstanding, days_overdue: oldestOverdue }])}
+              onClick={() => onRemind({ studentIds: [st.id] })}
               className="btn-ghost px-4 py-2.5 rounded-xl text-[13px] touch-target">Send reminder</button>
+            {st.parent_phone && L.summary.outstanding > 0 && (
+              <a href={waLink(reminderText({ parentName: st.parent_name, studentName: st.name, amount: L.summary.outstanding,
+                  daysOverdue: oldestOverdue, instituteName }), st.parent_phone)}
+                target="_blank" rel="noopener noreferrer" title="Opens WhatsApp on this device — not sent or logged by a4ai"
+                className="btn-ghost px-4 py-2.5 rounded-xl text-[13px] touch-target inline-flex items-center">WhatsApp manually</a>
+            )}
           </div>
         </div>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5">
@@ -123,7 +138,11 @@ export default function StudentLedger({ instituteId, studentId, onBack, onRecord
                     <td className={td}>{fmtDate(p.date)}</td>
                     <td className={`${td} text-right stat-number font-bold ${p.is_reversed ? "line-through text-slate-400" : ""}`}>{formatINR(p.amount)}</td>
                     <td className={td}><ModeBadge mode={p.mode} />{p.reference && <span className="block text-[10px] text-slate-400">{p.reference}</span>}</td>
-                    <td className={td}>{p.receipt_number}</td>
+                    <td className={td}>{p.receipt_number}
+                      <button onClick={() => receiptPdf(p.id)} disabled={pdfBusy === p.id} className="block text-[11px] font-bold text-[#FF7043] hover:underline min-h-[28px]">
+                        {pdfBusy === p.id ? "Making PDF…" : "Receipt PDF"}
+                      </button>
+                    </td>
                     <td className={`${td} whitespace-normal min-w-[160px]`}>
                       {p.allocations.map((x, k) => <span key={k} className="block text-[12px]">{x.fee_name === x.period ? x.fee_name : `${x.fee_name} — ${x.period}`}: {formatINR(x.amount)}</span>)}
                     </td>
@@ -151,6 +170,22 @@ export default function StudentLedger({ instituteId, studentId, onBack, onRecord
               <li key={k}>{fmtDate(w.waived_at.slice(0, 10))} · {w.period} · <b>{formatINR(w.amount)}</b> by {w.waived_by_name}{w.reason ? ` — ${w.reason}` : ""}</li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {L.reminders.length > 0 && (
+        <section className="bg-white rounded-2xl card-shadow border border-slate-50 p-4 sm:p-6">
+          <h3 className="text-[15px] font-bold text-slate-800 mb-3">WhatsApp messages</h3>
+          <ul className="space-y-1.5 text-[13px] text-slate-600">
+            {L.reminders.slice(0, 30).map((m, k) => (
+              <li key={k} className="flex flex-wrap items-center gap-2">
+                <span>{m.triggered_by === "receipt" ? "Receipt" : "Reminder"}{m.triggered_by === "agent_command" ? " (agent)" : ""}</span>
+                <Badge text={m.status} cls={m.status === "failed" ? "bg-red-100 text-red-600" : m.status === "queued" ? "bg-slate-100 text-slate-500" : "bg-green-100 text-green-700"} />
+                <span className="text-slate-400">{m.sent_at ? fmtDate(m.sent_at.slice(0, 10)) : "not sent yet"}</span>
+              </li>
+            ))}
+          </ul>
+          {L.reminders.some(m => m.status === "failed") && <p className="text-[12px] text-slate-500 mt-2">A message failed — use "WhatsApp manually" above to reach the parent.</p>}
         </section>
       )}
 
