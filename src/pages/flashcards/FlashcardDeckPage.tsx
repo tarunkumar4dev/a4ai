@@ -24,30 +24,54 @@ const TYPE_LABEL: Record<string, string> = {
 
 function CardFace({ card, flipped, onFlip }: { card: Card; flipped: boolean; onFlip: () => void }) {
   return (
-    <button type="button" onClick={onFlip} aria-label={flipped ? "Show the question" : "Show the answer"}
-      className={cn("block w-full rounded-xl border p-5 text-left sm:p-7", flipped ? "border-[#BFD3F2] bg-[#F5F9FF]" : "border-[#E5E7EB] bg-white hover:border-[#CBD0D7]", FOCUS_RING)}>
+    <button
+      type="button"
+      onClick={onFlip}
+      aria-label={flipped ? "Show the question" : "Show the answer"}
+      className={cn(
+        "group relative block w-full overflow-hidden rounded-2xl border p-6 text-left transition-all duration-200 sm:p-8",
+        flipped
+          ? "border-[#047857]/30 bg-[#F7FBF9] shadow-[0_10px_28px_rgba(4,120,87,0.08)]"
+          : "border-[#E5E7EB] bg-white shadow-[0_10px_28px_rgba(17,17,17,0.05)] hover:border-[#111111]/25",
+        FOCUS_RING,
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-x-0 top-0 h-1",
+          flipped ? "bg-[#047857]" : "bg-[#111111]",
+        )}
+      />
       <div className="flex items-center gap-2">
-        <span className={cn("inline-flex h-6 items-center rounded-md px-2 text-[11.5px] font-semibold", flipped ? "bg-[#246BCE] text-white" : "bg-[#14243A] text-white")}>
-          {flipped ? "Answer" : "Question"}
+        <span
+          className={cn(
+            "inline-flex h-6 items-center rounded-md px-2.5 text-[11px] font-bold uppercase tracking-[0.06em]",
+            flipped ? "bg-[#E8F6F1] text-[#047857]" : "bg-[#111111] text-white",
+          )}
+        >
+          {flipped ? "Answer" : "Recall Prompt"}
         </span>
-        <span className="inline-flex h-6 items-center rounded-md bg-[#F1F2F4] px-2 text-[11.5px] font-semibold text-[#14243A]">{TYPE_LABEL[card.type] ?? card.type}</span>
-        <span className="ml-auto text-[12px] text-[#5D6570]">{flipped ? "Tap to see the question" : "Tap to flip"}</span>
+        <span className="inline-flex h-6 items-center rounded-md bg-[#F7F8FA] px-2 text-[11.5px] font-semibold text-[#5D6570] border border-[#E5E7EB]">
+          {TYPE_LABEL[card.type] ?? card.type}
+        </span>
+        <span className="ml-auto text-[12px] font-medium text-[#5D6570]">{flipped ? "Tap for prompt" : "Tap to reveal"}</span>
       </div>
-      <div className="flex min-h-[200px] flex-col justify-center py-5">
+      <div className="flex min-h-[210px] flex-col justify-center py-6">
         {!flipped ? (
           <>
-            {card.title && <p className="mb-2 text-[13px] font-semibold text-[#5D6570]">{card.title}</p>}
-            <div className="break-words text-[19px] font-semibold leading-[1.55] text-[#1B1B1B] [overflow-wrap:anywhere] sm:text-[21px]"><MathText text={card.front} /></div>
+            {card.title && <p className="mb-2 text-[12.5px] font-semibold uppercase tracking-[0.04em] text-[#D93F4D]">{card.title}</p>}
+            <div className="break-words font-halenoir text-[20px] font-bold leading-[1.55] text-[#1B1B1B] [overflow-wrap:anywhere] sm:text-[22px]"><MathText text={card.front} /></div>
           </>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             <div className="whitespace-pre-line break-words text-[16px] leading-[1.7] text-[#1B1B1B] [overflow-wrap:anywhere]"><MathText text={card.back} /></div>
             {card.formula && (
-              <p className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 font-mono text-[14px] text-[#14243A] [overflow-wrap:anywhere]">
+              <p className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-2.5 font-mono text-[14px] text-[#111111] [overflow-wrap:anywhere]">
                 <MathText text={card.formula} />{card.units ? <span className="ml-2 font-sans text-[12.5px] text-[#5D6570]">({card.units})</span> : null}
               </p>
             )}
-            {card.note && <p className="text-[13.5px] text-[#5D6570]"><b className="text-[#1B1B1B]">Note:</b> <MathText text={card.note} /></p>}
+            {card.note && <p className="rounded-lg bg-[#FFF7E0] px-3 py-2 text-[13px] text-[#B45309]"><b className="text-[#7A3E00]">Note:</b> <MathText text={card.note} /></p>}
             {card.examples && <p className="text-[13.5px] text-[#5D6570]"><b className="text-[#1B1B1B]">Example:</b> <MathText text={card.examples} /></p>}
           </div>
         )}
@@ -204,7 +228,7 @@ export default function FlashcardDeckPage() {
               return (
                 <li key={d.index}>
                   <Link to={deckHref({ cls, subject: d.subject, index: d.index })} aria-current={d.index === deck.index ? "page" : undefined}
-                    className={cn("flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px]", d.index === deck.index ? "bg-[#EAF1FB] font-semibold text-[#1D4F99]" : "text-[#1B1B1B] hover:bg-[#F5F6F8]", FOCUS_RING)}>
+                    className={cn("flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px]", d.index === deck.index ? "bg-[#FFF1EC] font-semibold text-[#D93F4D]" : "text-[#1B1B1B] hover:bg-[#F7F8FA]", FOCUS_RING)}>
                     <span className="w-5 shrink-0 text-right text-[12px] tabular-nums text-[#5D6570]">{d.number}</span>
                     <span className="min-w-0 flex-1 truncate">{d.name}</span>
                     <span className="shrink-0 text-[11.5px] tabular-nums text-[#5D6570]">{s.known}/{s.total}</span>
@@ -241,8 +265,8 @@ export default function FlashcardDeckPage() {
         <h1 className="font-halenoir text-[22px] font-extrabold leading-tight md:text-[26px]">{deck.name}</h1>
         <p className="text-[13px] tabular-nums text-[#5D6570]">{onlyLearning ? "Reviewing still-learning cards" : `${stats!.known} of ${stats!.total} known`}</p>
       </div>
-      <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#EEF0F3]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={`${pct}% of this deck known`}>
-        <div className="h-full rounded-full bg-[#246BCE]" style={{ width: `${pct}%` }} />
+      <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#F1F3F5]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={`${pct}% of this deck known`}>
+        <div className="h-full rounded-full bg-[#047857]" style={{ width: `${pct}%` }} />
       </div>
 
       <div className="mt-5">

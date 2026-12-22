@@ -43,7 +43,7 @@ export default function FlashcardProgress({
             stroke="currentColor"
             strokeWidth="8"
             strokeLinecap="round"
-            className="text-blue-500"
+            className="text-[#047857]"
             initial={{ strokeDasharray: circumference, strokeDashoffset: circumference }}
             animate={{ strokeDashoffset: offset }}
             transition={{ duration: 0.5, ease: "easeOut" }}
@@ -76,7 +76,7 @@ export default function FlashcardProgress({
         </div>
         <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
           <motion.div
-            className="h-full bg-gradient-to-r from-blue-500 to-blue-600"
+            className="h-full bg-[#047857]"
             initial={{ width: 0 }}
             animate={{ width: `${progress}%` }}
             transition={{ duration: 0.5 }}

@@ -74,7 +74,7 @@ export default function FlashcardsHome() {
 
   return (
     <StudentLayout title="Flashcards" sidebar={sidebar}>
-      <HeroBanner tone="blue" labelledBy="fc-hero"
+      <HeroBanner tone="navy" labelledBy="fc-hero"
         aside={(
           <div className="flex flex-wrap gap-2">
             {last && (
@@ -103,7 +103,7 @@ export default function FlashcardsHome() {
       </div>
 
       <section id="fc-subjects" aria-labelledby="fc-subjects-title" className="mt-7 scroll-mt-20">
-        <SectionHeader id="fc-subjects-title" title={`Class ${cls} subjects`} count={subjects.length} dot="#246BCE" />
+        <SectionHeader id="fc-subjects-title" title={`Class ${cls} subjects`} count={subjects.length} dot="#D93F4D" />
         <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {subjects.map((sub) => {
             const t = subjectTotals(cls, sub);
@@ -140,7 +140,7 @@ export default function FlashcardsHome() {
                 <li key={d.index} className="list-none">
                   <article className="flex h-full flex-col rounded-xl border border-[#E5E7EB] bg-white p-4 hover:border-[#CBD0D7]">
                     <div className="flex items-start gap-3">
-                      <span className="grid h-9 min-w-[36px] place-items-center rounded-lg bg-[#EAF1FB] px-2 font-halenoir text-[13px] font-extrabold tabular-nums text-[#1D4F99]">{d.number}</span>
+                      <span className="grid h-9 min-w-[36px] place-items-center rounded-lg bg-[#FFF1EC] px-2 font-halenoir text-[13px] font-extrabold tabular-nums text-[#D93F4D]">{d.number}</span>
                       <div className="min-w-0 flex-1">
                         <h3 className="line-clamp-2 font-halenoir text-[15px] font-bold leading-snug text-[#1B1B1B]" title={d.name}>{d.name}</h3>
                         <p className="mt-0.5 text-[12.5px] tabular-nums text-[#5D6570]">{st.total} card{st.total === 1 ? "" : "s"}</p>
@@ -151,9 +151,9 @@ export default function FlashcardsHome() {
                         <span>{started ? `${st.known} known · ${st.learning} learning` : "Not started"}</span>
                         <span className="tabular-nums">{pct}%</span>
                       </div>
-                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#EEF0F3]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#F1F3F5]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
                         aria-label={`${d.name}: ${pct}% known on this device`}>
-                        <div className="h-full rounded-full bg-[#246BCE]" style={{ width: `${pct}%` }} />
+                        <div className="h-full rounded-full bg-[#047857]" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                     <div className="mt-3 flex justify-end gap-2">

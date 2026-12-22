@@ -24,6 +24,8 @@ import { BadgeShowcase, BadgeTierPill } from "@/components/student/AchievementBa
 import { DashboardLeaderboardCard } from "@/components/student/DashboardLeaderboard";
 import { HeroBanner, EYEBROW, ON_DARK_BTN } from "@/components/student/Banner";
 import { GoldCoin } from "@/components/student/GoldCoin";
+import { UserAvatar } from "@/components/UserAvatar";
+import { ActivityHeatmap } from "@/components/student/ActivityHeatmap";
 import { StreakCard } from "@/components/student/StreakCard";
 import { EmptyState, SectionHeader, SideCard, StatTile, StudentLayout, useStudentShell } from "@/components/student/Parts";
 import { SubjectTile } from "@/components/student/subjectStyle";
@@ -74,7 +76,7 @@ function PlanItem({ done, title, detail, action }: { done: boolean; title: strin
 
 export default function StudentDashboardPage() {
   const qc = useQueryClient();
-  const { uid, firstName, name, email } = useStudentShell();
+  const { uid, firstName, name, email, avatarUrl } = useStudentShell();
   const [lang, setLang] = useState<Lang>("en");
   const t = T[lang];
   const { balance, earned, coinSummary, transactions } = useCoins();
@@ -170,9 +172,7 @@ export default function StudentDashboardPage() {
     <>
       <SideCard title="Your profile" icon={<UserRound size={16} aria-hidden />} labelledBy="profile-title">
         <div className="flex items-center gap-3">
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#14243A] font-halenoir text-[16px] font-extrabold text-white">
-            {(name[0] || email?.[0] || "?").toUpperCase()}
-          </span>
+          <UserAvatar src={avatarUrl} name={profile.data?.full_name || name} email={email} className="h-11 w-11 text-[16px]" />
           <div className="min-w-0">
             <p className="truncate text-[14px] font-semibold text-[#1B1B1B]">{profile.data?.full_name || name || "Student"}</p>
             {email && <p className="truncate text-[12px] text-[#5D6570]">{email}</p>}
@@ -232,6 +232,8 @@ export default function StudentDashboardPage() {
       <SideCard title="More tools" labelledBy="tools-title">
         <ul className="grid gap-1">
           {[
+            { to: "/revisit", label: "Revisit saved questions", Icon: ListChecks },
+            { to: "/progress", label: "Full progress & heatmap", Icon: Target },
             { to: "/leaderboard", label: "Student leaderboard", Icon: Trophy },
             { to: "/notes", label: "My notes", Icon: BookOpen },
             { to: "/dashboard/flashcards", label: "Flashcards", Icon: Layers },
@@ -291,7 +293,14 @@ export default function StudentDashboardPage() {
           id="streak-badges-title"
           title="Daily Streak & Milestone Badges"
           dot="#EA580C"
-          action={<Link to="/rewards" className={cn("inline-flex h-9 items-center gap-1 text-[13px] font-semibold text-[#A92532] hover:underline", FOCUS_RING)}>Full calendar &amp; badges <ArrowRight size={14} aria-hidden /></Link>}
+          action={<Link to="/progress" className={cn("inline-flex h-9 items-center gap-1 text-[13px] font-semibold text-[#D93F4D] hover:underline", FOCUS_RING)}>Full 365-day progress <ArrowRight size={14} aria-hidden /></Link>}
+        />
+        <ActivityHeatmap
+          data={effectiveStreakData}
+          days={365}
+          attemptedTotal={sv?.attemptedTotal ?? null}
+          correctTotal={sv?.correctTotal ?? null}
+          accuracy={sv?.accuracy ?? null}
         />
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
           <StreakCard
@@ -455,7 +464,7 @@ export default function StudentDashboardPage() {
           )}
         </section>
       </div>
-      <StaticSarthi variant="student" />
+      <StaticSarthi variant="student" aboveBottomNav />
     </StudentLayout>
   );
 }

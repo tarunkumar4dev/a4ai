@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowLeft, Bookmark, BookmarkCheck, BookmarkPlus, CheckCircle2, ChevronLeft, ChevronRight, Eye, Flag, ImageOff, Info, PartyPopper, RotateCcw, SkipForward,
+  ArrowLeft, Bookmark, BookmarkCheck, BookmarkPlus, CheckCircle2, ChevronLeft, ChevronRight, Clock, Eye, Flag, ImageOff, Info, PartyPopper, RotateCcw, Shield, SkipForward,
 } from "lucide-react";
 import MathText from "@/components/MathText";
 import { useCoins } from "@/context/CoinContext";
@@ -37,6 +37,108 @@ const makeKey = () =>
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const IDEM_STORAGE_PREFIX = "a4ai.practice.idem:";
+const DRAFT_STORAGE_PREFIX = "a4ai.practice.draft:";
+const MAX_TEXT_ANSWER_LEN = 4000;
+const MATH_SYMBOLS = ["π", "√", "²", "³", "°", "÷", "×", "±", "≤", "≥", "θ", "≈", "fraction"] as const;
+
+function readSavedDraft(sessionId: string | null, questionId: string): string {
+  if (!sessionId) return "";
+  try {
+    return sessionStorage.getItem(`${DRAFT_STORAGE_PREFIX}${sessionId}:${questionId}`) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeSavedDraft(sessionId: string | null, questionId: string, value: string): void {
+  if (!sessionId) return;
+  try {
+    const k = `${DRAFT_STORAGE_PREFIX}${sessionId}:${questionId}`;
+    if (value) sessionStorage.setItem(k, value.slice(0, MAX_TEXT_ANSWER_LEN));
+    else sessionStorage.removeItem(k);
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+function getOrCreateIdemKey(sessionId: string, questionId: string): string {
+  const storageKey = `${IDEM_STORAGE_PREFIX}${sessionId}:${questionId}`;
+  try {
+    const existing = sessionStorage.getItem(storageKey);
+    if (existing && existing.length >= 8) return existing;
+    const fresh = makeKey();
+    sessionStorage.setItem(storageKey, fresh);
+    return fresh;
+  } catch {
+    return makeKey();
+  }
+}
+
+function shortWatermarkRef(uid: string | null, sessionId: string | null): string {
+  const u = (uid || "guest").replace(/-/g, "").slice(-6).toUpperCase();
+  const s = (sessionId || "local").replace(/-/g, "").slice(0, 6).toUpperCase();
+  return `a4ai · ${u} · ${s}`;
+}
+
+function QuestionTimerBadge({
+  deadlineIso,
+  serverNowIso,
+  stopped,
+}: {
+  deadlineIso: string | null | undefined;
+  serverNowIso: string | null | undefined;
+  stopped: boolean;
+}) {
+  const skewMs = useMemo(() => {
+    if (!serverNowIso) return 0;
+    const s = Date.parse(serverNowIso);
+    return Number.isFinite(s) ? s - Date.now() : 0;
+  }, [serverNowIso]);
+
+  const [remainingSec, setRemainingSec] = useState<number | null>(() => {
+    if (!deadlineIso) return null;
+    const d = Date.parse(deadlineIso);
+    return Number.isFinite(d) ? Math.max(0, Math.ceil((d - (Date.now() + skewMs)) / 1000)) : null;
+  });
+
+  useEffect(() => {
+    if (!deadlineIso || stopped) return;
+    const deadlineMs = Date.parse(deadlineIso);
+    if (!Number.isFinite(deadlineMs)) return;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((deadlineMs - (Date.now() + skewMs)) / 1000));
+      setRemainingSec(left);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [deadlineIso, skewMs, stopped]);
+
+  if (!deadlineIso || remainingSec === null) return null;
+  const mins = Math.floor(remainingSec / 60);
+  const secs = String(remainingSec % 60).padStart(2, "0");
+  const expired = remainingSec <= 0;
+  const urgent = remainingSec > 0 && remainingSec <= 15;
+  return (
+    <span
+      role="timer"
+      aria-live={urgent || expired ? "polite" : "off"}
+      data-testid="practice-question-timer"
+      className={cn(
+        "inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-bold tabular-nums",
+        expired
+          ? "border-[#F1C4C9] bg-[#FBEBED] text-[#A92532]"
+          : urgent
+            ? "border-[#FCD34D] bg-[#FFF7E0] text-[#B45309]"
+            : "border-[#E5E7EB] bg-[#F7F8FA] text-[#1B1B1B]",
+      )}
+    >
+      <Clock size={12} aria-hidden />
+      {expired ? "Time up · 0 coins" : `${mins}:${secs}`}
+    </span>
+  );
+}
 
 const arraysEqual = (a: number[], b: number[]) =>
   a.length === b.length && a.every((v, i) => v === b[i]);
@@ -106,6 +208,8 @@ interface QuestionCardProps {
   setLen: number;
   uid: string | null;
   sessionId: string | null;
+  onEnsureSession?: () => Promise<string | null>;
+  serverNow?: string | null;
   mark: Mark | null;
   outcome: QuestionOutcome | null;
   bookmarked: boolean;
@@ -118,7 +222,7 @@ interface QuestionCardProps {
 }
 
 function QuestionCard({
-  q, index, setLen, uid, sessionId, mark, outcome, bookmarked, bookmarkBusy,
+  q, index, setLen, uid, sessionId, onEnsureSession, serverNow, mark, outcome, bookmarked, bookmarkBusy,
   onToggleBookmark, onOutcome, onSkip, onMark, onClearMark,
 }: QuestionCardProps) {
   const { applyCoinSnapshot } = useCoins();
@@ -154,7 +258,10 @@ function QuestionCard({
 
   const [retryMode, setRetryMode] = useState(false);
   const [selectedOptions, setSelectedOptions] = useState<number[]>(initialSelected);
-  const [shortInput, setShortInput] = useState<string>(effectiveAttempt?.submittedAnswer ?? "");
+  const [shortInput, setShortInput] = useState<string>(
+    effectiveAttempt?.submittedAnswer ?? readSavedDraft(sessionId, q.id),
+  );
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [localRetryResult, setLocalRetryResult] = useState<{ correct: boolean; pickedIndices: number[]; text: string } | null>(null);
   const [showAnswer, setShowAnswer] = useState<boolean>(
     isAnswered || effectiveAttempt?.isRevealed === true || outcome?.revealedBeforeSubmit === true,
@@ -189,7 +296,7 @@ function QuestionCard({
     setReportedIssue(false);
     setReportingIssue(false);
     setSelectedOptions(initialSelected);
-    setShortInput(effectiveAttempt?.submittedAnswer ?? "");
+    setShortInput(effectiveAttempt?.submittedAnswer ?? readSavedDraft(sessionId, q.id));
     const ans = outcome?.answer ?? q.answer ?? null;
     setRevealedAnswerText(ans);
     setRevealedExplanation(outcome?.explanation ?? q.explanation ?? null);
@@ -269,11 +376,43 @@ function QuestionCard({
     }
   };
 
+  const updateTextAnswer = (val: string) => {
+    setShortInput(val);
+    if (submitErr) setSubmitErr(null);
+    if (!isAnswered && !retryMode) {
+      writeSavedDraft(sessionId, q.id, val);
+    }
+  };
+
+  const insertMathSymbol = (sym: string) => {
+    const token = sym === "fraction" ? "/" : sym;
+    const el = textareaRef.current;
+    if (el && typeof el.selectionStart === "number") {
+      const start = el.selectionStart;
+      const end = el.selectionEnd ?? start;
+      const next = (shortInput.slice(0, start) + token + shortInput.slice(end)).slice(0, MAX_TEXT_ANSWER_LEN);
+      updateTextAnswer(next);
+      requestAnimationFrame(() => {
+        el.focus();
+        const pos = start + token.length;
+        el.setSelectionRange(pos, pos);
+      });
+    } else {
+      updateTextAnswer((shortInput + token).slice(0, MAX_TEXT_ANSWER_LEN));
+    }
+  };
+
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (submitting) return;
-    if (isOptionMode && selectedOptions.length === 0) return;
-    if ((isTextInputMode || mode === "self_study") && !shortInput.trim()) return;
+    if (isOptionMode && selectedOptions.length === 0) {
+      setSubmitErr("Please choose an option before submitting.");
+      return;
+    }
+    if (!isOptionMode && !shortInput.trim()) {
+      setSubmitErr("Please write your answer before submitting.");
+      return;
+    }
 
     setSubmitErr(null);
 
@@ -297,13 +436,23 @@ function QuestionCard({
 
     if (isAnswered) return;
 
-    if (sessionId) {
-      const k = `${sessionId}:${q.id}`;
-      if (!idemMapRef.current[k]) idemMapRef.current[k] = makeKey();
+    let targetSessionId = sessionId;
+    if (!targetSessionId && uid && onEnsureSession) {
+      setSubmitting(true);
+      try {
+        targetSessionId = await onEnsureSession();
+      } finally {
+        if (!targetSessionId) setSubmitting(false);
+      }
+    }
+
+    if (targetSessionId) {
+      const k = `${targetSessionId}:${q.id}`;
+      if (!idemMapRef.current[k]) idemMapRef.current[k] = getOrCreateIdemKey(targetSessionId, q.id);
       setSubmitting(true);
       try {
         const res: SubmitAnswerResult = await submitPracticeAnswer({
-          sessionId,
+          sessionId: targetSessionId,
           questionId: q.id,
           selectedOption: isOptionMode && selectedOptions.length > 0 ? selectedOptions[0] : null,
           selectedOptions: isOptionMode ? selectedOptions : null,
@@ -316,20 +465,31 @@ function QuestionCard({
               ? "Please enter an answer first."
               : res.code === "invalid_option"
                 ? "Please choose a valid option."
-                : "Could not submit your answer right now. Please try again.",
+                : res.code === "not_auto_gradable"
+                  ? "This database does not yet accept unkeyed/long-answer submissions. Run migration 59_practice_answer_submissions.sql in Supabase first — your typed draft is safely preserved."
+                  : res.code === "session_finalized"
+                    ? "This practice session is already finished. Start a new session to submit again."
+                    : res.code === "question_not_served" || res.code === "question_out_of_scope"
+                      ? "This question is not active in your current session. Please refresh and try again."
+                      : res.code === "idempotency_key_conflict"
+                        ? "Duplicate submission token detected. Refresh to continue safely."
+                        : "Could not submit your answer right now. Your draft is safe — please try again.",
           );
           return;
         }
+        writeSavedDraft(targetSessionId, q.id, "");
         onOutcome(q.id, {
           attempt: {
             id: res.attemptId,
             status: "answered",
             selectedOption: isOptionMode && selectedOptions.length > 0 ? selectedOptions[0] : null,
             selectedOptions: isOptionMode ? [...selectedOptions] : undefined,
-            submittedAnswer: !isOptionMode ? shortInput.trim() : null,
+            submittedAnswer: !isOptionMode ? (res.submittedAnswer ?? shortInput.trim()) : null,
             isVerified: res.coinEligible === true || (res.isVerifiable && res.keyVerificationStatus !== "model_generated"),
             isCorrect: res.isCorrect,
+            evaluationStatus: res.evaluationStatus,
             isRevealed: res.revealedBeforeSubmit,
+            timedOut: res.timedOut === true,
             coinsAwarded: res.coinsAwarded,
           },
           answer: res.answer,
@@ -366,50 +526,12 @@ function QuestionCard({
       return;
     }
 
-    // Fallback offline/guest/un-migrated verification (0 coins: never mint coins client-side)
-    const canVerify = questionVerifiable;
-    const fallbackGraded = canVerify
-      ? gradePracticeAnswerClient({
-          mode,
-          sourceAnswerType: q.sourceAnswerType,
-          options: q.options,
-          selectedOptions,
-          submittedText: shortInput,
-          correctAnswer: q.answer,
-          correctIndices: computedIndices,
-          unit: q.unit,
-          tolerance: q.tolerance,
-          reviewRequired: q.reviewRequired,
-          verificationStatus: q.keyVerificationStatus,
-        })
-      : { isCorrect: null };
-
-    onOutcome(q.id, {
-      attempt: {
-        status: "answered",
-        selectedOption: isOptionMode && selectedOptions.length > 0 ? selectedOptions[0] : null,
-        selectedOptions: isOptionMode ? [...selectedOptions] : undefined,
-        submittedAnswer: !isOptionMode ? shortInput.trim() : null,
-        isVerified: canVerify,
-        isCorrect: fallbackGraded.isCorrect,
-        isRevealed: revealForfeited,
-        coinsAwarded: 0,
-      },
-      answer: q.answer,
-      explanation: q.explanation,
-      solutionSteps: q.solutionSteps,
-      markingPoints: q.markingPoints,
-      unit: q.unit,
-      tolerance: q.tolerance,
-      correctIndex: computedIndices[0] ?? null,
-      correctIndices: computedIndices,
-      isVerifiable: canVerify,
-      coinEligible: false,
-      freshCoinsAwarded: 0,
-      alreadyRewarded: false,
-      revealedBeforeSubmit: revealForfeited,
-      newlyUnlockedBadges: [],
-    });
+    // Security hardening: never grade answers or expose keys client-side when no server session exists.
+    setSubmitErr(
+      uid
+        ? "Could not start a server practice session yet. Please verify your connection (and ensure Supabase migrations 42/43b/57/59 are applied) — your typed answer draft is safe."
+        : "Please sign in to submit answers and earn coins.",
+    );
   };
 
   const handleReveal = async () => {
@@ -480,8 +602,37 @@ function QuestionCard({
     </div>
   );
 
+  const wmLabel = useMemo(() => shortWatermarkRef(uid, sessionId), [uid, sessionId]);
+  const preventCopyAction = (e: React.ClipboardEvent | React.MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    // Never break typing/copying inside user answer inputs or textareas.
+    if (target && target.closest("input, textarea, [contenteditable]")) return;
+    e.preventDefault();
+  };
+
   return (
-    <article aria-labelledby={`q-${q.id}`} className="rounded-xl border border-[#E5E7EB] bg-white p-4 sm:p-6">
+    <article
+      aria-labelledby={`q-${q.id}`}
+      data-testid="protected-question-card"
+      onContextMenu={preventCopyAction}
+      onCopy={preventCopyAction}
+      onCut={preventCopyAction}
+      className="relative overflow-hidden rounded-xl border border-[#E5E7EB] bg-white p-4 sm:p-6 select-none"
+    >
+      {/* Subtle rotating student/session watermark overlay (non-blocking, screen-reader hidden) */}
+      <div
+        aria-hidden="true"
+        data-testid="practice-watermark"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden opacity-[0.045]"
+      >
+        <div className="grid h-full w-full -rotate-12 scale-125 grid-cols-2 place-items-center gap-12 text-[12px] font-bold tracking-[0.14em] text-[#111111] sm:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => (
+            <span key={i} className="whitespace-nowrap">{wmLabel}</span>
+          ))}
+        </div>
+      </div>
+
+      <div className="relative z-10">
       <div className="flex flex-wrap items-center gap-2">
         <h2 id={`q-${q.id}`} ref={headingRef} tabIndex={-1} className="font-halenoir text-[15px] font-extrabold text-[#1B1B1B] outline-none">
           Question {index + 1} <span className="font-semibold text-[#5D6570]">of {setLen}</span>
@@ -490,6 +641,12 @@ function QuestionCard({
           {assertionReason ? "Assertion–Reason" : mode === "true_false" ? "True / False" : mode === "mcq_multi" ? "Multi-select MCQ" : typeLabel(q.type)}
         </span>
         <DifficultyBadge level={q.difficulty} />
+        <QuestionTimerBadge deadlineIso={q.questionDeadlineAt} serverNowIso={serverNow} stopped={isAnswered} />
+        {q.optionShuffled && (
+          <span className="inline-flex h-6 items-center gap-1 rounded-full bg-[#F7F8FA] px-2 text-[10.5px] font-semibold text-[#5D6570]" title="Options randomized for this session">
+            <Shield size={11} aria-hidden /> Shuffled
+          </span>
+        )}
         {(effectiveAlreadyRewarded && questionVerifiable && !freshCoins) && (
           <span className="inline-flex h-6 items-center gap-1 rounded-full bg-[#F5F6F8] px-2.5 text-[11px] font-semibold text-[#5D6570]">
             Solved earlier · 0 extra coins
@@ -686,9 +843,11 @@ function QuestionCard({
               )}
               {isCorrect && !isUnverifiedModelKey && freshCoins === 0 && !retryMode && sessionId && (
                 <span className="text-[12px] font-medium text-[#5D6570]">
-                  {effectiveRevealedBefore
-                    ? "(0 coins — answer was revealed first)"
-                    : "(Already rewarded — 0 extra coins)"}
+                  {effectiveAttempt?.timedOut
+                    ? "(0 coins — time expired before submission)"
+                    : effectiveRevealedBefore
+                      ? "(0 coins — answer was revealed first)"
+                      : "(Already rewarded — 0 extra coins)"}
                 </span>
               )}
               {retryMode && (
@@ -720,23 +879,23 @@ function QuestionCard({
       )}
 
       {showUnverifiedFeedback && (
-        <div role="status" className="mt-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-[13px] text-amber-950">
+        <div role="status" className="mt-4 space-y-2.5" data-testid="ungraded-submission-status">
+          <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-4 py-3 text-[13px] text-[#1E293B]">
             <span className="flex items-start gap-2">
-              <Info size={15} aria-hidden className="mt-0.5 shrink-0 text-amber-700" />
+              <CheckCircle2 size={16} aria-hidden className="mt-0.5 shrink-0 text-[#047857]" />
               <span>
                 {effectiveReviewRequired ? (
                   <>
-                    <strong>Answer recorded — pending review</strong>
+                    <strong>Answer submitted — pending review</strong>
                     {effectiveReviewReason ? ` (${effectiveReviewReason})` : ""}. Automatic grading and coins are paused for this question (0 coins).
                   </>
                 ) : q.hasAnswerKey || displayAnswer ? (
                   <>
-                    <strong>Self-review response recorded</strong> — compare your answer against the reference solution and marking points below (0 automatic coins).
+                    <strong>Answer submitted — self-review mode</strong>. Compare your saved answer against the reference solution below (0 automatic coins).
                   </>
                 ) : (
                   <>
-                    <strong>Answer recorded</strong> — verification unavailable because this question is missing an answer key in the NCERT bank. 0 coins awarded.
+                    <strong>Answer submitted — evaluation unavailable</strong>. Your answer is saved to this session. No answer key exists yet, so it was not marked correct or incorrect (0 coins awarded).
                   </>
                 )}
               </span>
@@ -746,13 +905,21 @@ function QuestionCard({
                 type="button"
                 disabled={reportedIssue || reportingIssue}
                 onClick={() => void handleReportMissingKey()}
-                className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[12px] font-semibold text-amber-900 hover:bg-amber-100/50 disabled:opacity-60"
+                className="inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-60"
               >
                 <Flag size={12} aria-hidden />
                 {reportedIssue ? "Reported — thank you" : reportingIssue ? "Sending…" : "Report missing key"}
               </button>
             )}
           </div>
+          {!isOptionMode && (effectiveAttempt?.submittedAnswer || shortInput.trim()) && (
+            <div className="rounded-lg border border-[#E5E7EB] bg-white px-4 py-3">
+              <p className="text-[11.5px] font-bold uppercase tracking-[0.06em] text-[#5D6570]">Your submitted answer</p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-[#1B1B1B] [overflow-wrap:anywhere]">
+                {effectiveAttempt?.submittedAnswer ?? shortInput.trim()}
+              </p>
+            </div>
+          )}
           {displayAnswer && (
             <div className="rounded-lg border border-[#CFE8DA] bg-[#F3FAF6] px-4 py-3">
               <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#0E6B43]">Reference Answer</p>
@@ -761,11 +928,78 @@ function QuestionCard({
               </div>
             </div>
           )}
-          {explanationBox}
+          {(displayExplanation || displaySteps.length > 0 || displayMarkingPoints.length > 0) && explanationBox}
         </div>
       )}
 
-      {/* Answer explanation & self-study / self-review actions */}
+      {/* Type-aware multiline answer input for ALL non-MCQ, long-answer, subjective, and unkeyed questions */}
+      {(mode === "self_study" || mode === "none") && !showCheckedState && (
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-2.5" data-testid="subjective-answer-form">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor={`answer-${q.id}`} className="block text-[13px] font-semibold text-[#1B1B1B]">
+              Your answer{mode === "self_study" ? " / step-by-step solution" : ""}
+            </label>
+            <span className="text-[11.5px] tabular-nums text-[#5D6570]">
+              {shortInput.length}/{MAX_TEXT_ANSWER_LEN}
+            </span>
+          </div>
+          {/* Quick math symbol bar */}
+          <div className="flex flex-wrap gap-1.5" role="toolbar" aria-label="Insert math symbol">
+            {MATH_SYMBOLS.map((sym) => (
+              <button
+                key={sym}
+                type="button"
+                onClick={() => insertMathSymbol(sym)}
+                disabled={submitting}
+                className="inline-flex h-7 min-w-[28px] items-center justify-center rounded-md border border-[#E5E7EB] bg-[#F7F8FA] px-2 text-[12px] font-semibold text-[#1B1B1B] hover:border-[#9CA3AF] hover:bg-white disabled:opacity-50"
+                title={sym === "fraction" ? "Insert slash for fraction (a/b)" : `Insert ${sym}`}
+              >
+                {sym === "fraction" ? "a/b" : sym}
+              </button>
+            ))}
+          </div>
+          <textarea
+            ref={textareaRef}
+            id={`answer-${q.id}`}
+            rows={4}
+            value={shortInput}
+            disabled={submitting}
+            onChange={(e) => updateTextAnswer(e.target.value)}
+            placeholder={
+              displayAnswer || q.hasAnswerKey
+                ? "Write your step-by-step solution or final answer, then click Submit Answer..."
+                : "Write your step-by-step solution or final answer (saved to your session; evaluation unavailable without an answer key)..."
+            }
+            maxLength={MAX_TEXT_ANSWER_LEN}
+            className="w-full resize-y rounded-lg border border-[#D5D9DF] bg-[#F7F8FA] px-3 py-2.5 text-[14px] leading-relaxed text-[#1B1B1B] placeholder:text-[#6B7280] outline-none transition-colors hover:border-[#9CA3AF] focus:border-[#246BCE] focus:bg-white focus:ring-2 focus:ring-[#246BCE]/20"
+          />
+          {!displayAnswer && !q.hasAnswerKey && (
+            <p className="flex items-start gap-1.5 text-[12px] text-[#5D6570]">
+              <Info size={13} aria-hidden className="mt-0.5 shrink-0" />
+              No answer key yet — your answer will be saved securely as ungraded (0 coins). You can also mark your confidence below.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={submitting || !shortInput.trim()}
+              className={cn(BTN_PRIMARY_MD, "disabled:opacity-50")}
+            >
+              {submitting ? "Submitting…" : "Submit Answer"}
+            </button>
+            {(displayAnswer || q.hasAnswerKey) && !showAnswer && (
+              <button type="button" onClick={() => void handleReveal()} className={BTN_SECONDARY_MD}>
+                <Eye size={15} aria-hidden /> Show solution
+              </button>
+            )}
+            <button type="button" onClick={onSkip} disabled={submitting} className={BTN_SECONDARY_MD}>
+              <SkipForward size={15} aria-hidden /> Skip
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Reference solution reveal & separate confidence controls */}
       <div className="mt-5 border-t border-[#E5E7EB] pt-4">
         {questionVerifiable && !showCheckedState && !showAnswer && (
           <div className="flex flex-wrap items-center gap-3">
@@ -780,74 +1014,20 @@ function QuestionCard({
           </div>
         )}
 
-        {(mode === "self_study" || mode === "none") && (
-          <>
-            {displayAnswer || q.hasAnswerKey ? (
-              showAnswer ? (
-                !showCheckedState && (
-                  <div className="space-y-3">
-                    {displayAnswer && (
-                      <div className="rounded-lg border border-[#CFE8DA] bg-[#F3FAF6] px-4 py-3">
-                        <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#0E6B43]">
-                          {effectiveReviewRequired ? "Draft Reference Answer (Needs Review)" : "Reference Answer"}
-                        </p>
-                        <div className="mt-1 break-words text-[14.5px] leading-[1.7] text-[#1B1B1B] [overflow-wrap:anywhere]">
-                          <MathText text={displayAnswer} />
-                        </div>
-                      </div>
-                    )}
-                    {explanationBox}
-                  </div>
-                )
-              ) : (
-                <div className="space-y-3">
-                  {effectiveReviewRequired && (
-                    <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-[12.5px] text-amber-950">
-                      <Info size={14} aria-hidden className="mt-0.5 shrink-0 text-amber-700" />
-                      <span>Flagged for review{effectiveReviewReason ? `: ${effectiveReviewReason}` : "."} Use self-review mode (0 coins).</span>
-                    </p>
-                  )}
-                  <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2">
-                    <label htmlFor={`self-${q.id}`} className="block text-[13px] font-semibold text-[#1B1B1B]">
-                      Write your notes / self-review answer (optional)
-                    </label>
-                    <textarea
-                      id={`self-${q.id}`}
-                      rows={3}
-                      value={shortInput}
-                      disabled={submitting}
-                      onChange={(e) => setShortInput(e.target.value)}
-                      placeholder="Write your solution or key points, then submit to compare with the reference key..."
-                      maxLength={500}
-                      className="w-full rounded-lg border border-[#D5D9DF] bg-white px-3 py-2 text-[14px] text-[#1B1B1B] outline-none focus:border-[#246BCE] focus:ring-2 focus:ring-[#246BCE]/20"
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      {shortInput.trim().length > 0 && (
-                        <button type="submit" disabled={submitting} className={BTN_PRIMARY_MD}>
-                          {submitting ? "Saving…" : "Submit & compare"}
-                        </button>
-                      )}
-                      <button type="button" onClick={() => void handleReveal()} className={BTN_SECONDARY_MD}>
-                        <Eye size={15} aria-hidden /> Show solution & marking points
-                      </button>
-                      <button type="button" onClick={onSkip} className={BTN_SECONDARY_MD}>
-                        <SkipForward size={15} aria-hidden /> Skip
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              )
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="flex items-start gap-2 text-[13px] text-[#5D6570]">
-                  <Info size={15} aria-hidden className="mt-0.5 shrink-0" /> No answer key for this question yet. Solve it in your notebook and mark your confidence below.
+        {(mode === "self_study" || mode === "none") && (displayAnswer || q.hasAnswerKey) && showAnswer && !showCheckedState && (
+          <div className="space-y-3">
+            {displayAnswer && (
+              <div className="rounded-lg border border-[#CFE8DA] bg-[#F3FAF6] px-4 py-3">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#0E6B43]">
+                  {effectiveReviewRequired ? "Draft Reference Answer (Needs Review)" : "Reference Answer"}
                 </p>
-                <button type="button" onClick={onSkip} className={BTN_SECONDARY_MD}>
-                  <SkipForward size={15} aria-hidden /> Skip
-                </button>
+                <div className="mt-1 break-words text-[14.5px] leading-[1.7] text-[#1B1B1B] [overflow-wrap:anywhere]">
+                  <MathText text={displayAnswer} />
+                </div>
               </div>
             )}
-          </>
+            {explanationBox}
+          </div>
         )}
 
         {questionVerifiable && showAnswer && !showKeyGradedFeedback && displayAnswer && (
@@ -864,8 +1044,11 @@ function QuestionCard({
           </div>
         )}
 
-        {/* Self-study study marks ("I got it" / "Review later") */}
-        <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Study status">
+        {/* Separate self-assessment confidence controls (distinct from Submit Answer) */}
+        <p className="mt-4 mb-2 text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[#5D6570]">
+          Confidence check (separate from submitted answer)
+        </p>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Study status">
           <button type="button" aria-pressed={mark === "got"} onClick={() => onMark("got")}
             className={cn("inline-flex h-11 items-center gap-1.5 rounded-lg border px-4 text-[14px] font-semibold",
               mark === "got" ? "border-[#0E6B43] bg-[#0E6B43] text-white" : "border-[#BFE3CF] bg-white text-[#0E6B43] hover:bg-[#F3FAF6]", FOCUS_RING)}>
@@ -882,6 +1065,7 @@ function QuestionCard({
             </button>
           )}
         </div>
+      </div>
       </div>
     </article>
   );
@@ -901,6 +1085,7 @@ export default function PracticeSession() {
   const urlSessionId = params.get("session") || null;
   const bookmarkedOnly = params.get("bookmarked") === "1";
   const requestedLang = normalizePracticeLanguage(params.get("lang"));
+  const urlTimedMode = params.get("timed") === "1";
   const page = int(params.get("page"));
   const qParam = int(params.get("q"));
   const valid = !!cls && !!chapter && (SUBJECTS_BY_CLASS[cls] ?? []).some((s) => s.toLowerCase() === subject.toLowerCase());
@@ -928,7 +1113,7 @@ export default function PracticeSession() {
   // session language always wins over URL query params without transient wrong-language flashes.
   // URL ?session= / ?lang= synchronization does NOT re-trigger initialization or reset local state,
   // and Strict Mode double-mounts share the in-flight promise safely.
-  const initTriggerKey = urlSessionId ? `${baseContextKey}|sid:${urlSessionId}` : `${baseContextKey}|lang:${requestedLang}`;
+  const initTriggerKey = urlSessionId ? `${baseContextKey}|sid:${urlSessionId}` : `${baseContextKey}|lang:${requestedLang}|timed:${urlTimedMode ? "1" : "0"}`;
   useEffect(() => {
     let cancelled = false;
 
@@ -981,6 +1166,9 @@ export default function PracticeSession() {
         difficulty: diff,
         language: requestedLang,
         sessionId: urlSessionId,
+        timedMode: urlTimedMode,
+        perQuestionSeconds: urlTimedMode ? 90 : null,
+        randomize: true,
       });
       req = { targetKey: initTriggerKey, promise };
       inFlightInitRef.current = req;
@@ -1047,6 +1235,39 @@ export default function PracticeSession() {
     }
   }, [params, page, qi, setParams, activeSessionId]);
 
+  const ensureServerSession = useCallback(async (): Promise<string | null> => {
+    if (activeSessionId) return activeSessionId;
+    if (!uid || !valid) return null;
+    const sess = await startOrResumePracticeSession({
+      cls,
+      subject,
+      chapter,
+      type,
+      difficulty: diff,
+      language: requestedLang,
+      sessionId: urlSessionId,
+      timedMode: urlTimedMode,
+      perQuestionSeconds: urlTimedMode ? 90 : null,
+      randomize: true,
+    });
+    if (!sess) return null;
+    setSessionInfo(sess);
+    const nextP = new URLSearchParams(params);
+    nextP.set("session", sess.id);
+    if (sess.language === "hi") nextP.set("lang", "hi");
+    setParams(nextP, { replace: true });
+    return sess.id;
+  }, [activeSessionId, uid, valid, cls, subject, chapter, type, diff, requestedLang, urlSessionId, urlTimedMode, params, setParams]);
+
+  const handleToggleTimedMode = useCallback(() => {
+    const nextP = new URLSearchParams(params);
+    nextP.delete("session");
+    nextP.set("page", "0");
+    nextP.set("q", "0");
+    if (urlTimedMode) nextP.delete("timed");
+    else nextP.set("timed", "1");
+    setParams(nextP);
+  }, [params, setParams, urlTimedMode]);
   const handleSwitchLanguage = useCallback((nextLang: PracticeLanguage) => {
     const nextP = new URLSearchParams(params);
     nextP.delete("session");
@@ -1233,6 +1454,20 @@ export default function PracticeSession() {
             <div className="flex flex-wrap items-center gap-3">
               {total > 0 && <p className="text-[13px] tabular-nums text-[#5D6570]">Set {page + 1} of {pages} · {total} questions</p>}
               <PracticeLanguageToggle compact value={activeLang} onChange={handleSwitchLanguage} label="Session language" />
+              <button
+                type="button"
+                aria-pressed={urlTimedMode || Boolean(sessionInfo?.timedMode)}
+                onClick={handleToggleTimedMode}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1 rounded-full border px-3 text-[12px] font-semibold transition-colors",
+                  (urlTimedMode || sessionInfo?.timedMode)
+                    ? "border-[#D93F4D] bg-[#FFF1EC] text-[#D93F4D]"
+                    : "border-[#E5E7EB] bg-white text-[#5D6570] hover:border-[#9CA3AF] hover:text-[#1B1B1B]",
+                  FOCUS_RING,
+                )}
+              >
+                <Clock size={12} aria-hidden /> {(urlTimedMode || sessionInfo?.timedMode) ? "Timed (90s)" : "Timed mode"}
+              </button>
             </div>
           </div>
 
@@ -1341,6 +1576,8 @@ export default function PracticeSession() {
                 setLen={questions.length}
                 uid={uid}
                 sessionId={activeSessionId}
+                onEnsureSession={ensureServerSession}
+                serverNow={data.data?.serverNow ?? sessionInfo?.serverNow ?? null}
                 mark={store.marks[q.id]?.m ?? q.mark ?? null}
                 outcome={outcomes[q.id] ?? null}
                 bookmarked={bookmarkMap[q.id] ?? q.isBookmarked ?? false}

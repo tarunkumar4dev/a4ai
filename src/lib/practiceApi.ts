@@ -94,6 +94,14 @@ export function parseBookmarkLanguage(raw: unknown): BookmarkLanguage {
   return "unknown";
 }
 
+export type EvaluationStatus =
+  | "correct"
+  | "incorrect"
+  | "evaluation_unavailable"
+  | "pending_review"
+  | "self_review"
+  | "unverified";
+
 export interface PracticeAttemptState {
   id?: string;
   status: "answered" | "skipped";
@@ -102,7 +110,9 @@ export interface PracticeAttemptState {
   submittedAnswer: string | null;
   isVerified?: boolean;
   isCorrect: boolean | null;
+  evaluationStatus?: EvaluationStatus;
   isRevealed: boolean;
+  timedOut?: boolean;
   coinsAwarded: number;
   attemptedAt?: string | null;
 }
@@ -131,6 +141,7 @@ export interface PracticeQuestion {
   unit?: string | null;
   tolerance?: number | null;
   options: string[];
+  optionShuffled?: boolean;
   rawOptions?: unknown;
   imageUrl: string | null;
   figureMissing: boolean;
@@ -146,6 +157,7 @@ export interface PracticeQuestion {
   coinEligible?: boolean;
   reviewRequired?: boolean;
   reviewReason?: string | null;
+  questionDeadlineAt?: string | null;
   correctIndex?: number | null;
   correctIndices?: number[] | null;
   attempt?: PracticeAttemptState | null;
@@ -154,7 +166,14 @@ export interface PracticeQuestion {
   mark?: "got" | "review" | null;
 }
 
-export interface QuestionPage { questions: PracticeQuestion[]; total: number; hasMore: boolean }
+export interface QuestionPage {
+  questions: PracticeQuestion[];
+  total: number;
+  hasMore: boolean;
+  timedMode?: boolean;
+  perQuestionSeconds?: number | null;
+  serverNow?: string | null;
+}
 
 export interface PracticeSessionInfo {
   id: string;
@@ -174,6 +193,9 @@ export interface PracticeSessionInfo {
   accuracy: number | null;
   currentPage: number;
   currentIndex: number;
+  timedMode?: boolean;
+  perQuestionSeconds?: number | null;
+  serverNow?: string | null;
   startedAt: string;
   lastActivityAt: string;
   completedAt: string | null;
@@ -184,6 +206,7 @@ export interface SubmitAnswerResult {
   code?: string;
   idempotentReplay: boolean;
   locked: boolean;
+  timedOut?: boolean;
   attemptId?: string;
   answerMode?: PracticeAnswerMode;
   isVerifiable: boolean;
@@ -192,6 +215,8 @@ export interface SubmitAnswerResult {
   reviewRequired?: boolean;
   reviewReason?: string | null;
   verificationStatus: "correct" | "incorrect" | "unverified" | "review_required";
+  evaluationStatus?: EvaluationStatus;
+  submittedAnswer?: string | null;
   isCorrect: boolean | null;
   correctIndex: number | null;
   correctIndices: number[];
@@ -224,6 +249,7 @@ export interface PracticeBookmarkItem {
   difficulty: string | null;
   language: BookmarkLanguage;
   rawLanguage: string | null;
+  isArchived?: boolean;
   isSolved: boolean;
   createdAt: string;
 }
@@ -266,8 +292,45 @@ export interface ServerPracticeSummary {
 }
 
 const base = () => `${getBackendApiBase()}/v1/test-generator`;
+const practiceBase = () => `${getBackendApiBase()}/v1/practice`;
 const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+async function practiceApiFetch(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<Response | null> {
+  if (Date.now() < backendDownUntil) return null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) return null;
+    const ctrl = new AbortController();
+    const timeoutMs = isLocalBackend() ? 2_500 : 8_000;
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const onAbort = () => ctrl.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const res = await fetch(`${practiceBase()}${path}`, {
+        ...init,
+        signal: ctrl.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          ...(init.headers ?? {}),
+        },
+      });
+      if (res.status === 404 || res.status >= 502) {
+        return null;
+      }
+      return res;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  } catch (e) {
+    if (isAbort(e) && signal?.aborted) throw e;
+    backendDownUntil = Date.now() + 60_000;
+    return null;
+  }
+}
 
 export function parseStats(data: unknown): ChapterStat[] {
   const chapters = (data as { chapters?: unknown[] } | null)?.chapters;
@@ -325,6 +388,7 @@ function parseAttempt(raw: unknown): PracticeAttemptState | null {
     isVerified: typeof r.is_verified === "boolean" ? r.is_verified : typeof r.is_correct === "boolean",
     isCorrect: typeof r.is_correct === "boolean" ? r.is_correct : null,
     isRevealed: r.is_revealed === true,
+    timedOut: r.timed_out === true,
     coinsAwarded: typeof r.coins_awarded === "number" ? r.coins_awarded : 0,
     attemptedAt: typeof r.attempted_at === "string" ? r.attempted_at : null,
   };
@@ -347,7 +411,14 @@ function parseStrArray(v: unknown): string[] {
 const KNOWN_MODES = new Set<PracticeAnswerMode>(["mcq", "mcq_multi", "true_false", "numerical", "short", "self_study", "none"]);
 
 export function parseQuestions(data: unknown): QuestionPage {
-  const d = (data ?? {}) as { questions?: unknown[]; total?: unknown; hasMore?: unknown };
+  const d = (data ?? {}) as {
+    questions?: unknown[];
+    total?: unknown;
+    hasMore?: unknown;
+    timed_mode?: unknown;
+    per_question_seconds?: unknown;
+    server_now?: unknown;
+  };
   const seen = new Set<string>();
   const questions = (Array.isArray(d.questions) ? d.questions : [])
     .map((q) => q as Record<string, unknown>)
@@ -382,6 +453,7 @@ export function parseQuestions(data: unknown): QuestionPage {
         unit: str(q.unit),
         tolerance: typeof q.tolerance === "number" ? q.tolerance : null,
         options,
+        optionShuffled: q.option_shuffled === true,
         rawOptions: q.options,
         imageUrl: str(q.image_url),
         figureMissing: q.figure_missing === true,
@@ -397,6 +469,7 @@ export function parseQuestions(data: unknown): QuestionPage {
         coinEligible: typeof q.coin_eligible === "boolean" ? q.coin_eligible : undefined,
         reviewRequired: q.review_required === true,
         reviewReason: str(q.review_reason),
+        questionDeadlineAt: str(q.question_deadline_at),
         correctIndex: typeof q.correct_index === "number" ? q.correct_index : null,
         correctIndices,
         attempt: parseAttempt(q.attempt),
@@ -406,7 +479,14 @@ export function parseQuestions(data: unknown): QuestionPage {
       };
     })
     .filter((q) => !seen.has(q.id) && !!seen.add(q.id)); // the backend dedupes; never show one question twice
-  return { questions, total: n(d.total), hasMore: d.hasMore === true };
+  return {
+    questions,
+    total: n(d.total),
+    hasMore: d.hasMore === true,
+    timedMode: d.timed_mode === true,
+    perQuestionSeconds: typeof d.per_question_seconds === "number" ? d.per_question_seconds : null,
+    serverNow: str(d.server_now),
+  };
 }
 
 /* ─────────── direct read (fallback) ─────────── */
@@ -475,6 +555,9 @@ function parseSession(raw: unknown): PracticeSessionInfo | null {
     accuracy: typeof r.accuracy === "number" ? r.accuracy : null,
     currentPage: n(r.current_page),
     currentIndex: n(r.current_index),
+    timedMode: r.timed_mode === true,
+    perQuestionSeconds: typeof r.per_question_seconds === "number" ? r.per_question_seconds : null,
+    serverNow: str(r.server_now),
     startedAt: String(r.started_at ?? ""),
     lastActivityAt: String(r.last_activity_at ?? ""),
     completedAt: typeof r.completed_at === "string" ? r.completed_at : null,
@@ -581,9 +664,10 @@ export async function questionsFromDb(
   const lang = normalizePracticeLanguage(p.language);
   const from = p.page * SET_SIZE;
   const { data, error, count } = await textbookOnly((onlyNcert) => {
+    // SECURITY: Never select answer keys directly in student client fallback reads.
     let q = applyLanguageFilter(
       supabase.from("ncert_questions")
-        .select("id, question_number, question_text, question_type, difficulty, answer, options, image_url, question_table, section, language, pair_id", { count: "exact" })
+        .select("id, question_number, question_text, question_type, difficulty, options, image_url, question_table, section, language, pair_id", { count: "exact" })
         .eq("class_grade", p.cls).in("subject", spellings(p.subject)).eq("chapter", p.chapter).or(VISIBLE),
       lang,
     );
@@ -695,6 +779,27 @@ export async function fetchQuestionPage(
   signal?: AbortSignal,
 ): Promise<QuestionPage> {
   const lang = normalizePracticeLanguage(p.language);
+  // Prefer hardened FastAPI practice endpoint when a session is active (strict DTO allowlist).
+  if (p.sessionId) {
+    const qs = new URLSearchParams({
+      class_grade: p.cls,
+      subject: p.subject,
+      chapter: p.chapter,
+      language: lang,
+      bookmarked_only: p.bookmarkedOnly ? "true" : "false",
+      limit: String(SET_SIZE),
+      offset: String(p.page * SET_SIZE),
+    });
+    if (p.type) qs.set("question_type", p.type);
+    if (p.difficulty) qs.set("difficulty", p.difficulty);
+    const apiRes = await practiceApiFetch(`/sessions/${encodeURIComponent(p.sessionId)}/questions?${qs}`, {}, signal);
+    if (apiRes && apiRes.ok) {
+      const payload = await apiRes.json().catch(() => null);
+      if (payload && Array.isArray((payload as { questions?: unknown }).questions)) {
+        return parseQuestions(payload);
+      }
+    }
+  }
   if (!missingRpcSet.has("get_practice_questions")) {
     try {
       const rpcRes = await supabase.rpc("get_practice_questions", {
@@ -758,11 +863,34 @@ export async function startOrResumePracticeSession(p: {
   language?: string | null;
   sessionId?: string | null;
   newSession?: boolean;
+  timedMode?: boolean;
+  perQuestionSeconds?: number | null;
+  randomize?: boolean;
 }): Promise<PracticeSessionInfo | null> {
+  const lang = normalizePracticeLanguage(p.language);
+  const apiRes = await practiceApiFetch("/sessions", {
+    method: "POST",
+    body: JSON.stringify({
+      class_grade: p.cls,
+      subject: p.subject,
+      chapter: p.chapter,
+      question_type: p.type ?? null,
+      difficulty: p.difficulty ?? null,
+      language: lang,
+      session_id: p.sessionId ?? null,
+      new_session: p.newSession ?? false,
+      timed_mode: p.timedMode ?? false,
+      per_question_seconds: p.timedMode ? (p.perQuestionSeconds ?? 90) : null,
+      randomize: p.randomize ?? true,
+    }),
+  });
+  if (apiRes && apiRes.ok) {
+    const payload = await apiRes.json().catch(() => null);
+    if (payload) return parseSession(payload);
+  }
   if (missingRpcSet.has("start_or_resume_practice_session")) return null;
   try {
-    const lang = normalizePracticeLanguage(p.language);
-    const { data, error } = await supabase.rpc("start_or_resume_practice_session", {
+    const baseArgs = {
       p_class: p.cls,
       p_subject: p.subject,
       p_chapter: p.chapter,
@@ -770,14 +898,27 @@ export async function startOrResumePracticeSession(p: {
       p_difficulty: p.difficulty ?? null,
       p_session_id: p.sessionId ?? null,
       p_new_session: p.newSession ?? false,
+    };
+    const res = await supabase.rpc("start_or_resume_practice_session", {
+      ...baseArgs,
       p_language: lang,
     });
-    if (error) {
-      if (isMissingRpcErr(error)) missingRpcSet.add("start_or_resume_practice_session");
+    if (!res.error) return parseSession(res.data);
+
+    // Retry legacy 7-arg signature (migration 42 without p_language) if 8-arg isn't found.
+    if (isMissingRpcErr(res.error)) {
+      const legacy = await supabase.rpc("start_or_resume_practice_session", baseArgs);
+      if (!legacy.error) return parseSession(legacy.data);
+      if (isMissingRpcErr(legacy.error)) {
+        missingRpcSet.add("start_or_resume_practice_session");
+      }
+      console.warn("start_or_resume_practice_session failed:", legacy.error.code, legacy.error.message);
       return null;
     }
-    return parseSession(data);
-  } catch {
+    console.warn("start_or_resume_practice_session failed:", res.error.code, res.error.message);
+    return null;
+  } catch (err) {
+    console.warn("start_or_resume_practice_session exception:", err);
     return null;
   }
 }
@@ -790,19 +931,41 @@ export async function submitPracticeAnswer(p: {
   submittedAnswer?: string | null;
   idempotencyKey: string;
 }): Promise<SubmitAnswerResult> {
-  const { data, error } = await supabase.rpc("submit_practice_answer", {
-    p_session_id: p.sessionId,
-    p_question_id: Number(p.questionId),
-    p_selected_option: p.selectedOption ?? null,
-    p_submitted_answer: p.submittedAnswer ?? null,
-    p_idempotency_key: p.idempotencyKey,
-    p_selected_options: p.selectedOptions ?? null,
-    p_tz: getClientTimezone(),
+  let rawData: unknown = null;
+  const apiRes = await practiceApiFetch(`/sessions/${encodeURIComponent(p.sessionId)}/submit`, {
+    method: "POST",
+    body: JSON.stringify({
+      question_id: Number(p.questionId),
+      selected_option: p.selectedOption ?? null,
+      selected_options: p.selectedOptions ?? null,
+      submitted_answer: p.submittedAnswer ?? null,
+      idempotency_key: p.idempotencyKey,
+      tz: getClientTimezone(),
+    }),
   });
-  if (error || !data || typeof data !== "object") {
-    throw error ?? new Error("Failed to submit practice answer");
+  if (apiRes) {
+    if (apiRes.ok) {
+      rawData = await apiRes.json().catch(() => null);
+    } else if (apiRes.status >= 400 && apiRes.status < 500) {
+      throw new Error(`Submission rejected (HTTP ${apiRes.status})`);
+    }
   }
-  const r = data as Record<string, unknown>;
+  if (!rawData) {
+    const { data, error } = await supabase.rpc("submit_practice_answer", {
+      p_session_id: p.sessionId,
+      p_question_id: Number(p.questionId),
+      p_selected_option: p.selectedOption ?? null,
+      p_submitted_answer: p.submittedAnswer ?? null,
+      p_idempotency_key: p.idempotencyKey,
+      p_selected_options: p.selectedOptions ?? null,
+      p_tz: getClientTimezone(),
+    });
+    if (error || !data || typeof data !== "object") {
+      throw error ?? new Error("Failed to submit practice answer");
+    }
+    rawData = data;
+  }
+  const r = rawData as Record<string, unknown>;
   const isCorrect = r.is_correct === true ? true : r.is_correct === false ? false : null;
   const isVerifiable = typeof r.is_verifiable === "boolean" ? r.is_verifiable : isCorrect !== null;
   const verificationStatus: SubmitAnswerResult["verificationStatus"] =
@@ -817,11 +980,30 @@ export async function submitPracticeAnswer(p: {
           ? "incorrect"
           : "unverified";
 
+  const evaluationStatus: EvaluationStatus =
+    r.evaluation_status === "correct" ||
+    r.evaluation_status === "incorrect" ||
+    r.evaluation_status === "evaluation_unavailable" ||
+    r.evaluation_status === "pending_review" ||
+    r.evaluation_status === "self_review" ||
+    r.evaluation_status === "unverified"
+      ? r.evaluation_status
+      : verificationStatus === "review_required"
+        ? "pending_review"
+        : isCorrect === true
+          ? "correct"
+          : isCorrect === false
+            ? "incorrect"
+            : str(r.answer) != null
+              ? "self_review"
+              : "evaluation_unavailable";
+
   return {
     ok: r.ok === true,
     code: typeof r.code === "string" ? r.code : undefined,
     idempotentReplay: r.idempotent_replay === true,
     locked: r.locked === true,
+    timedOut: r.timed_out === true,
     attemptId: typeof r.attempt_id === "string" ? r.attempt_id : undefined,
     answerMode: typeof r.answer_mode === "string" ? (r.answer_mode as PracticeAnswerMode) : undefined,
     isVerifiable,
@@ -830,6 +1012,8 @@ export async function submitPracticeAnswer(p: {
     reviewRequired: r.review_required === true,
     reviewReason: str(r.review_reason),
     verificationStatus,
+    evaluationStatus,
+    submittedAnswer: typeof r.submitted_answer === "string" ? r.submitted_answer : p.submittedAnswer ?? null,
     isCorrect,
     correctIndex: typeof r.correct_index === "number" ? r.correct_index : null,
     correctIndices: parseIntArray(r.correct_indices) ?? (typeof r.correct_index === "number" ? [r.correct_index] : []),
@@ -1067,6 +1251,7 @@ export function usePracticeBookmarks(
           difficulty: str(r.difficulty),
           language: parseBookmarkLanguage(r.language),
           rawLanguage: str(r.language),
+          isArchived: r.is_archived === true,
           isSolved: r.is_solved === true,
           createdAt: String(r.created_at ?? ""),
         })),

@@ -14,6 +14,7 @@ import { milestones, useCoinHistory } from "@/lib/studentData";
 import { BadgeShowcase } from "@/components/student/AchievementBadge";
 import { HeroBanner, EYEBROW } from "@/components/student/Banner";
 import { GoldCoin } from "@/components/student/GoldCoin";
+import { ActivityHeatmap } from "@/components/student/ActivityHeatmap";
 import { StreakCard } from "@/components/student/StreakCard";
 import { EmptyState, ErrorState, SectionHeader, SideCard, StudentLayout, useStudentShell } from "@/components/student/Parts";
 import { BTN_SECONDARY_MD, FOCUS_RING } from "@/components/student/ui";
@@ -139,9 +140,10 @@ export default function RewardsPage() {
         </div>
       </section>
 
-      {/* Daily Streak & Practice Calendar */}
-      <section aria-labelledby="streak-calendar-title" className="mt-8">
-        <SectionHeader id="streak-calendar-title" title="Daily Streak Calendar" dot="#EA580C" />
+      {/* Daily Streak & 365-Day Contribution Heatmap */}
+      <section aria-labelledby="streak-calendar-title" className="mt-8 space-y-5">
+        <SectionHeader id="streak-calendar-title" title="Daily Streak & 365-Day Heatmap" dot="#EA580C" />
+        <ActivityHeatmap data={streakData} days={365} />
         <StreakCard
           data={streakData}
           loading={streakCal.isPending}

@@ -10,6 +10,8 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, lazy } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/providers/AuthProvider";
+import { useUserProfile } from "@/lib/profileApi";
+import { UserAvatar } from "@/components/UserAvatar";
 import { supabase } from "@/lib/supabaseClient";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
 import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
@@ -157,7 +159,9 @@ const Gauge: React.FC<{ value: number }> = ({ value }) => {
 export default function InstituteDashboardPage() {
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
-  const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Admin";
+  const myProfile = useUserProfile(user?.id ?? null);
+  const displayName = myProfile.data?.full_name || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Admin";
+  const myAvatarUrl = myProfile.data?.avatar_url ?? null;
 
   // Tab, filters and search live in the URL (instituteUrlState.ts): Back from a profile / reload keeps the view.
   const [searchParams] = useSearchParams();
@@ -1039,9 +1043,13 @@ export default function InstituteDashboardPage() {
         <div className="px-5 py-3 relative" ref={profileRef}>
           <button onClick={() => setIsProfileOpen(!isProfileOpen)} className="w-full flex items-center gap-3 p-2 -m-2 rounded-xl hover:bg-slate-50 transition-colors">
             <div className="relative shrink-0">
-              <div className="w-11 h-11 rounded-[14px] bg-[#FFF5F2] text-[#FF7043] flex items-center justify-center font-black text-base">
-                {getInitials(displayName)}
-              </div>
+              <UserAvatar
+                src={myAvatarUrl}
+                name={displayName}
+                email={user?.email}
+                className="w-11 h-11 rounded-[14px]"
+                fallbackClassName="bg-[#FFF5F2] text-[#FF7043] font-black text-base"
+              />
               <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-green-500 rounded-full border-2 border-white" />
             </div>
             <div className="min-w-0 text-left">
@@ -1168,9 +1176,16 @@ export default function InstituteDashboardPage() {
             </button>
             <button
               onClick={() => setActiveTab("analytics")}
-              className="w-8 h-8 rounded-xl bg-[#FFF5F2] text-[#FF7043] flex items-center justify-center font-bold text-xs"
+              className="w-8 h-8 rounded-xl overflow-hidden bg-[#FFF5F2] text-[#FF7043] flex items-center justify-center font-bold text-xs"
+              aria-label="Open profile analytics"
             >
-              {getInitials(displayName)}
+              <UserAvatar
+                src={myAvatarUrl}
+                name={displayName}
+                email={user?.email}
+                className="w-8 h-8 rounded-xl"
+                fallbackClassName="bg-[#FFF5F2] text-[#FF7043] font-bold text-xs"
+              />
             </button>
           </div>
         </header>

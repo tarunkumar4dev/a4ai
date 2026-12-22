@@ -6,6 +6,8 @@ import { FontSizeMenu } from "@/components/FontSizeMenu";
 import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { useSubscription } from "@/hooks/useSubscription";
 import { useAuth } from "@/providers/AuthProvider";
+import { useUserProfile } from "@/lib/profileApi";
+import { UserAvatar } from "@/components/UserAvatar";
 import { useAccess } from "@/context/AccessProvider";
 import { supabase } from "@/lib/supabaseClient";
 import ProctorSectionView, { useProctorCheck } from "@/components/attendance/ProctorSectionView";
@@ -702,7 +704,9 @@ function AssignmentsWithWorksheet({ initialSubTab = 'assignments' }: { initialSu
 export default function TeacherDashboardPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Teacher";
+  const myProfile = useUserProfile(user?.id ?? null);
+  const displayName = myProfile.data?.full_name || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Teacher";
+  const myAvatarUrl = myProfile.data?.avatar_url ?? null;
 
   const { isProctor } = useProctorCheck();
 
@@ -1083,11 +1087,13 @@ export default function TeacherDashboardPage() {
                     {isProfileOpen && (
                       <div className="absolute right-0 top-full mt-3 w-72 sm:w-80 glass-overlay rounded-[32px] sm:rounded-[40px] p-3 flex flex-col gap-1 z-[150]">
                         <div className="px-4 sm:px-5 py-4 sm:py-5 mb-1 inset-pill rounded-[28px] sm:rounded-[32px] border-none flex items-center gap-4">
-                          <div
-                            className="w-12 h-12 rounded-[20px] flex items-center justify-center text-white shrink-0 shadow-md"
-                            style={{ background: `linear-gradient(135deg, var(--theme-start), var(--theme-end))` }}
-                          >
-                            <Icons.GradCap />
+                      <div className="w-12 h-12 rounded-[20px] flex items-center justify-center overflow-hidden text-white shrink-0 shadow-md"
+                            style={{ background: `linear-gradient(135deg, var(--theme-start), var(--theme-end))` }}>
+                            {myAvatarUrl ? (
+                              <UserAvatar src={myAvatarUrl} name={displayName} email={user?.email} className="w-12 h-12 rounded-[20px]" />
+                            ) : (
+                              <Icons.GradCap />
+                            )}
                           </div>
                           <div className="min-w-0">
                             <p className="font-extrabold text-slate-800 dark:text-white text-base truncate">

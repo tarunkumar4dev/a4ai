@@ -93,6 +93,8 @@ const QuizPage = lazy(() => import("./pages/Quiz"));
 /* Practice = NCERT question bank (the old PYQ / daily-practice pages ran on mock data or 32 questions) */
 const PracticeHome = lazy(() => import("./pages/practice/PracticeHome"));
 const PracticeSession = lazy(() => import("./pages/practice/PracticeSession"));
+const ProgressPage = lazy(() => import("./pages/student/ProgressPage"));
+const RevisitPage = lazy(() => import("./pages/student/RevisitPage"));
 const PYQAdminPage = lazy(() => import("./pages/admin/PYQAdminPage"));
 const AnswerKeyAdminPage = lazy(() => import("./pages/admin/AnswerKeyAdminPage"));
 
@@ -477,6 +479,8 @@ const App = () => {
                       {/* Practice & PYQ Routes */}
                       <Route path="/practice" element={<PrivateRoute><PracticeHome /></PrivateRoute>} />
                       <Route path="/practice/session" element={<PrivateRoute><PracticeSession /></PrivateRoute>} />
+                      <Route path="/progress" element={<PrivateRoute><ProgressPage /></PrivateRoute>} />
+                      <Route path="/revisit" element={<PrivateRoute><RevisitPage /></PrivateRoute>} />
                       {/* old practice pages (mock data / 32 questions) → the NCERT practice */}
                       <Route path="/practice/zone" element={<Navigate to="/practice" replace />} />
                       <Route path="/practice/pyq-session" element={<Navigate to="/practice" replace />} />

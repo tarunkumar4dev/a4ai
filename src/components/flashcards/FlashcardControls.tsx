@@ -95,11 +95,11 @@ export default function FlashcardControls({
         </motion.button>
 
         <motion.button
-          whileHover={{ scale: 1.05 }}
-          whileTap={{ scale: 0.95 }}
+          whileHover={{ scale: 1.02 }}
+          whileTap={{ scale: 0.98 }}
           onClick={onNext}
           disabled={!canGoNext}
-          className={`flex items-center gap-2 px-5 py-3 rounded-xl font-semibold bg-gradient-to-r from-sky-500 to-blue-600 text-white hover:from-sky-600 hover:to-blue-700 hover:shadow-lg transition-all ${
+          className={`flex items-center gap-2 px-5 py-3 rounded-xl font-semibold bg-[#111111] text-white hover:bg-[#222222] transition-colors ${
             !canGoNext ? 'opacity-50 cursor-not-allowed' : ''
           }`}
         >

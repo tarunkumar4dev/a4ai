@@ -19,6 +19,8 @@ import { supabase } from "@/lib/supabaseClient";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
 import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { useAuth } from "@/providers/AuthProvider";
+import { useUserProfile } from "@/lib/profileApi";
+import { UserAvatar } from "@/components/UserAvatar";
 import { useAccess } from "@/context/AccessProvider";
 import { customStyles, Icons } from "@/pages/institute/dashboardTheme";
 import HODAttendanceDashboard from "@/components/attendance/HODAttendanceDashboard";
@@ -175,12 +177,14 @@ const TeacherPicker: React.FC<{
 export default function HODDashboardPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const myProfile = useUserProfile(user?.id ?? null);
   const { access, loading: accessLoading } = useAccess();
 
   const instId = access?.institute_id || null;
   const isAdmin = access?.primary_role === "admin";
   const hodDeptIds = useMemo(() => access?.hod_department_ids || [], [access]);
-  const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "HOD";
+  const displayName = myProfile.data?.full_name || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "HOD";
+  const myAvatarUrl = myProfile.data?.avatar_url ?? null;
 
   // shell
   const [activeTab, setActiveTab] = useState<Tab>("overview");
@@ -737,9 +741,13 @@ export default function HODDashboardPage() {
         <div className="px-5 py-3 relative" ref={profileRef}>
           <button onClick={() => setIsProfileOpen(!isProfileOpen)} className="w-full flex items-center gap-3 p-2 -m-2 rounded-xl hover:bg-slate-50 transition-colors">
             <div className="relative shrink-0">
-              <div className="w-11 h-11 rounded-[14px] bg-[#FFF5F2] text-[#FF7043] flex items-center justify-center font-black text-base">
-                {getInitials(displayName)}
-              </div>
+              <UserAvatar
+                src={myAvatarUrl}
+                name={displayName}
+                email={user?.email}
+                className="w-11 h-11 rounded-[14px]"
+                fallbackClassName="bg-[#FFF5F2] text-[#FF7043] font-black text-base"
+              />
               <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-green-500 rounded-full border-2 border-white" />
             </div>
             <div className="min-w-0 text-left">
@@ -867,9 +875,13 @@ export default function HODDashboardPage() {
             >
               {isDarkMode ? <Icons.Sun /> : <Icons.Moon />}
             </button>
-            <div className="w-8 h-8 rounded-xl bg-[#FFF5F2] text-[#FF7043] flex items-center justify-center font-bold text-xs">
-              {getInitials(displayName)}
-            </div>
+            <UserAvatar
+              src={myAvatarUrl}
+              name={displayName}
+              email={user?.email}
+              className="w-8 h-8 rounded-xl"
+              fallbackClassName="bg-[#FFF5F2] text-[#FF7043] font-bold text-xs"
+            />
           </div>
         </header>
 

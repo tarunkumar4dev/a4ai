@@ -4,6 +4,8 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
 import { resolveHomeRoute } from "@/lib/homeRoute";
+import { useUserProfile } from "@/lib/profileApi";
+import { UserAvatar } from "@/components/UserAvatar";
 import { supabase } from "@/lib/supabaseClient";
 import { Search, Menu, X, ArrowRight, User, Settings, LogOut, ChevronRight } from "lucide-react";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
@@ -25,8 +27,9 @@ interface SuggestionItem {
 
 export default function Navbar() {
   const navigate = useNavigate();
-  const { session, role } = useAuth();
+  const { session, user, role } = useAuth();
   const { access } = useAccess();
+  const profile = useUserProfile(user?.id ?? null);
   const home = resolveHomeRoute(access, role); // students → /student/dashboard, staff → their dashboard
   const loggedIn = !!session;
 
@@ -289,10 +292,15 @@ export default function Navbar() {
                   <div className="relative">
                     <button
                       onClick={() => setProfileOpen((v) => !v)}
-                      className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white text-[#1B1B1B] hover:border-gray-300 cursor-pointer"
+                      className="h-9 w-9 inline-flex items-center justify-center overflow-hidden rounded-full border border-gray-200 bg-white text-[#1B1B1B] hover:border-gray-300 cursor-pointer"
                       aria-label="Profile menu"
                     >
-                      <User className="h-4 w-4" />
+                      <UserAvatar
+                        src={profile.data?.avatar_url}
+                        name={profile.data?.full_name || user?.user_metadata?.full_name}
+                        email={user?.email}
+                        className="h-9 w-9 text-[12px]"
+                      />
                     </button>
 
                     {profileOpen && (

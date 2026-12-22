@@ -53,7 +53,9 @@ export default function AskA4aiLauncher() {
   const btn = useRef<HTMLButtonElement>(null);
   const historyBtn = useRef<HTMLButtonElement>(null);
   const workspaceOpen = useAgentWorkspaceOpen();
-  const effectiveRole = access?.primary_role || (user?.user_metadata as any)?.role || (pathname.startsWith("/institute") ? "admin" : pathname.startsWith("/hod") ? "hod" : "teacher");
+  // Fail closed until role resolves so a student or unresolved session NEVER sees the staff voice mic.
+  const resolvedRole = access?.primary_role || (user?.user_metadata as { role?: string } | undefined)?.role || null;
+  const effectiveRole = resolvedRole && resolvedRole !== "none" ? resolvedRole : null;
   const staffRoute = AGENT_DASHBOARD_ROUTES.test(pathname) && !!effectiveRole && !["none", "student"].includes(effectiveRole);
   const visible = !workspaceOpen && showAskA4ai(pathname, effectiveRole, search);
 

@@ -6,7 +6,8 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
 import { useCoins } from "@/context/CoinContext";
 import { resolveHomeRoute } from "@/lib/homeRoute";
-import { StudentNav } from "./StudentNav";
+import { useUserProfile } from "@/lib/profileApi";
+import { StudentMobileBottomNav, StudentNav } from "./StudentNav";
 import { BTN_PRIMARY_MD } from "./ui";
 import { cn } from "@/lib/utils";
 
@@ -15,13 +16,15 @@ export function useStudentShell() {
   const { user, role } = useAuth();
   const { access } = useAccess();
   const { balance } = useCoins();
-  const name = (user?.user_metadata?.full_name || user?.user_metadata?.name || "").trim();
+  const profile = useUserProfile(user?.id ?? null);
+  const name = (profile.data?.full_name || user?.user_metadata?.full_name || user?.user_metadata?.name || "").trim();
   return {
     user,
     uid: user?.id ?? null,
     name,
     firstName: name.split(/\s+/)[0] || "",
     email: user?.email ?? null,
+    avatarUrl: profile.data?.avatar_url ?? null,
     isStudent: (role || "").toLowerCase().trim() === "student",
     home: resolveHomeRoute(access, role),
     balance,
@@ -32,10 +35,10 @@ export function useStudentShell() {
 export function StudentLayout({ title, children, sidebar }: { title: string; children: ReactNode; sidebar?: ReactNode }) {
   const s = useStudentShell();
   return (
-    <div className="min-h-screen bg-white text-[#1B1B1B]">
+    <div className="min-h-screen bg-white text-[#1B1B1B] dark:bg-[#0F1420] dark:text-[#E8EDF5]">
       <Helmet><title>{title} · a4ai</title></Helmet>
-      <StudentNav home={s.home} isStudent={s.isStudent} name={s.name} email={s.email} balance={s.balance} />
-      <main className="mx-auto max-w-[1280px] px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-5 lg:px-6 lg:pt-7">
+      <StudentNav home={s.home} isStudent={s.isStudent} name={s.name} email={s.email} avatarUrl={s.avatarUrl} balance={s.balance} />
+      <main className={cn("mx-auto max-w-[1280px] px-4 pt-5 lg:px-6 lg:pt-7", s.isStudent ? "pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-12" : "pb-[calc(3rem+env(safe-area-inset-bottom))]")}>
         {sidebar ? (
           <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_320px] xl:gap-8">
             <div className="min-w-0">{children}</div>
@@ -43,6 +46,7 @@ export function StudentLayout({ title, children, sidebar }: { title: string; chi
           </div>
         ) : children}
       </main>
+      {s.isStudent && <StudentMobileBottomNav home={s.home} />}
     </div>
   );
 }
@@ -51,8 +55,8 @@ export function PageHeader({ title, subtitle, right }: { title: ReactNode; subti
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
       <div className="min-w-0">
-        <h1 className="font-halenoir text-[26px] font-extrabold leading-tight tracking-tight md:text-[30px]">{title}</h1>
-        {subtitle && <p className="mt-0.5 text-[13.5px] text-[#5D6570]">{subtitle}</p>}
+        <h1 className="font-halenoir text-[26px] font-extrabold leading-tight tracking-tight text-[#1B1B1B] dark:text-[#E8EDF5] md:text-[30px]">{title}</h1>
+        {subtitle && <p className="mt-0.5 text-[13.5px] text-[#5D6570] dark:text-[#94A3B8]">{subtitle}</p>}
       </div>
       {right}
     </div>
@@ -131,11 +135,11 @@ export function SideCard({ title, icon, children, className, labelledBy }: {
   title?: string; icon?: ReactNode; children: ReactNode; className?: string; labelledBy?: string;
 }) {
   return (
-    <section aria-labelledby={labelledBy} className={cn("rounded-xl border border-[#E5E7EB] bg-white p-4", className)}>
+    <section aria-labelledby={labelledBy} className={cn("rounded-xl border border-[#E5E7EB] bg-white p-4 dark:border-[#2A3446] dark:bg-[#171D2B]", className)}>
       {title && (
         <div className="mb-3 flex items-center gap-2">
-          {icon && <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#F5F6F8] text-[#14243A]">{icon}</span>}
-          <h2 id={labelledBy} className="font-halenoir text-[15px] font-bold text-[#1B1B1B]">{title}</h2>
+          {icon && <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#F5F6F8] text-[#14243A] dark:bg-[#0F1420] dark:text-[#E8EDF5]">{icon}</span>}
+          <h2 id={labelledBy} className="font-halenoir text-[15px] font-bold text-[#1B1B1B] dark:text-[#E8EDF5]">{title}</h2>
         </div>
       )}
       {children}

@@ -127,16 +127,47 @@ export function useStudentProfile(uid: string | null) {
     enabled: !!uid,
     staleTime: 5 * 60_000,
     queryFn: async () => {
-      const ext = await supabase.from("profiles").select("full_name, school_name, class_grade").eq("id", uid!).maybeSingle();
+      const ext = await supabase
+        .from("profiles")
+        .select("full_name, school_name, class_grade, avatar_url, phone, bio, language, timezone, updated_at")
+        .eq("id", uid!)
+        .maybeSingle();
       if (ext.error && ext.error.code === "42703") {
-        const legacy = await supabase.from("profiles").select("full_name, school_name").eq("id", uid!).maybeSingle();
-        if (legacy.error) throw legacy.error;
-        return (legacy.data ? { ...legacy.data, class_grade: null } : null) as
-          | { full_name: string | null; school_name: string | null; class_grade: string | null }
-          | null;
+        const mid = await supabase.from("profiles").select("full_name, school_name, class_grade").eq("id", uid!).maybeSingle();
+        if (mid.error && mid.error.code === "42703") {
+          const legacy = await supabase.from("profiles").select("full_name, school_name").eq("id", uid!).maybeSingle();
+          if (legacy.error) throw legacy.error;
+          return (legacy.data
+            ? { ...legacy.data, class_grade: null, avatar_url: null, phone: null, bio: null, language: null, timezone: null, updated_at: null }
+            : null) as {
+            full_name: string | null;
+            school_name: string | null;
+            class_grade: string | null;
+            avatar_url: string | null;
+            phone: string | null;
+            bio: string | null;
+            language: string | null;
+            timezone: string | null;
+            updated_at: string | null;
+          } | null;
+        }
+        if (mid.error) throw mid.error;
+        return (mid.data
+          ? { ...mid.data, avatar_url: null, phone: null, bio: null, language: null, timezone: null, updated_at: null }
+          : null);
       }
       if (ext.error) throw ext.error;
-      return (ext.data ?? null) as { full_name: string | null; school_name: string | null; class_grade: string | null } | null;
+      return (ext.data ?? null) as {
+        full_name: string | null;
+        school_name: string | null;
+        class_grade: string | null;
+        avatar_url: string | null;
+        phone: string | null;
+        bio: string | null;
+        language: string | null;
+        timezone: string | null;
+        updated_at: string | null;
+      } | null;
     },
   });
 }

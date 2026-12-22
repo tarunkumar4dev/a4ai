@@ -53,31 +53,30 @@ export default function FlashcardCard({
           style={{ transformStyle: 'preserve-3d' }}
         >
           {/* Front of Card */}
-          <div className="absolute inset-0 w-full h-full backface-hidden rounded-3xl overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-br from-sky-50/90 to-blue-100/70" />
-            <div className="absolute inset-0 bg-white/30 backdrop-blur-sm" />
+          <div className="absolute inset-0 w-full h-full backface-hidden rounded-2xl overflow-hidden border border-[#E5E7EB] bg-white shadow-[0_12px_32px_rgba(17,17,17,0.06)]">
+            <div className="absolute inset-x-0 top-0 h-1 bg-[#111111]" />
             
             <div className="relative z-10 h-full flex flex-col items-center justify-center p-8 text-center">
               <div className="mb-6">
-                <div className={`inline-flex px-3 py-1 rounded-full ${getCardTypeColor(card.type)} text-xs font-semibold mb-4`}>
-                  {card.type.toUpperCase()}
+                <div className={`inline-flex px-3 py-1 rounded-md border border-[#E5E7EB] ${getCardTypeColor(card.type)} text-[11px] font-bold uppercase tracking-[0.06em] mb-4`}>
+                  {card.type}
                 </div>
-                <div className="w-16 h-16 rounded-full bg-white/80 flex items-center justify-center mb-4 shadow-lg mx-auto">
-                  <span className="text-sky-600 text-2xl font-bold">Q</span>
+                <div className="w-12 h-12 rounded-xl bg-[#111111] flex items-center justify-center mb-4 mx-auto">
+                  <span className="text-white text-lg font-extrabold">Q</span>
                 </div>
-                <p className="text-xs font-semibold text-sky-600 uppercase tracking-widest mb-3">
-                  Question
+                <p className="text-[11px] font-bold text-[#D93F4D] uppercase tracking-[0.08em] mb-2">
+                  Recall Prompt
                 </p>
               </div>
               
-              <h3 className="text-xl md:text-2xl font-bold text-slate-900 leading-snug mb-8 px-4">
+              <h3 className="text-xl md:text-2xl font-bold text-[#1B1B1B] leading-snug mb-8 px-4">
                 {question}
               </h3>
               
               <div className="absolute bottom-6 left-0 right-0">
-                <div className="flex items-center justify-center gap-2 text-sm text-slate-600 animate-pulse">
-                  <span className="inline-flex h-2 w-2 rounded-full bg-sky-400"></span>
-                  <span>Click or press Space to flip</span>
+                <div className="flex items-center justify-center gap-2 text-xs font-medium text-[#5D6570]">
+                  <span className="inline-flex h-1.5 w-1.5 rounded-full bg-[#D93F4D]"></span>
+                  <span>Click or press Space to reveal answer</span>
                 </div>
               </div>
             </div>
@@ -85,18 +84,17 @@ export default function FlashcardCard({
 
           {/* Back of Card */}
           <div 
-            className="absolute inset-0 w-full h-full backface-hidden rounded-3xl overflow-hidden"
+            className="absolute inset-0 w-full h-full backface-hidden rounded-2xl overflow-hidden border border-[#047857]/30 bg-[#111111] shadow-[0_12px_32px_rgba(17,17,17,0.14)]"
             style={{ transform: 'rotateY(180deg)' }}
           >
-            <div className="absolute inset-0 bg-gradient-to-br from-sky-500 to-blue-600" />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent" />
+            <div className="absolute inset-x-0 top-0 h-1 bg-[#047857]" />
             
             <div className="relative z-10 h-full flex flex-col items-center justify-center p-8 text-center">
               <div className="mb-6">
-                <div className="w-16 h-16 rounded-full bg-white/15 flex items-center justify-center mb-4 shadow-inner mx-auto">
-                  <span className="text-white text-2xl font-bold">A</span>
+                <div className="w-12 h-12 rounded-xl bg-[#047857] flex items-center justify-center mb-4 mx-auto">
+                  <span className="text-white text-lg font-extrabold">A</span>
                 </div>
-                <p className="text-xs font-semibold text-white/80 uppercase tracking-widest mb-3">
+                <p className="text-[11px] font-bold text-[#6EE7B7] uppercase tracking-[0.08em] mb-2">
                   Answer
                 </p>
               </div>
@@ -106,9 +104,9 @@ export default function FlashcardCard({
               </div>
               
               <div className="absolute bottom-6 left-0 right-0">
-                <div className="flex items-center justify-center gap-2 text-sm text-white/85">
-                  <span className="inline-flex h-2 w-2 rounded-full bg-white/70"></span>
-                  <span>Click again to see question</span>
+                <div className="flex items-center justify-center gap-2 text-xs font-medium text-white/75">
+                  <span className="inline-flex h-1.5 w-1.5 rounded-full bg-[#6EE7B7]"></span>
+                  <span>Click again to return to prompt</span>
                 </div>
               </div>
             </div>
