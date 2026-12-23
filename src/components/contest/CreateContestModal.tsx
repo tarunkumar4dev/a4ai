@@ -4,12 +4,15 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   X, Link2, Copy, Clock, Eye, EyeOff,
   Camera, Monitor, Check, MessageCircle,
-  Zap, Unlock, BookOpen, CalendarClock, ChevronDown, Trophy, Users,
+  Zap, Unlock, BookOpen, CalendarClock, ChevronDown, Trophy, Users, ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import { ContestApiError, type AnswerMode, type CreateContestResponse } from "@/lib/contestApi";
-import { buildContestPayload, clampDuration, createTapGuard, localToIso } from "./contestPayload";
+import {
+  buildContestPayload, clampDuration, contestModeError, createTapGuard, enterContestMode, leaveContestMode, localToIso,
+  snapshotBeforeContestMode, type ContestModeSnapshot,
+} from "./contestPayload";
 
 // ==================== TYPES ====================
 interface CreateContestProps {
@@ -40,6 +43,12 @@ interface ContestSettings {
   scheduledAt: string | null;
   expiresAt: string | null;
   maxAttempts: number;
+  /** contest mode (large class, proctored): see contestPayload.ts */
+  contestMode: boolean;
+  shuffleQuestions: boolean;
+  shuffleOptions: boolean;
+  singleDevice: boolean;
+  faceCheck: boolean;
 }
 
 // ==================== CONSTANTS ====================
@@ -58,16 +67,20 @@ const ANSWER_MODES: { value: AnswerMode; label: string; desc: string; icon: Reac
   { value: "teacher_release", label: "Don't show — I'll publish results later", desc: "Students see results when you tap “Publish results” in My contests", icon: Clock },
   { value: "none", label: "Never show answers", desc: "Only you see the results", icon: EyeOff },
 ];
+// What contest mode really does, in one line: enforced by the system vs. only detected.
+const CONTEST_MODE_NOTE =
+  "Enforced: start time lock, one device per student, shuffled order, deadline. Only detected, not stopped: tab switch, looking away, copy/paste. A second phone or screenshots cannot be stopped.";
+
 const ANSWER_MODE_SHORT: Record<AnswerMode, string> = {
   instant: "After each question", after_test: "After submitting", teacher_release: "When you publish", none: "Never",
 };
 
 // ==================== TOGGLE ====================
-const Toggle = ({ enabled, onChange, label, description, icon: Icon }: {
-  enabled: boolean; onChange: (v: boolean) => void; label: string; description: string; icon: React.FC<any>;
+const Toggle = ({ enabled, onChange, label, description, icon: Icon, disabled }: {
+  enabled: boolean; onChange: (v: boolean) => void; label: string; description: string; icon: React.FC<any>; disabled?: boolean;
 }) => (
-  <button type="button" role="switch" aria-checked={enabled} onClick={() => onChange(!enabled)}
-    className="w-full flex items-center gap-3 py-3 min-h-[56px] text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900">
+  <button type="button" role="switch" aria-checked={enabled} aria-disabled={disabled || undefined} disabled={disabled} onClick={() => onChange(!enabled)}
+    className={`${disabled ? "opacity-60 " : ""}w-full flex items-center gap-3 py-3 min-h-[56px] text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900`}>
     <span className={`p-2.5 rounded-xl ${enabled ? "bg-gray-900 text-white" : "bg-gray-100 text-gray-500"}`}><Icon size={18} /></span>
     <span className="flex-1 min-w-0">
       <span className="block text-sm font-bold text-gray-900">{label}</span>
@@ -123,6 +136,11 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
     scheduledAt: null,
     expiresAt: null,
     maxAttempts: 1,
+    contestMode: false,
+    shuffleQuestions: false,
+    shuffleOptions: false,
+    singleDevice: false,
+    faceCheck: false,
   });
 
   const updateSetting = useCallback(
@@ -143,6 +161,20 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
   const [openSection, setOpenSection] = useState<Record<string, boolean>>({ basics: true });
   const toggleSection = (k: string) => setOpenSection((o) => ({ ...o, [k]: !o[k] }));
 
+  // Contest mode overrides several choices; what they were is kept here so switching it off puts them back.
+  const beforeContestMode = useRef<ContestModeSnapshot | null>(null);
+  const toggleContestMode = (on: boolean) => {
+    if (on) {
+      beforeContestMode.current = snapshotBeforeContestMode(settings);
+      setSettings(enterContestMode(settings));
+      setOpenSection((o) => ({ ...o, schedule: true }));   // start and end time are required: show them
+    } else {
+      setSettings(leaveContestMode(settings, beforeContestMode.current));
+      beforeContestMode.current = null;
+    }
+  };
+  const answerModes = settings.contestMode ? ANSWER_MODES.filter((m) => m.value !== "instant") : ANSWER_MODES;
+
   const durationOptions = useMemo(() =>
     DURATION_OPTIONS.some((o) => o.value === settings.duration)
       ? DURATION_OPTIONS
@@ -156,8 +188,11 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
     return null;
   }, [settings.scheduledAt, settings.expiresAt]);
 
+  const contestError = useMemo(() => contestModeError(settings), [settings]);
+
   const handleCreate = useCallback(async () => {
     if (scheduleError) { toast.error(scheduleError); return; }
+    if (contestError) { toast.error(contestError); setOpenSection((o) => ({ ...o, schedule: true })); return; }
     setIsCreating(true);
     try {
       const { contestApi } = await import("@/lib/contestApi");
@@ -190,7 +225,7 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
     } finally {
       setIsCreating(false);
     }
-  }, [settings, questions, subject, classGrade, board, logoBase64, scheduleError, onCreated, updateSetting]);
+  }, [settings, questions, subject, classGrade, board, logoBase64, scheduleError, contestError, onCreated, updateSetting]);
 
   const handleCopy = useCallback(() => {
     if (!contestLink) return;
@@ -213,10 +248,10 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
 
   const durationLabel = durationOptions.find((o) => o.value === settings.duration)?.label || `${settings.duration} min`;
   const fmtLocal = (v: string | null) => (v ? new Date(v).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : null);
-  const scheduleSummary = settings.scheduledAt || settings.expiresAt
+  const scheduleSummary = settings.contestMode && contestError ? contestError : settings.scheduledAt || settings.expiresAt
     ? [fmtLocal(settings.scheduledAt) && `Opens ${fmtLocal(settings.scheduledAt)}`, fmtLocal(settings.expiresAt) && `closes ${fmtLocal(settings.expiresAt)}`].filter(Boolean).join(", ")
     : "Opens right away, no end time";
-  const proctorSummary = [settings.enableCamera ? "Camera on" : "Camera off",
+  const proctorSummary = settings.contestMode ? "Contest mode: camera, face check, tab switches, one device" : [settings.enableCamera ? "Camera on" : "Camera off",
     settings.enableTabDetection ? `${settings.maxWarnings} tab switches` : "Tab switches not counted",
     settings.allowBackNavigation ? "back allowed" : "no going back"].join(" · ");
 
@@ -243,6 +278,15 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
         {step === "configure" && (
           <>
             <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3">
+              <div className={`border rounded-2xl px-4 py-1 ${settings.contestMode ? "border-gray-900" : "border-gray-200"}`}>
+                <Toggle enabled={settings.contestMode} onChange={toggleContestMode} icon={ShieldCheck}
+                  label="Contest mode (large class, proctored)"
+                  description="Shuffled order, one device, face check, camera and tab detection, one attempt; needs a start and an end time" />
+                {settings.contestMode && (
+                  <p className="text-xs text-gray-700 pb-3" data-testid="contest-mode-note">{CONTEST_MODE_NOTE}</p>
+                )}
+              </div>
+
               <Section title="Basics" summary={`${settings.title || "Untitled"} · ${durationLabel}`} open={!!openSection.basics} onToggle={() => toggleSection("basics")} icon={Clock}>
                 <label className="block">
                   <span className="text-xs font-bold text-gray-700">Contest title</span>
@@ -265,7 +309,7 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
                 </div>
               </Section>
 
-              <Section title="Schedule (optional)" summary={scheduleSummary} open={!!openSection.schedule} onToggle={() => toggleSection("schedule")} icon={CalendarClock}>
+              <Section title={settings.contestMode ? "Schedule (required)" : "Schedule (optional)"} summary={scheduleSummary} open={!!openSection.schedule} onToggle={() => toggleSection("schedule")} icon={CalendarClock}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="block">
                     <span className="text-xs font-bold text-gray-700">Opens at</span>
@@ -280,15 +324,15 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
                       className="mt-1 w-full px-3 min-h-[48px] rounded-xl border border-gray-300 text-sm text-gray-900 outline-none focus:border-gray-900 bg-white" />
                   </label>
                 </div>
-                <p className={`text-xs ${scheduleError ? "text-red-700 font-semibold" : "text-gray-600"}`}>
-                  {scheduleError || "Leave empty to open the contest right away with no end time."}
+                <p className={`text-xs ${scheduleError || contestError ? "text-red-700 font-semibold" : "text-gray-600"}`}>
+                  {scheduleError || contestError || (settings.contestMode ? "Required in contest mode." : "Leave empty to open the contest right away with no end time.")}
                 </p>
               </Section>
 
               <Section title="Results" summary={ANSWER_MODE_SHORT[settings.answerMode] === "Never" ? "Answers never shown" : `Answers: ${ANSWER_MODE_SHORT[settings.answerMode].toLowerCase()}`}
                 open={!!openSection.results} onToggle={() => toggleSection("results")} icon={Trophy}>
                 <div className="space-y-2" role="radiogroup" aria-label="Answer visibility">
-                  {ANSWER_MODES.map((mode) => {
+                  {answerModes.map((mode) => {
                     const Icon = mode.icon;
                     const isActive = settings.answerMode === mode.value;
                     return (
@@ -313,8 +357,8 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
 
               <Section title="Proctoring" summary={proctorSummary} open={!!openSection.proctoring} onToggle={() => toggleSection("proctoring")} icon={Camera}>
                 <div className="divide-y divide-gray-100">
-                  <Toggle enabled={settings.enableCamera} onChange={(v) => updateSetting("enableCamera", v)} label="Camera" description="Students keep the front camera on" icon={Camera} />
-                  <Toggle enabled={settings.enableTabDetection} onChange={(v) => updateSetting("enableTabDetection", v)} label="Count tab switches" description="Leaving the test page counts; at the limit it auto-submits" icon={Monitor} />
+                  <Toggle enabled={settings.enableCamera} onChange={(v) => updateSetting("enableCamera", v)} label="Camera" description="Students keep the front camera on" icon={Camera} disabled={settings.contestMode} />
+                  <Toggle enabled={settings.enableTabDetection} onChange={(v) => updateSetting("enableTabDetection", v)} label="Count tab switches" description="Leaving the test page counts; at the limit it auto-submits" icon={Monitor} disabled={settings.contestMode} />
                   <Toggle enabled={settings.allowBackNavigation} onChange={(v) => updateSetting("allowBackNavigation", v)} label="Allow going back" description="Students can return to earlier questions" icon={Unlock} />
                 </div>
                 {settings.enableTabDetection && (
@@ -329,11 +373,12 @@ export const CreateContestModal = ({ isOpen, onClose, questions, testTitle, subj
                 )}
               </Section>
 
-              <Section title="Attempts" summary={settings.maxAttempts === 1 ? "1 attempt per student" : `${settings.maxAttempts} attempts per student`}
+              <Section title="Attempts" summary={settings.contestMode ? "1 attempt (contest mode)" : settings.maxAttempts === 1 ? "1 attempt per student" : `${settings.maxAttempts} attempts per student`}
                 open={!!openSection.attempts} onToggle={() => toggleSection("attempts")} icon={Users}>
                 <div className="grid grid-cols-3 gap-2" role="group" aria-label="Attempts per student">
                   {[1, 2, 3].map((n) => (
-                    <button key={n} type="button" aria-pressed={settings.maxAttempts === n} onClick={() => updateSetting("maxAttempts", n)} className={chip(settings.maxAttempts === n)}>
+                    <button key={n} type="button" aria-pressed={settings.maxAttempts === n} disabled={settings.contestMode && n !== 1} onClick={() => updateSetting("maxAttempts", n)}
+                      className={`${chip(settings.maxAttempts === n)} disabled:opacity-40`}>
                       {n} {n === 1 ? "attempt" : "attempts"}
                     </button>
                   ))}
