@@ -88,7 +88,9 @@ export async function downloadReceiptPdf(r: ReceiptData): Promise<void> {
   y += 10;
   if (r.remarks) { pdf.setFont("helvetica", "normal").setFontSize(10).text(`Remarks: ${r.remarks}`.slice(0, 110), L, y); y += 8; }
 
+  const contact = [r.institute.contact_phone, r.institute.contact_email].filter(Boolean).join("  ·  ");
   pdf.setFont("helvetica", "normal").setFontSize(8).setTextColor(100, 116, 139);
+  if (contact) pdf.text(contact, L, 281);
   pdf.text(`Computer-generated receipt · academic year ${r.academic_year} · printed ${new Date().toLocaleString("en-IN")}`, L, 285);
   pdf.save(receiptFileName(r));
 }

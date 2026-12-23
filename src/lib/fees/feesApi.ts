@@ -288,7 +288,7 @@ export async function kickSender(): Promise<void> {
 
 export interface ReceiptData {
   receipt_number: string; payment_date: string; academic_year: string;
-  institute: { name: string; logo_url: string | null };
+  institute: { name: string; logo_url: string | null; contact_phone: string | null; contact_email: string | null };
   student: { name: string; roll_no: string | null; class_name: string | null };
   parent_name: string | null;
   lines: { fee_name: string; period: string; amount: number; balance_now: number }[];

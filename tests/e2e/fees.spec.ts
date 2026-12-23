@@ -116,7 +116,7 @@ class FeeDb {
         const p = table.endsWith("by_token") ? this.payments[0] : this.payments.find(x => x.id === body.p_payment_id)!;
         if (!p) return this.json(route, { code: "P0002", message: "This receipt link has expired or is not valid" }, 404);
         const s = this.student(p.student_id);
-        return this.json(route, { receipt_number: p.receipt, payment_date: p.date, academic_year: "2026-27", institute: { name: "MSIT", logo_url: null },
+        return this.json(route, { receipt_number: p.receipt, payment_date: p.date, academic_year: "2026-27", institute: { name: "MSIT", logo_url: null, contact_phone: null, contact_email: null },
           student: { name: s.name, roll_no: s.roll_no, class_name: "10th class" }, parent_name: s.parent_name,
           lines: p.allocs.map(a => ({ fee_name: "Tuition", period: this.installments.find(i => i.id === a.id)!.label, amount: a.amount, balance_now: 1000 })),
           total: p.amount, mode: p.mode, reference: null, remarks: null, received_by_name: "Owner", is_reversed: p.reversed,
