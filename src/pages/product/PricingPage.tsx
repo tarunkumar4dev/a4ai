@@ -1,7 +1,9 @@
 // src/pages/product/PricingPage.tsx
 import React, { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import PageShell from "@/components/site/PageShell";
+import CustomPlanBuilder from "@/components/pricing/CustomPlanBuilder";
+import "@/components/pricing/pricing.css";
 import {
   Check,
   Users,
@@ -15,6 +17,7 @@ import {
   UserCheck,
   Phone,
   Mail,
+  SlidersHorizontal,
 } from "lucide-react";
 
 type AudienceKey = "individual" | "institute" | "college";
@@ -74,60 +77,6 @@ const GlobalStyles = () => {
         }
       }
 
-      .btn-black-action {
-        background: #000000 !important;
-        color: #ffffff !important;
-        border: 1px solid #000000 !important;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15) !important;
-        transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
-        border-radius: 14px !important;
-        font-weight: 700 !important;
-      }
-      .btn-black-action * { color: #ffffff !important; stroke: #ffffff !important; }
-      @media (hover: hover) { 
-        .btn-black-action:hover { 
-          background: #262626 !important; 
-          transform: translateY(-1px);
-          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25) !important; 
-        } 
-      }
-
-      .btn-peach-action {
-        background: #f75961 !important;
-        color: #ffffff !important;
-        border: 1px solid #f75961 !important;
-        box-shadow: 0 4px 14px rgba(247, 89, 97, 0.25) !important;
-        transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
-        border-radius: 14px !important;
-        font-weight: 700 !important;
-      }
-      .btn-peach-action * { color: #ffffff !important; stroke: #ffffff !important; }
-      @media (hover: hover) {
-        .btn-peach-action:hover {
-          background: #e8454d !important;
-          transform: translateY(-1px);
-          box-shadow: 0 6px 20px rgba(247, 89, 97, 0.35) !important;
-        }
-      }
-
-      .btn-white-action {
-        background: #000000 !important;
-        color: #ffffff !important;
-        border: 1px solid #000000 !important;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
-        transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
-        border-radius: 14px !important;
-        font-weight: 700 !important;
-      }
-      .btn-white-action * { color: #ffffff !important; stroke: #ffffff !important; }
-      @media (hover: hover) {
-        .btn-white-action:hover {
-          background: #262626 !important;
-          transform: translateY(-1px);
-          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1) !important;
-        }
-      }
-
       .per-student-pill {
         display: inline-flex;
         align-items: center;
@@ -177,7 +126,6 @@ interface PlanCard {
   studentLimit?: string;
   teacherLimit?: string;
   perStudent?: string;
-  buttonGradient?: string;
   buttonLabel?: { normal: string; popular: string };
   unavailable?: string[];
   isSales?: boolean;
@@ -325,7 +273,6 @@ const plans: Record<AudienceKey, PlanCard[]> = {
         "Calendar & scheduling",
         "Email + chat support",
       ],
-      buttonGradient: "btn-black-action",
     },
     {
       name: "Plus",
@@ -346,7 +293,6 @@ const plans: Record<AudienceKey, PlanCard[]> = {
         "Priority phone support",
       ],
       popular: true,
-      buttonGradient: "btn-black-action",
     },
     {
       name: "Enterprise",
@@ -368,7 +314,6 @@ const plans: Record<AudienceKey, PlanCard[]> = {
         "White-label branding",
         "Data migration assistance",
       ],
-      buttonGradient: "btn-black-action",
       buttonLabel: { normal: "Talk to Sales", popular: "Talk to Sales" },
       isSales: true,
     },
@@ -408,6 +353,10 @@ export default function PricingPage() {
   const [audience, setAudience] = useState<AudienceKey>("individual");
   const [billingPeriod, setBillingPeriod] = useState<PeriodKey>("monthly");
   const navigate = useNavigate();
+  // "Custom plan" lives in the address (?plan=custom&…), so it can be linked to and Back leaves it.
+  const [searchParams] = useSearchParams();
+  const isCustom = searchParams.get("plan") === "custom";
+  const openCustom = () => navigate("/pricing?plan=custom");
 
   const cards = plans[audience];
 
@@ -419,7 +368,7 @@ export default function PricingPage() {
     <PageShell
       meta={{
         title: "Pricing — a4ai",
-        description: "a4ai plans for teachers, coaching institutes and colleges. Start free with 1 test paper a month; paid plans from ₹199/month.",
+        description: "a4ai plans for teachers, coaching institutes and colleges. Start free with 1 test paper a month, pick a plan from ₹199/month, or build a custom plan and see its price.",
         path: "/pricing",
       }}
     >
@@ -428,46 +377,68 @@ export default function PricingPage() {
 
       <div className="relative mx-auto max-w-6xl px-4 pt-12 sm:pt-16 pb-16 bg-white">
         {/* ── HEADER ── */}
-        <div className="mx-auto max-w-3xl text-center bg-white">
-          <h1 className="text-3xl md:text-4xl tracking-tight text-neutral-900" style={hx}>
-            Test papers in 10 seconds. Starting at ₹5/day.
-          </h1>
-          
-          <div className="mt-4 space-y-2">
-            <p className="text-[15px] text-slate-600" style={hx}>
-              Drag &amp; drop NCERT questions —{" "}
-              <span className="text-[#f75961] font-semibold">paper ready in 10 sec.</span>
-            </p>
-            <p className="text-[15px] text-slate-600" style={hx}>
-              Let AI build it for you —{" "}
-              <span className="text-[#f75961] font-semibold">done in under 2 minutes.</span>
-            </p>
-          </div>
+        <div className="relative mx-auto max-w-5xl text-center">
+          {isCustom && <HeroArt />}
+          {isCustom ? (
+            <>
+              <h1 className="font-extrabold tracking-[-0.03em] text-[#1B1B1B]" style={{ fontSize: "clamp(2.25rem, 1.6rem + 2.6vw, 3.5rem)", lineHeight: 1.08 }}>
+                Build your <span className="text-[#F95D6A]">plan</span>
+              </h1>
+              <p className="mx-auto mt-3 max-w-[500px] text-[16px] leading-relaxed text-[#5D6570] sm:text-[17px]">
+                Pay only for what you use. Set your month, pick your features, and see the price right away.
+              </p>
+            </>
+          ) : (
+            <>
+              <h1 className="text-3xl md:text-4xl tracking-tight text-neutral-900" style={hx}>
+                Test papers in 10 seconds. Starting at ₹5/day.
+              </h1>
+
+              <div className="mt-4 space-y-2">
+                <p className="text-[15px] text-slate-600" style={hx}>
+                  Drag &amp; drop NCERT questions —{" "}
+                  <span className="text-[#D93F4D] font-semibold">paper ready in 10 sec.</span>
+                </p>
+                <p className="text-[15px] text-slate-600" style={hx}>
+                  Let AI build it for you —{" "}
+                  <span className="text-[#D93F4D] font-semibold">done in under 2 minutes.</span>
+                </p>
+              </div>
+            </>
+          )}
 
           {/* ── AUDIENCE TOGGLE ── */}
           <div
-            className="mt-6 inline-flex items-center gap-1 rounded-2xl border px-1 py-1 shadow-sm backdrop-blur bg-white/80 border-slate-200"
+            className="gl-dock mx-auto mt-7 grid max-w-[420px] grid-cols-2 gap-1 !rounded-[28px] p-1.5 md:inline-grid md:max-w-none md:grid-cols-[repeat(4,auto)] md:!rounded-full"
             role="tablist"
+            aria-label="Plans for"
           >
             {([
               { id: "individual", label: "Teachers", icon: <Users size={16} /> },
               { id: "institute", label: "Institutes", icon: <Building size={16} /> },
               { id: "college", label: "Colleges & Schools", icon: <GraduationCap size={16} /> },
+              { id: "custom", label: "Custom plan", icon: <SlidersHorizontal size={16} /> },
             ] as const).map((t) => {
-              const active = audience === t.id;
+              const active = t.id === "custom" ? isCustom : !isCustom && audience === t.id;
               return (
                 <button
                   key={t.id}
-                  onClick={() => setAudience(t.id)}
+                  type="button"
+                  onClick={() => {
+                    if (t.id === "custom") {
+                      if (!isCustom) openCustom();
+                      return;
+                    }
+                    setAudience(t.id);
+                    if (isCustom) navigate("/pricing");
+                  }}
                   role="tab"
                   aria-selected={active}
-                  className={
-                    "mx-0.5 flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm transition " +
-                    (active
-                      ? "bg-slate-900 text-white shadow-sm ring-1 ring-black/5"
-                      : "text-slate-700 hover:bg-white/70 ring-1 ring-transparent")
-                  }
-                  style={hx}
+                  className={`gl-btn min-h-[44px] px-3 text-[13px] sm:px-5 sm:text-[14px] ${
+                    active
+                      ? t.id === "custom" ? "gl-coral" : "gl-black"
+                      : `border border-transparent ${t.id === "custom" ? "text-[#D93F4D] hover:bg-[#FFF1EC]" : "text-slate-700 hover:bg-white"}`
+                  }`}
                 >
                   {t.icon}
                   {t.label}
@@ -477,6 +448,7 @@ export default function PricingPage() {
           </div>
 
           {/* ── BILLING TOGGLE ── */}
+          {!isCustom && (
           <div className="mt-4 flex items-center justify-center gap-3 bg-white">
             <span
               className={`text-sm ${billingPeriod === "monthly" ? "text-slate-900" : "text-slate-500"}`}
@@ -487,15 +459,13 @@ export default function PricingPage() {
             <button
               type="button"
               role="switch"
+              aria-label="Yearly billing"
               aria-checked={billingPeriod === "yearly"}
+              data-state={billingPeriod === "yearly" ? "checked" : "unchecked"}
               onClick={() => setBillingPeriod((p) => (p === "monthly" ? "yearly" : "monthly"))}
-              className="relative h-6 w-12 rounded-full bg-[#f75961] p-0 appearance-none border-0 outline-none ring-0 focus:outline-none focus:ring-0 shadow-inner cursor-pointer"
+              className="gl-switch gl-switch-choice"
             >
-              <span
-                className={`absolute top-[4px] left-[4px] h-4 w-4 rounded-full bg-white shadow transition-transform duration-300 ${
-                  billingPeriod === "yearly" ? "translate-x-[24px]" : ""
-                }`}
-              />
+              <span />
             </button>
             <span
               className={`text-sm ${billingPeriod === "yearly" ? "text-slate-900" : "text-slate-500"}`}
@@ -507,15 +477,20 @@ export default function PricingPage() {
               2 months FREE
             </span>
           </div>
+          )}
         </div>
 
+        {isCustom ? (
+          <CustomPlanBuilder initialAudience={audience === "individual" ? "teacher" : "institute"} />
+        ) : (
+        <>
         {/* ── PRICING CARDS ── */}
         <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3 bg-white">
           {cards.map((plan, i) => {
             const price = plan.price[billingPeriod];
             const note = plan.priceNote?.[billingPeriod] || "";
             const isFree = plan.free;
-            const buttonGradient = plan.popular ? "btn-peach-action" : (plan.buttonGradient || "btn-black-action");
+            const buttonStyle = plan.popular ? "gl-coral" : "gl-black";
             const isSales = plan.isSales || false;
 
             /* per-day badge for yearly billing */
@@ -625,7 +600,7 @@ export default function PricingPage() {
                       navigate("/contact");
                     }
                   }}
-                  className={`mt-3 inline-flex h-11 w-full items-center justify-center rounded-[14px] font-bold px-4 text-[14px] cursor-pointer ${buttonGradient}`}
+                  className={`gl-btn mt-3 h-12 w-full px-4 text-[14px] ${buttonStyle}`}
                   style={hx}
                 >
                   {isSales
@@ -679,6 +654,19 @@ export default function PricingPage() {
           })}
         </div>
 
+        {/* ── CUSTOM PLAN ── */}
+        <div className="mt-8 flex flex-col items-start justify-between gap-5 rounded-[28px] border border-[#F6D5D9] bg-gradient-to-br from-[#FFF1EC] to-[#FFDDE1] p-6 sm:flex-row sm:items-center sm:p-8">
+          <div>
+            <h2 className="text-xl font-bold tracking-tight text-[#1B1B1B] sm:text-2xl">Want something different?</h2>
+            <p className="mt-1.5 max-w-xl text-[15px] leading-relaxed text-[#5D6570]">
+              Set how many tests you create and answer sheets you check, switch on the features you need, and see your monthly price.
+            </p>
+          </div>
+          <button type="button" onClick={() => { openCustom(); window.scrollTo(0, 0); }} className="gl-btn gl-coral min-h-[50px] w-full shrink-0 px-7 text-[15px] sm:w-auto">
+            <SlidersHorizontal size={16} aria-hidden="true" /> Build your plan
+          </button>
+        </div>
+
         {/* ── CTA BANNER ── */}
         <div className="mt-14 bg-slate-900 rounded-2xl p-6 sm:p-8 text-white">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-6 bg-transparent">
@@ -699,7 +687,7 @@ export default function PricingPage() {
             </div>
             <button
               onClick={() => navigate("/signup")}
-              className="flex-shrink-0 bg-white text-slate-900 text-sm px-6 py-3.5 rounded-xl hover:bg-slate-100 transition-colors flex items-center gap-2 shadow-lg cursor-pointer"
+              className="gl-btn gl-white min-h-[50px] flex-shrink-0 px-6 text-sm"
               style={hx}
             >
               Try Free — No card needed
@@ -727,10 +715,10 @@ export default function PricingPage() {
               <button
                 type="button"
                 onClick={() => setBillingPeriod("monthly")}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`gl-btn h-8 px-3.5 text-xs ${
                   billingPeriod === "monthly"
-                    ? "bg-slate-900 text-white shadow-xs"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    ? "gl-black"
+                    : "gl-white"
                 }`}
                 style={hx}
               >
@@ -739,10 +727,10 @@ export default function PricingPage() {
               <button
                 type="button"
                 onClick={() => setBillingPeriod("yearly")}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
+                className={`gl-btn h-8 !gap-1 px-3.5 text-xs ${
                   billingPeriod === "yearly"
-                    ? "bg-slate-900 text-white shadow-xs"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    ? "gl-black"
+                    : "gl-white"
                 }`}
                 style={hx}
               >
@@ -867,7 +855,7 @@ export default function PricingPage() {
                           {r.action === "popular" ? (
                             <button
                               onClick={() => navigate("/contact")}
-                              className="btn-peach-action h-8 px-3.5 rounded-[12px] text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-1 shadow-sm"
+                              className="gl-btn gl-coral h-9 !gap-1 px-4 text-xs"
                               style={hx}
                             >
                               Popular <ArrowRight size={12} />
@@ -875,7 +863,7 @@ export default function PricingPage() {
                           ) : r.action === "sales" ? (
                             <button
                               onClick={handleSalesClick}
-                              className="bg-slate-900 hover:bg-slate-800 text-white h-8 px-3.5 rounded-[12px] text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-1 shadow-sm transition-colors"
+                              className="gl-btn gl-black h-9 !gap-1 px-4 text-xs"
                               style={hx}
                             >
                               Talk to Sales <Mail size={12} />
@@ -883,7 +871,7 @@ export default function PricingPage() {
                           ) : r.action === "contact" ? (
                             <button
                               onClick={() => navigate("/contact")}
-                              className="btn-black-action h-8 px-3.5 rounded-[12px] text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-1 shadow-sm"
+                              className="gl-btn gl-black h-9 !gap-1 px-4 text-xs"
                               style={hx}
                             >
                               Contact <ArrowRight size={12} />
@@ -891,7 +879,7 @@ export default function PricingPage() {
                           ) : (
                             <button
                               onClick={() => navigate("/contact")}
-                              className="btn-peach-action h-8 px-3.5 rounded-[12px] text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-1 shadow-sm"
+                              className="gl-btn gl-coral h-9 !gap-1 px-4 text-xs"
                               style={hx}
                             >
                               Get Started <ArrowRight size={12} />
@@ -906,6 +894,9 @@ export default function PricingPage() {
             </table>
           </div>
         </div>
+
+        </>
+        )}
 
         {/* ── FAQ ── */}
         <div className="mt-14 max-w-4xl mx-auto bg-white">
@@ -956,7 +947,7 @@ export default function PricingPage() {
           </p>
           <button
             onClick={() => navigate("/signup")}
-            className="inline-flex items-center gap-2 rounded-[14px] px-8 py-3.5 text-[15px] font-bold btn-peach-action cursor-pointer shadow-md"
+            className="gl-btn gl-coral min-h-[52px] px-4 text-[14px] sm:px-8 sm:text-[15px]"
             style={hx}
           >
             <Sparkles size={16} />
@@ -970,5 +961,31 @@ export default function PricingPage() {
       </div>
     </div>
     </PageShell>
+  );
+}
+
+/* Line drawings either side of the custom-plan heading (wide screens only). */
+function HeroArt() {
+  return (
+    <>
+      <svg className="absolute left-0 top-0 hidden h-[120px] w-[180px] lg:block" viewBox="0 0 180 120" fill="none" aria-hidden="true">
+        <path d="M8 78c-8 26 38 36 74 30s54-34 74-30 6 24-6 16 8-30 24-40" stroke="#F9A3AB" strokeWidth="2" strokeDasharray="5 6" strokeLinecap="round" />
+        <rect x="58" y="22" width="52" height="68" rx="9" transform="rotate(8 58 22)" fill="#FFD3D9" />
+        <rect x="38" y="20" width="54" height="70" rx="9" transform="rotate(-9 38 20)" fill="#fff" stroke="#F95D6A" strokeWidth="2.5" />
+        <path d="m50 37 28-4.500M52 49l30-4.700M54 61l20-3.200" stroke="#F9A3AB" strokeWidth="3.500" strokeLinecap="round" />
+        <circle cx="96" cy="76" r="16" fill="#D93F4D" />
+        <path d="m89 76 5 5 9-10" stroke="#fff" strokeWidth="3.500" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M130 18c1 8 3 10 11 11-8 1-10 3-11 11-1-8-3-10-11-11 8-1 10-3 11-11Z" fill="#FFC94D" />
+        <path d="M18 20l7 8M10 34l9 4M32 8l3 9" stroke="#F95D6A" strokeWidth="2.500" strokeLinecap="round" />
+      </svg>
+      <svg className="absolute right-0 top-0 hidden h-[120px] w-[190px] lg:block" viewBox="0 0 190 120" fill="none" aria-hidden="true">
+        <path d="M4 84c18 20 48 28 74 18s26-34 12-36-18 20 2 24 22-6 34-14" stroke="#F9A3AB" strokeWidth="2" strokeDasharray="5 6" strokeLinecap="round" />
+        <path d="M172 10 84 44l26 14 62-48Z" fill="#FFEDEF" stroke="#F95D6A" strokeWidth="2.500" strokeLinejoin="round" />
+        <path d="m172 10-62 48 2 26 60-74Z" fill="#F95D6A" stroke="#D93F4D" strokeWidth="2.500" strokeLinejoin="round" />
+        <path d="m172 10-46 58 24 22 22-80Z" fill="#FFB9C0" stroke="#F95D6A" strokeWidth="2.500" strokeLinejoin="round" />
+        <path d="M54 22c1 7 3 9 10 10-7 1-9 3-10 10-1-7-3-9-10-10 7-1 9-3 10-10Z" fill="#B9AEF5" />
+        <circle cx="76" cy="14" r="3" fill="#FFC94D" />
+      </svg>
+    </>
   );
 }

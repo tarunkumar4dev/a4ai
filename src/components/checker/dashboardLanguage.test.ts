@@ -62,6 +62,8 @@ const EXEMPT: string[] = [
   "src/pages/LandingPage.tsx",
   "src/pages/FeaturesPage.tsx",
   "src/pages/product/PricingPage.tsx",
+  "src/components/pricing/",                             // custom plan builder on /pricing
+  "src/lib/pricing/",
   "src/pages/company/",                                  // careers, privacy
   "src/pages/legal/",                                    // terms
   "src/pages/Rules.tsx",

@@ -1,6 +1,7 @@
 // ContactPage.tsx — short contact form for schools and institutes. Posts to the
 // `submit-contact` Edge Function (same payload as before; requirements stay empty).
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import { Loader2, Mail, Phone } from "lucide-react";
 import { toast } from "sonner";
 import PageShell, { BTN_PRIMARY, Container } from "@/components/site/PageShell";
@@ -13,7 +14,13 @@ const FIELD =
 const LABEL = "mb-1.5 block text-[13px] font-semibold text-[#374151]";
 
 export default function ContactPage() {
-  const [form, setForm] = useState(EMPTY);
+  // "Get this plan" on /pricing opens this page with the plan already written in the message.
+  const fromPricing = useLocation().state as { organizationType?: string; message?: string } | null;
+  const [form, setForm] = useState(() => ({
+    ...EMPTY,
+    organizationType: ORG_TYPES.find((t) => t === fromPricing?.organizationType) ?? EMPTY.organizationType,
+    message: fromPricing?.message ?? EMPTY.message,
+  }));
   const [submitting, setSubmitting] = useState(false);
   const [hp, setHp] = useState("");
 
@@ -119,7 +126,7 @@ export default function ContactPage() {
                 <label htmlFor="c-message" className={LABEL}>Message</label>
                 <textarea
                   id="c-message"
-                  rows={4}
+                  rows={form.message.includes("\n") ? 9 : 4}
                   className={`${FIELD} h-auto py-3`}
                   placeholder="What would you like to use a4ai for?"
                   value={form.message}
