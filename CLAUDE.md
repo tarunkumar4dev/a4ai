@@ -569,6 +569,14 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - Known after 33: a student in an EXTRA batch is not on that batch's attendance roster (get_class_roster reads
   batch_id/lab_batch_id). Teacher-side lists (useMyScope / TeacherStudentsTab) still filter on batch_id. Moving
   batch_id A → B drops an explicit extra membership of A. HOD can't bulk-upload / assign (admin only by request).
+- [x] Roll no per class (24 Dec, branch fix/roll-no-per-class, NOT applied): live had a hand-made index (in no migration)
+  `students_unique_roll_active` = unique (institute_id, roll_no) → a new class's roll 1, 2, 3 clashed with another class's and
+  bulk_add_students said "Duplicate: this student already exists" (Brain Train, 23 Dec: 11 new students refused, none existed).
+  `66_roll_no_per_class.sql` (+ rollback): unique (institute_id, coalesce(section_id, department_id, zero-uuid),
+  lower(btrim(roll_no))) for active students; old index dropped; bulk_add_students names the clash ("Roll no 5 is already
+  used by Asha in Class 12 (Commerce)"); stops before changing anything if a class already repeats a roll (live: 0).
+  Upload preview flags the same roll twice for one class in the file. Test `supabase/tests/66_roll_no_per_class_test.py`.
+- [ ] Run 66 + VERIFY + `notify pgrst, 'reload schema';`, then re-upload the "Download to fix (CSV)" rows.
 
 - [x] HOD off + simple teacher attendance (20 Nov, branch feat/hod-off-simple-attendance, uncommitted).
   Root cause (live, read-only): teacher Tarun has teaching_assignments Science/Science; Science batch has 0 students
