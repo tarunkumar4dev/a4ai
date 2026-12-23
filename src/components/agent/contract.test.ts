@@ -1,4 +1,4 @@
-// Contract test: every event variant of contract 1.4 (RAG-BACKEND docs/agent_openapi_v2.json, snapshot in
+// Contract test: every event variant of contract 1.6 (RAG-BACKEND docs/agent_openapi_v2.json, snapshot in
 // src/lib/agent/contract/) has a typed fixture, survives the wire parser unchanged, goes through the reducer, and
 // renders. A new event type in the backend fails here (and at compile time in fixtures.ts / chatState.eventToBlock).
 import { createElement } from "react";
@@ -27,7 +27,19 @@ const eventRefs = ((spec as { components: { schemas: { MessageItem: { properties
   .components.schemas.MessageItem.properties.events.anyOf.find((x) => x.items)!.items!.oneOf).map((r) => r.$ref.split("/").pop()!);
 const typeOf = (name: string) => { const t = schemas[name].properties?.type; return t?.const ?? t?.default ?? null; };
 
-describe("contract 1.5 ↔ UI", () => {
+describe("contract 1.6 ↔ UI", () => {
+  it("the snapshot is 1.6 and has the confirm-before-generate fields the UI types rely on", () => {
+    const doc = spec as { info: { version: string }; components: { schemas: Record<string, { properties: Record<string, unknown> }> } };
+    const s = doc.components.schemas;
+    expect(doc.info.version).toBe("1.6");
+    expect(Object.keys(s.Blueprint.properties)).toEqual(expect.arrayContaining(["draft_id", "question_count", "difficulty", "chapter_number", "needs_confirmation"]));
+    expect(Object.keys(s.PaperPreview.properties)).toContain("test_id");
+    for (const name of ["ChatRequest", "VoiceChatRequest"]) expect(Object.keys(s[name].properties), name).toEqual(expect.arrayContaining(["confirm_draft_id", "blueprint_edits"]));
+    expect((s.UiAction.properties.action as { enum: string[] }).enum).toContain("highlight_generate");
+    // the fee approvals of main stay in the PendingApproval union (the 1.6 backend branch predates them)
+    expect((s.PendingApproval.properties.action as { enum: string[] }).enum).toEqual(expect.arrayContaining(["finalize_test", "fee_waive"]));
+  });
+
   it("the snapshot lists 17 event schemas (1.4 adds speech + ui_action, 1.5 audio) and every one has a fixture", () => {
     const types = eventRefs.map(typeOf);
     expect(types).not.toContain(null);
