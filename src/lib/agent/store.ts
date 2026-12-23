@@ -12,7 +12,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { AgentHttpError, isAgentPdfPath } from "./client";
 import { getAgentApi, isMissingEndpoint } from "./api";
 import { chatReducer, initialChatState, type Block, type ChatAction, type ChatState, type Feedback } from "./chatState";
-import type { AgentEvent, ChatRequest, MetaResponse, SessionItem, StoredMessage, VoiceChatOpts } from "./types";
+import type { AgentEvent, BlueprintSection, ChatRequest, MetaResponse, SessionItem, StoredMessage, VoiceChatOpts } from "./types";
 import { clearAgentStorage, isSafeId, loadPref, purgeLegacyAgentStorage, savePref, titleFrom } from "./persist";
 import { replayMessages } from "./replay";
 import { addRecentQuery, agentKeys, findSession, placeSession, removeSession } from "./queries";
@@ -57,6 +57,9 @@ export const HX_ERR = {
   "error.offline": "Internet nahi hai. Internet aate hi dobara try karein.",
   "error.network": "a4ai Agent tak nahi pahunch paaye. Internet check karke dobara try karein.",
 } as const;
+/** The blueprint confirm button's text per panel language, shown as the user's bubble (== "blueprint.confirm" in the
+ *  dictionaries, checked by a test; inline so the store does not pull the dictionaries into the initial bundle). */
+export const CONFIRM_BUBBLE = { hinglish: "Haan, paper banao", en: "Yes, make the paper", hi: "हाँ, पेपर बनाइए" } as const;
 const tNow = (k: keyof typeof HX_ERR | "error.rate", p?: { s: number }) => (k === "error.rate" ? `Bahut zyada requests ho gayi. ${p?.s ?? 30} second baad try karein.` : HX_ERR[k]);
 
 export function friendlyError(err: unknown, now = Date.now()): FriendlyError | null {
@@ -417,6 +420,22 @@ class AgentStore {
     const body: ChatRequest = { message: text, session_id: this.state.chat.sessionId };
     if (opts?.bargeIn) body.cancel_current = true;
     this.stream(body, opts?.voice === true, opts?.voiceOpts);
+  };
+
+  /**
+   * 1.6: Confirm on a blueprint that needs_confirmation. Sends `confirm_draft_id` (+ the teacher's `blueprint_edits`)
+   * instead of a message; the user bubble shows the button's own text. No-op while busy or without a session
+   * (the draft belongs to a session), so a double tap sends once.
+   */
+  confirmBlueprint = (draftId: string, edits?: BlueprintSection[] | null) => {
+    const sessionId = this.state.chat.sessionId;
+    if (!draftId || !sessionId || this.state.chat.busy) return;
+    if (this.state.load === "loading") { this.loadCtrl?.abort(); this.set({ load: "ok" }); }
+    const ui = agentLang.get().ui;
+    this.dispatch({ type: "send", text: CONFIRM_BUBBLE[ui], lang: htmlLang(ui) });
+    const body: ChatRequest = { session_id: sessionId, confirm_draft_id: draftId };
+    if (edits?.length) body.blueprint_edits = edits.slice(0, 6);
+    this.stream(body);
   };
 
   /** A spoken message (voice layer): same chat, same history; the server adds `speech` (and with tts "stream",
