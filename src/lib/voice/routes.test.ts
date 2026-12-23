@@ -38,6 +38,9 @@ describe("route registry", () => {
       .toBe(`/dashboard?tab=assignments&assignment=${UUID}&view=copies`);
     expect(resolveRoute("test_generator.check", { test_id: UUID }, "admin")?.to).toBe(`/dashboard/test-generator?tab=check&test=${UUID}`);
     expect(resolveRoute("test_generator.check", { test_id: "../x" }, "admin")).toBeNull();
+    expect(resolveRoute("test_generator.ai", { test_id: UUID }, "teacher")?.to).toBe(`/dashboard/test-generator?tab=ai&test=${UUID}`);
+    expect(resolveRoute("test_generator.ai", { test_id: "../x" }, "teacher")).toBeNull(); // a bad id is refused
+    expect(resolveRoute("test_generator.ai", {}, "teacher")?.to).toBe("/dashboard/test-generator?tab=ai");
     expect(resolveRoute("student.profile", { student_id: UUID }, "proctor")?.to).toBe(`/institute/students/${UUID}`);
     expect(resolveRoute("student.profile", {}, "proctor")).toBeNull();
     expect(resolveRoute("practice", { class: "10", subject: "Science" }, "teacher")?.to).toBe("/practice?class=10&subject=Science");
