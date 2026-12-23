@@ -72,10 +72,12 @@ it("draws the picture of a big class with the top ten first, and says who is in 
   await open();
   expect(calls()).toHaveLength(1);
   const o = calls()[0];
-  expect(o).toMatchObject({ title: "Unit Test 2", meta: "Class 10 · Maths", batch: "10-A", podium: 3, graceNote: true });
+  expect(o).toMatchObject({ title: "Unit Test 2", meta: "Class 10 · Maths", batch: "10-A", podium: 3 });
+  expect(o).not.toHaveProperty("graceNote");                              // no footnote about grace on a picture parents see
   expect(o.rows).toHaveLength(10);
   expect(o.rows[0]).toMatchObject({ rank: 1, name: "Student A", marks: "30", max: 30, tied: false });
-  expect(o.rows[4].marks).toBe("24+2*");                                  // 26 final = 24 from the AI + 2 grace: shown as such
+  expect(o.rows[4].marks).toBe("26");                                     // 26 final = 24 from the AI + 2 grace: one number
+  for (const r of o.rows) expect(r.marks).not.toMatch(/\+|\*/);
   expect(o.chips).toEqual(["Top 10 of 12", "Class average 81.7%"]);        // the average of all 12, not only the ten shown
   expect(document.body.querySelector("img")!.getAttribute("src")).toBe("blob:picture-1");
 });
@@ -88,7 +90,7 @@ it("offers the sizes that make sense and redraws when one is chosen", async () =
   await flush();
   expect(calls().at(-1)!.rows).toHaveLength(3);
   expect(calls().at(-1)!.chips[0]).toBe("Top 3 of 12");
-  expect(calls().at(-1)!.graceNote).toBe(false);                          // the grace-marks student (5th) is not in it
+  expect(calls().at(-1)!.rows.map(r => r.marks)).toEqual(["30", "29", "28"]);
   await click(button(/Everyone/));
   await flush();
   expect(calls().at(-1)!.rows).toHaveLength(12);

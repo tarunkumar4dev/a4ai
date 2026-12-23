@@ -4,7 +4,8 @@
 
 import React, { useMemo } from "react";
 import { effectiveMarks } from "./AiGradeBreakdown";
-import { isChecked, questionNumbers, sheetTotal } from "./checkerExport";
+import { isChecked, questionNumbers } from "./checkerExport";
+import { finalTotal } from "./copyTotal";
 import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -17,8 +18,8 @@ const BUCKETS = [
 ];
 
 export function percentOf(s: CheckSheet, maxOverride?: number | null): number | null {
-  const total = sheetTotal(s);
   const max = maxOverride ?? Number(s.max_marks ?? s.ai_result?.max_marks ?? 0);
+  const total = finalTotal(s, max || null);
   return total != null && max > 0 ? (total / max) * 100 : null;
 }
 

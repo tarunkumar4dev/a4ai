@@ -5,7 +5,7 @@ import MathText from "../MathText";
 // The marking scheme and the copies are done by the server worker, so the page can be closed meanwhile;
 // this view only reads their state (every few seconds while something is pending).
 // A checked copy is final at once (migration 47 approves it): the AI's marks are not edited here — the teacher can
-// add grace marks on top (shown as 27+2*) or check the copy again.
+// add grace marks on top (the total shows 21; the teacher also sees "19 + 2 grace = 21") or check the copy again.
 // The view has three states:
 //   setup    – nothing sent for checking yet: class list + a "leaderboard comes here" placeholder
 //   checking – copies are being checked: only the waiting message and an "Add paper" button
@@ -28,9 +28,8 @@ import {
   countedTotal,
 } from "./copyCheckerApi";
 import { addSheetPages, createSheetPageList } from "./addSheetPages";
-import {
-  BLOCK_REASON, baseTotal, blockReasons, exportSessionResults, graceOf, isChecked, marksText, sheetTotal,
-} from "./checkerExport";
+import { BLOCK_REASON, blockReasons, exportSessionResults, graceOf, isChecked } from "./checkerExport";
+import { copyTotal, finalTotal, graceBreakdown, totalOutOf, totalText } from "./copyTotal";
 import { humanError } from "./checkerFetch";
 import { downloadMarkedCopy, markedCopyPages } from "./markedCopyExport";
 import { downloadAdvancedReport } from "./advancedReportExport";
@@ -404,12 +403,12 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
   /** Grace marks on top of the AI's marks (the AI's marks themselves are not edited). */
   async function giveGrace(s: CheckSheet) {
-    const base = baseTotal(s) ?? 0;
     const max = (session?.rubric ? countedTotal(session.rubric) : null) ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null);
+    const base = copyTotal(s, max)?.earned ?? 0;
     const room = Math.min(100, max != null ? Math.max(0, Math.floor((max - base) * 2) / 2) : 100);
     const v = await edit({
       title: `Grace marks · ${nameOf(s)}`,
-      description: `Checked marks: ${base}${max != null ? ` / ${max}` : ""}. Grace marks are added on top and shown with a star, e.g. ${base}+2*.${max != null ? ` At most ${room} here.` : ""} Leave empty for none.`,
+      description: `Checked marks: ${base}${max != null ? ` / ${max}` : ""}. Grace marks are added to the total, e.g. ${base} + 2 grace = ${base + 2}. Students and parents see only the total.${max != null ? ` At most ${room} here.` : ""} Leave empty for none.`,
       fields: [{ name: "grace", label: "Grace marks", value: graceOf(s) ? String(graceOf(s)) : "", maxLength: 5, inputMode: "decimal", placeholder: "e.g. 2" }],
       validate: ({ grace }) => {
         const t = (grace || "").trim();
@@ -428,7 +427,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       const row = await setGraceMarks(s.id, g);
       const next = { ...s, grace_marks: Number(row.grace_marks ?? g), final_marks: row.final_marks, status: row.status };
       patchSheet(s.id, { grace_marks: next.grace_marks, final_marks: next.final_marks, status: next.status });
-      toast.success(g ? `${nameOf(s)}: ${marksText(next)}${max != null ? `/${max}` : ""}` : `${nameOf(s)}: grace marks removed`);
+      toast.success(g ? `${nameOf(s)}: ${totalOutOf(next, max)} (${graceBreakdown(next, max) ?? "no grace counted"})` : `${nameOf(s)}: grace marks removed`);
     } catch (e) {
       toast.error(humanError(e));
     }
@@ -597,7 +596,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   // the flag-off build never depends on the migration being in.
   const givenToClass = useMemo(() => new Set(
     sheets.flatMap(s => (s.leniency_audit || []).filter(e => !e.undone_at).map(e => e.sub_id))), [sheets]);
-  const scored = sheets.filter(s => isChecked(s) && sheetTotal(s) != null).length;
+  const scored = sheets.filter(s => isChecked(s) && finalTotal(s) != null).length;
   const phase: "setup" | "checking" | "results" = waiting > 0 ? "checking" : scored > 0 ? "results" : "setup";
   const failedCount = sheets.filter(s => s.status === "failed").length;
   /** failed copies that a retry can fix (while the scheme itself failed, its own Retry re-queues them) */
@@ -758,13 +757,13 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     );
 
   /** Everything not on the leaderboard: no copy yet, uploaded but not sent, or failed. */
-  const notChecked = sheets.filter(s => !(isChecked(s) && sheetTotal(s) != null));
+  const notChecked = sheets.filter(s => !(isChecked(s) && finalTotal(s) != null));
   /** whose copy "Add paper" opens next, if someone in the list still has none */
   const nextPaper = nextWithoutCopy();
 
   /** One student as a card (also used for "Not checked yet" under the leaderboard). */
   const studentRow = (s: CheckSheet) => {
-    const scored = isChecked(s) && sheetTotal(s) != null;
+    const scored = isChecked(s) && finalTotal(s) != null;
     const wait = s.status === "checking" ? checkingState(s) : null;
     const accent = s.status === "failed" ? "ck-card--fail" : wait?.held ? "ck-card--warn" : wait ? "ck-card--busy" : "";
     return (
@@ -785,7 +784,10 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           </span>
           <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-1.5">
             {scored && (
-              <span className="ck-chip ck-chip--green font-bold tabular-nums">{marksText(s)}/{session?.rubric ? countedTotal(session.rubric) : (s.max_marks ?? s.ai_result?.max_marks)}</span>
+              <span className="ck-chip ck-chip--green font-bold tabular-nums"
+                title={graceBreakdown(s, session?.rubric ? countedTotal(session.rubric) : null) ?? undefined}>
+                {totalOutOf(s, session?.rubric ? countedTotal(session.rubric) : null)}
+              </span>
             )}
           </span>
         </button>
@@ -1363,8 +1365,9 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   const pageCount = sheet.pages.length;
   /** checked = final (no approval step) */
   const done = isChecked(sheet) && !!r;
-  const grace = graceOf(sheet);
   const maxMarks = (session.rubric ? countedTotal(session.rubric) : null) ?? (Number(sheet.max_marks ?? r?.max_marks ?? 0) || null);
+  /** teacher only: "19 + 2 grace = 21" under the headline total */
+  const grace = graceBreakdown(sheet, maxMarks);
   const pct = percentOf(sheet, maxMarks);
   const sessionSolutions = (session.solutions as unknown as Solutions | null) ?? null;
   const sheetAdvice = (sheet.advice as unknown as Advice | null) ?? null;
@@ -1524,15 +1527,13 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
             <>
               <div className="ck-panel rounded-2xl p-4 sm:p-5">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="text-4xl font-extrabold tabular-nums tracking-tight text-gray-900">{marksText(sheet)}</span>
+                  <span className="text-4xl font-extrabold tabular-nums tracking-tight text-gray-900">{totalText(sheet, maxMarks)}</span>
                   {maxMarks != null && <span className="text-lg font-bold text-gray-500">/ {maxMarks}</span>}
                   <span className="ml-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200">
                     Checked{pct != null && ` · ${Math.round(pct)}%`}
                   </span>
                 </div>
-                {grace > 0 && (
-                  <p className="mt-1.5 text-xs font-semibold text-gray-600">{baseTotal(sheet)} checked + {grace} grace (*) = {sheetTotal(sheet)}</p>
-                )}
+                {grace && <p className="mt-1.5 text-xs font-semibold text-gray-600">{grace}</p>}
                 <div className="ck-bar ck-bar--ink mt-3 h-1.5" aria-hidden="true">
                   <span style={{ "--p": Math.min(1, (pct ?? 0) / 100) } as React.CSSProperties} />
                 </div>
@@ -1567,7 +1568,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                   </div>
                 )}
                 <button onClick={onGrace} className="ck-btn ck-btn-secondary mt-3.5 min-h-[44px] w-full rounded-xl px-4 text-[13px] sm:w-auto">
-                  <CirclePlus size={15} aria-hidden="true" /> {grace ? `Change grace marks (+${grace})` : "Give grace marks"}
+                  <CirclePlus size={15} aria-hidden="true" /> {graceOf(sheet) ? `Change grace marks (+${graceOf(sheet)})` : "Give grace marks"}
                 </button>
                 <p className="mt-2 text-[11.5px] leading-4 text-gray-500">The checked marks can't be changed. Grace marks are added on top and shown with a *.</p>
               </div>

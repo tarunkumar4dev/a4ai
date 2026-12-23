@@ -19,7 +19,7 @@ import type {
   Advice, AdviceLeaf, GradedQuestion, PointGrade, Solutions, StepStatus,
 } from "./AiGradeBreakdown";
 import { ERROR_LABEL, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGradeBreakdown";
-import { publishedMarksText, sheetTotal } from "./checkerExport";
+import { finalTotal, totalText } from "./copyTotal";
 import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import { fitPages } from "./reportSize";
 import type { Delivery, TeacherDownloads } from "./reportDownload";
@@ -350,8 +350,8 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
   }
 
   if (REPORT_OVAL) f.y += 26;
-  const total = sheetTotal(sheet) ?? 0;
-  const totalStr = publishedMarksText(sheet) ?? fmt(total);   // one final number, never "17+2*"
+  const total = finalTotal(sheet, paperMax) ?? 0;
+  const totalStr = totalText(sheet, paperMax) ?? fmt(total);   // one final number (copyTotal.ts), never "19+2*"
   const pct = paperMax > 0 ? total / paperMax : 0;
   const scoreCol = pct >= 0.75 ? COL.green : pct >= 0.5 ? COL.amber : COL.red;
   ctx.font = `bold 88px ${SANS}`;
@@ -890,7 +890,7 @@ export async function buildAdvancedReportPdf(
 
   const f = new Flow([session.title, opts.blind ? null : sheet.student_name].filter(Boolean).join(" · "));
   overview(f, session, sheet, counted, paperMax, advice, opts.blind, rubricQ);
-  howItWent(f, counted, sheetTotal(sheet) ?? 0, paperMax, classAverage(opts.classSheets || [], paperMax));
+  howItWent(f, counted, finalTotal(sheet, paperMax) ?? 0, paperMax, classAverage(opts.classSheets || [], paperMax));
   topicsCard(f, counted, advice);
   summaryTable(f, counted, advice);
   all.forEach((q, i) => {

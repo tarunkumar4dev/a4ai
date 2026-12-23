@@ -3,11 +3,15 @@
 import { supabase } from "@/lib/supabaseClient";
 import { indianMobile10, waLink } from "@/lib/parentNotify";
 import { shrinkPdf, UPLOAD_LIMIT_BYTES } from "@/lib/pdfCompress";
-import { graceOf, isPublishable, sheetTotal } from "./checkerExport";
+import { graceOf, isPublishable } from "./checkerExport";
+import { finalTotal } from "./copyTotal";
 import { BUCKET, countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 import { buildMarkedCopyPdf, markedCopyFileName, markedCopyPages } from "./markedCopyExport";
 
 export const LINK_DAYS = 7;
+/** Part of the stored parent PDF's name. Bump it whenever what the PDF draws changes, or an old file with the same
+ *  marks is handed out again: "parent-v1" files from 14-16 Dec still print grace as "19+2*" (fixed 16 Dec, 86f7a4a). */
+export const PARENT_PDF_VERSION = "parent-v2";
 export type ParentContact = { id: string; name: string; parent_phone: string | null; is_active: boolean | null };
 export type CopyScore = { total: number; max: number; percent: number };
 
@@ -18,8 +22,8 @@ export function isTest(session: CheckSession) {
 
 export function copyScore(sheet: CheckSheet, paperMax?: number): CopyScore | null {
   if (!isPublishable(sheet) || !sheet.ai_result || sheet.submission_id) return null;
-  const total = sheetTotal(sheet);
   const max = Number(paperMax ?? sheet.ai_result.max_marks ?? sheet.max_marks);
+  const total = finalTotal(sheet, Number.isFinite(max) ? max : null);
   if (total == null || !Number.isFinite(total) || !Number.isFinite(max) || max <= 0 || total < 0 || total > max) return null;
   return { total, max, percent: Math.round(total / max * 1000) / 10 };
 }
@@ -112,7 +116,7 @@ async function renderCopy(session: CheckSession, sheet: CheckSheet, signal: Abor
 async function pdfLink(session: CheckSession, sheet: CheckSheet, teacherId: string, score: CopyScore, signal: AbortSignal) {
   const store = supabase.storage.from(BUCKET);
   const folder = `${teacherId}/${session.id}/${sheet.id}/rendered`;
-  const input = JSON.stringify(["parent-v1", session.title, score, sheet.student_id, sheet.student_name, sheet.roll_no,
+  const input = JSON.stringify([PARENT_PDF_VERSION, session.title, score, sheet.student_id, sheet.student_name, sheet.roll_no,
     sheet.checked_at, graceOf(sheet), sheet.pages, sheet.ai_result]);
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
   const name = `parent_${Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("")}.pdf`;

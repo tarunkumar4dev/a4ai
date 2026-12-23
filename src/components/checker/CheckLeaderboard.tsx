@@ -1,5 +1,6 @@
 // src/components/checker/CheckLeaderboard.tsx
-// The leaderboard of a Check Copies session: checked copies ranked by score (AI marks + grace marks, shown as 27+2*).
+// The leaderboard of a Check Copies session: checked copies ranked by their final total (copyTotal.ts: AI marks + grace,
+// shown as one number; the teacher sees "+2 grace" beside it and "19 + 2 grace = 21" on hover).
 // Batch-wise: when the check holds students from two or more of the teacher's classes, each class gets its own
 // ranking (and its own top three) under a tab, plus an "Overall" tab with everyone together. The top three of a
 // ranking stand on a podium with medals; tap a student to open the copy, "⋯" for grace marks / download / re-check.
@@ -10,7 +11,7 @@ import { Share2, Trophy } from "lucide-react";
 import { useMyScope } from "@/hooks/useMyScope";
 import ActionsMenu, { type Action } from "./ActionsMenu";
 import Medal from "./Medal";
-import { baseTotal, graceOf, marksText } from "./checkerExport";
+import { copyTotal, graceBreakdown } from "./copyTotal";
 import {
   assignBatches, averagePct, buildBoards, medalName, NO_CLASS, OVERALL, placeLabel, placeOf, podiumOf, type Board, type RankedRow,
 } from "./leaderboardRanks";
@@ -97,7 +98,7 @@ export default function CheckLeaderboard({ sheets, paperMax, nameOf, onOpen, act
 
   const podium = podiumOf(active.rows);
   const list = podium ? active.rows.filter(r => !podium.includes(r)) : active.rows;
-  const anyGrace = active.rows.some(r => graceOf(r.s) > 0);
+  const anyGrace = active.rows.some(r => (copyTotal(r.s, r.max)?.grace ?? 0) > 0);
   const panelId = `${uid}-panel`;
 
   return (
@@ -122,7 +123,7 @@ export default function CheckLeaderboard({ sheets, paperMax, nameOf, onOpen, act
 
       {anyGrace && (
         <p className="border-t border-gray-100 px-4 py-2.5 text-[11.5px] font-medium text-gray-600 sm:px-5">
-          <b className="font-extrabold text-gray-900">*</b> grace marks you added on top of the checked marks
+          Totals include the grace marks you added. Students and parents see only the total.
         </p>
       )}
 
@@ -192,7 +193,7 @@ function PodiumCard({ row, nameOf, onOpen, actions }: {
 }) {
   const { s, pct, max, rank, tied } = row;
   const place = placeOf(rank)!;
-  const grace = graceOf(s);
+  const t = copyTotal(s, max);
   const unsure = s.ai_result?.needs_review_count || 0;
   return (
     <li className="ck-pod" data-place={place}>
@@ -203,10 +204,11 @@ function PodiumCard({ row, nameOf, onOpen, actions }: {
         </span>
         <span className="mt-1 line-clamp-2 w-full break-words px-1 text-[13px] font-bold leading-[1.25] text-gray-900 sm:text-sm">{nameOf(s)}</span>
         <span className="mt-auto pt-2.5 text-base font-extrabold tabular-nums leading-none text-gray-900"
-          title={grace ? `${baseTotal(s)} checked + ${grace} grace` : undefined}>
-          {marksText(s)}{max != null && <span className="text-[11px] font-bold text-gray-500">/{max}</span>}
+          title={graceBreakdown(s, max) ?? undefined}>
+          {t?.total}{max != null && <span className="text-[11px] font-bold text-gray-500">/{max}</span>}
         </span>
         {pct != null && <span className="mt-1 text-[11px] font-bold tabular-nums text-gray-600">{Math.round(pct)}%</span>}
+        {!!t?.grace && <span className="mt-0.5 text-[10.5px] font-bold tabular-nums text-gray-500">+{t.grace} grace</span>}
         {unsure > 0 && <span className="mt-1 text-[10.5px] font-bold text-amber-700">{unsure} to review</span>}
       </button>
       {/* outside the card button (a button can't hold another one). A small round badge on the card's corner, clear
@@ -225,7 +227,7 @@ function ListRow({ row, nameOf, onOpen, actions }: {
   const { s, pct, max, rank } = row;
   const place = placeOf(rank);
   const unsure = s.ai_result?.needs_review_count || 0;
-  const grace = graceOf(s);
+  const t = copyTotal(s, max);
   return (
     <li className="relative">
       <button onClick={() => onOpen(s.id)} className="ck-row flex min-h-[68px] w-full items-center gap-3 py-3 pl-3.5 pr-14 text-left sm:pl-5 sm:pr-16">
@@ -241,11 +243,11 @@ function ListRow({ row, nameOf, onOpen, actions }: {
         </span>
         <span className="shrink-0 text-right">
           <span className="block text-base font-extrabold tabular-nums leading-tight text-gray-900"
-            title={grace ? `${baseTotal(s)} checked + ${grace} grace` : undefined}>
-            {marksText(s)}{max != null && <span className="text-xs font-bold text-gray-500">/{max}</span>}
+            title={graceBreakdown(s, max) ?? undefined}>
+            {t?.total}{max != null && <span className="text-xs font-bold text-gray-500">/{max}</span>}
           </span>
           <span className={`block text-[11px] font-bold ${unsure ? "text-amber-700" : "text-emerald-700"}`}>
-            {unsure ? `${unsure} to review` : "Checked"}
+            {unsure ? `${unsure} to review` : "Checked"}{t?.grace ? <span className="text-gray-500"> · +{t.grace} grace</span> : null}
           </span>
         </span>
       </button>

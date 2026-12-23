@@ -688,6 +688,12 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   (friendly error), copies stay 'checked' in the DB, so Teacher / Institute Analytics (approved + final_marks) miss them.
 - Known after the server queue: a direct copy is graded in one AI call (no chunking like assignment copies); the
   daily-limit message comes from the worker (job.error); FloatingMic overlaps the bottom dock on phones (pre-existing).
+- [x] Grace total everywhere (24 Dec, branch fix/grace-total-everywhere, both repos): ONE total rule =
+  `src/components/checker/copyTotal.ts` (approved final_marks − grace, else teacher_total ?? AI total; + grace lowered so the
+  total never passes the max; = the 47/55 trigger). Parent-facing (marked copy, advanced report, leaderboard picture, WhatsApp)
+  prints only "21/40"; teacher screens show "21" + "19 + 2 grace = 21". marksText/publishedMarksText/baseTotal/sheetTotal are
+  gone — never add a total anywhere else. Shared cases `copyTotal.cases.json` = RAG `tests/fixtures/copy_total_cases.json`
+  (`marked_copy.copy_total`). Parent PDF cache key → "parent-v2" (v1 files of 14–16 Dec printed "+2*").
 - [x] Check Copies: big PDF auto-compress (6 Dec, same branch, uncommitted; frontend only — no migration, no backend change).
   A PDF over 15 MB (answer-sheets bucket limit) is rebuilt in the browser before upload: `src/lib/pdfCompress.ts` (pdf.js draws
   each page at 150 dpi, long edge ≤ 2000 px = the backend's preprocess.py; JPEG q .8, stepped down per page to fit a 14 MB

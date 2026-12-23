@@ -16,8 +16,7 @@ import { pageBudget, TARGET_BYTES } from "@/lib/pdfCompress";
 import { countedTotal } from "./copyCheckerApi";
 import { pageUrls, renderInOrder } from "./copyPageImages";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
-import { effectiveTotal } from "./AiGradeBreakdown";
-import { publishedMarksText } from "./checkerExport";
+import { totalOutOf } from "./copyTotal";
 import { deliverPdf, type Delivery, type TeacherDownloads } from "./reportDownload";
 import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
@@ -390,10 +389,10 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
       return `${qMarksText(q, assignmentMode)}${c ? ` — ${c}` : ""} (answer not located on the pages)`;
     });
 
-  // One final total, "29/40" — never "27+2*" with a footnote. This copy goes to the student and their
-  // parent; the split between earned and awarded marks is the teacher's working and stays in their view.
+  // One final total, like 21/40 (copyTotal.ts), never a split like 19+2* with a footnote. This copy goes to the
+  // student and their parent; how the total was made up is the teacher's working and stays in their view.
   const paperMax = session.rubric ? countedTotal(session.rubric) : r.max_marks ?? sheet.max_marks;
-  const totalText = assignmentMode ? null : `${publishedMarksText(sheet) ?? effectiveTotal(r)}/${paperMax}`;
+  const totalText = assignmentMode ? null : totalOutOf(sheet, paperMax);
   const summaryTotal = assignmentMode ? null : totalText;
   const notes = sheetNotes(r.sheet_flags);
   let pdf: InstanceType<typeof jsPDF> | null = null;

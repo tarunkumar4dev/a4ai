@@ -8,7 +8,7 @@ import type { Place } from "./leaderboardRanks";
 export interface PosterRow {
   rank: number;
   name: string;
-  /** "27", or "27+2*" with grace marks */
+  /** the final total, "21" (copyTotal.ts totalText) — one number, grace already in it */
   marks: string;
   max: number | null;
   pct: number | null;
@@ -28,8 +28,6 @@ export interface PosterOptions {
   podium: number;
   /** small pills under the title: "Top 10 of 23", "Class average 71%" */
   chips: string[];
-  /** a * in the marks: say what it is */
-  graceNote: boolean;
   /** shown top right */
   date: string;
 }
@@ -46,7 +44,6 @@ const CHIPS_H = 52;
 const POD_GAP = 24;
 const PODIUM_H = 425;                 // the tallest card (first place)
 const ROW_H = 96;
-const GRACE_H = 64;
 const FOOT_H = 96;                    // under the card
 /** the biggest canvas (pixels) that phones draw reliably */
 const MAX_PIXELS = 12_000_000;
@@ -69,11 +66,11 @@ const TROPHY = [
 ];
 
 /** Where everything goes, from how many students are listed under the podium. */
-export function posterLayout(listed: number, podium: number, graceNote: boolean) {
+export function posterLayout(listed: number, podium: number) {
   const top = OUT + PAD + HEAD_H + 28 + CHIPS_H + 32;
   const rowsTop = top + (podium ? PODIUM_H + 32 : 0);
   const rowsEnd = rowsTop + listed * ROW_H;
-  const cardBottom = rowsEnd + (graceNote ? GRACE_H : 0) + 32;
+  const cardBottom = rowsEnd + 32;
   return { podiumTop: top, rowsTop, rowsEnd, cardBottom, height: cardBottom + FOOT_H };
 }
 
@@ -294,7 +291,7 @@ export async function renderLeaderboardPoster(o: PosterOptions): Promise<Blob> {
   }
   const podiumRows = o.rows.slice(0, o.podium);
   const listed = o.rows.slice(o.podium);
-  const L = posterLayout(listed.length, o.podium, o.graceNote);
+  const L = posterLayout(listed.length, o.podium);
 
   const medals = await Promise.all([
     ...podiumRows.map(r => loadMedal(placeOf(r.rank)!, PODIUM[placeOf(r.rank)!].medal, false)),
@@ -333,11 +330,6 @@ export async function renderLeaderboardPoster(o: PosterOptions): Promise<Blob> {
   chips(ctx, o.chips, OUT + PAD + HEAD_H + 28);
   if (podiumRows.length) podiumCards(ctx, podiumRows, medals, L.podiumTop);
   listRows(ctx, listed, listMedals, L.rowsTop, podiumRows.length > 0);
-  if (o.graceNote) {
-    box(ctx, X0, L.rowsEnd, CW, 2, C.line);
-    font(ctx, 22, 600);
-    text(ctx, "* grace marks added by the teacher on top of the checked marks", X0, L.rowsEnd + 40, C.faint);
-  }
   font(ctx, 22, 700);
   text(ctx, "Checked with a4ai  ·  a4ai.in", W / 2, L.cardBottom + 58, C.faint, "center");
 

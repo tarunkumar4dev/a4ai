@@ -243,11 +243,14 @@ it("shows a placeholder while the classes are being read", async () => {
   expect(pods()).toHaveLength(0);
 });
 
-it("shows grace marks and blind-mode names like before", async () => {
+it("shows the final total as the headline, the grace beside it, and blind-mode names", async () => {
   const graced = { ...sheet("a1", "Asha", 29), grace_marks: 2 } as CheckSheet;       // 27 from the AI + 2 grace
   await mount({ sheets: [graced, ...SHEETS.slice(1)], nameOf: (s: CheckSheet) => `Student ${s.id}` });
-  expect(host.textContent).toContain("27+2*");
-  expect(host.textContent).toContain("grace marks you added");
+  expect(host.textContent).toContain("29/");                                          // the headline is the final total
+  expect(host.textContent).not.toContain("27+2*");
+  expect(host.textContent).toContain("+2 grace");                                     // teacher-only note beside it
+  expect(host.textContent).toContain("Totals include the grace marks you added");
+  expect([...host.querySelectorAll("[title]")].map(e => e.getAttribute("title"))).toContain("27 + 2 grace = 29");
   expect(host.textContent).toContain("Student a1");
   expect(host.textContent).not.toContain("Asha");
 });

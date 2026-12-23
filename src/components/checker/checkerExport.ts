@@ -2,8 +2,9 @@
 // "Export Results" for a Check Copies session → one-sheet .xlsx, built in the browser from check_sheets.
 // SheetJS is loaded only when the teacher exports (keeps it out of the page bundle).
 
-import { effectiveMarks, effectiveTotal } from "./AiGradeBreakdown";
+import { effectiveMarks } from "./AiGradeBreakdown";
 import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
+import { copyTotal, storedGrace } from "./copyTotal";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -33,40 +34,9 @@ export const BLOCK_REASON: Record<string, string> = {
   blank_pages: "One or more pages were blank.",
 };
 
-/** Grace marks the teacher added on top of the AI's marks (0 before migration 47). */
-export const graceOf = (s: CheckSheet) => Math.max(0, Number(s.grace_marks ?? 0) || 0);
-
-/** The marks the checking gave (no grace). Approved: final_marks minus the grace (47 keeps final = AI + grace;
- *  older copies may carry marks typed at approval); otherwise the AI total. */
-export function baseTotal(s: CheckSheet): number | null {
-  if (s.status === "approved" && s.final_marks != null) return round1(Number(s.final_marks) - graceOf(s));
-  return s.ai_result ? effectiveTotal(s.ai_result) : null;
-}
-
-/** Total that counts for a copy: the checked marks + grace. */
-export function sheetTotal(s: CheckSheet): number | null {
-  const b = baseTotal(s);
-  return b == null ? null : round1(b + graceOf(s));
-}
-
-/** "27+2*" with grace marks (the * marks them), "27" without. null = not checked.
- *  Teacher-facing only — the split is the teacher's own working. Use publishedMarksText() for anything a
- *  student or parent reads. */
-export function marksText(s: CheckSheet): string | null {
-  const b = baseTotal(s);
-  if (b == null) return null;
-  const g = graceOf(s);
-  return g ? `${round1(b)}+${round1(g)}*` : `${round1(b)}`;
-}
-
-/** The one number a student and their parent see: "29", never "27+2*". A total that arrives as a sum
- *  invites the question the asterisk raises — how much of this did I actually earn — and the teacher has
- *  already answered it by awarding the marks. The breakdown stays in the teacher's view and in
- *  check_sheets.grace_marks; nothing is hidden from them. null = not checked. */
-export function publishedMarksText(s: CheckSheet): string | null {
-  const t = sheetTotal(s);
-  return t == null ? null : `${t}`;
-}
+/** Grace marks stored on the copy (0 before migration 47). The total itself — and how much of the grace counts —
+ *  comes from copyTotal.ts; nothing here adds marks up. */
+export const graceOf = storedGrace;
 
 export function questionNumbers(session: CheckSession, sheets: CheckSheet[]): string[] {
   const fromRubric = session.rubric?.questions.map(q => q.q_no) ?? [];
@@ -84,15 +54,16 @@ export async function exportSessionResults(session: CheckSession, sheets: CheckS
 
   const rows = sheets.map(s => {
     const r = s.ai_result;
-    const base = baseTotal(s);
-    const total = sheetTotal(s);
     const max = Number(s.max_marks ?? r?.max_marks ?? (session.rubric ? countedTotal(session.rubric) : session.total_marks) ?? 0) || null;
+    const t = copyTotal(s, max);              // teacher's sheet: marks, grace that counts, and the final total
+    const base = t?.earned ?? null;
+    const total = t?.total ?? null;
     const byQ = new Map((r?.graded_questions ?? []).map(q => [q.q_no, q]));
     return [
       s.student_name,
       s.roll_no ?? "",
       base ?? "",
-      base != null ? graceOf(s) : "",
+      t ? t.grace : "",
       total ?? "",
       max ?? "",
       total != null && max ? round1((total / max) * 100) : "",

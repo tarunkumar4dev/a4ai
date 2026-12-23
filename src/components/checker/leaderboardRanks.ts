@@ -1,12 +1,13 @@
 // src/components/checker/leaderboardRanks.ts
 // The logic behind the Check Copies leaderboard, kept free of React so it can be tested on its own:
-//   - rankSheets      checked copies ranked by score (AI marks + grace marks); equal scores share a rank: 1, 2, 2, 4
+//   - rankSheets      checked copies ranked by their final total (copyTotal.ts); equal scores share a rank: 1, 2, 2, 4
 //   - assignBatches   which of the teacher's classes (batches) each copy belongs to
 //   - buildBoards     one ranking per class, plus the combined one
 //   - podiumOf        the top places shown as medals
 
 import { percentOf } from "./CheckSessionAnalytics";
-import { isChecked, sheetTotal } from "./checkerExport";
+import { isChecked } from "./checkerExport";
+import { finalTotal } from "./copyTotal";
 import type { CheckSheet } from "./copyCheckerApi";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -32,12 +33,10 @@ export function rankSheets(
   for (const s of sheets) {
     if (!isChecked(s)) continue;
 
-    const total = sheetTotal(s);
+    const max = paperMax ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null);
+    const total = finalTotal(s, max);
     if (total == null) continue;
-    rows.push({
-      s, total, pct: percentOf(s, paperMax), rank: 0, tied: false,
-      max: paperMax ?? (Number(s.max_marks ?? s.ai_result?.max_marks ?? 0) || null),
-    });
+    rows.push({ s, total, pct: percentOf(s, paperMax), rank: 0, tied: false, max });
   }
   rows.sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.total - a.total || collator.compare(nameOf(a.s), nameOf(b.s)));
   rows.forEach((r, i) => {
