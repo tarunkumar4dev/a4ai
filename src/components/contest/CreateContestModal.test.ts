@@ -3,7 +3,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildContestPayload, clampDuration, createTapGuard, localToIso, type ContestFormSettings } from "./contestPayload";
+import {
+  buildContestPayload, clampDuration, contestModeError, createTapGuard, enterContestMode, leaveContestMode, localToIso,
+  snapshotBeforeContestMode, type ContestFormSettings,
+} from "./contestPayload";
 
 const createContest = vi.fn();
 vi.mock("@/lib/contestApi", async (orig) => ({
@@ -49,6 +52,39 @@ describe("contest payload", () => {
     g.block();
     now = 1300; expect(g.allowed()).toBe(false);
     now = 1400; expect(g.allowed()).toBe(true);
+  });
+});
+
+describe("contest mode payload", () => {
+  const build = (settings: ContestFormSettings) => buildContestPayload({ settings, subject: "E", classGrade: "12", questions: [] });
+  it("flags default to false and are always sent", () => {
+    const p = build(base);
+    expect([p.contest_mode, p.shuffle_questions, p.shuffle_options, p.single_device, p.face_check]).toEqual([false, false, false, false, false]);
+  });
+  it("contest mode sets every flag, camera, tab detection, one attempt, no instant", () => {
+    const on = enterContestMode({ ...base, answerMode: "instant", enableCamera: false, enableTabDetection: false, maxAttempts: 3 });
+    const p = build(on);
+    expect(p).toMatchObject({ contest_mode: true, shuffle_questions: true, shuffle_options: true, single_device: true, face_check: true,
+      enable_camera: true, enable_tab_detection: true, max_attempts: 1, answer_mode: "after_test" });
+  });
+  it("the payload itself forces one attempt and refuses instant even if the settings say otherwise", () => {
+    const p = build({ ...base, contestMode: true, maxAttempts: 3, answerMode: "instant", enableCamera: false });
+    expect(p).toMatchObject({ contest_mode: true, max_attempts: 1, answer_mode: "after_test", enable_camera: true, face_check: true });
+  });
+  it("a missing start or end time is an error with a message", () => {
+    const on = { ...base, contestMode: true };
+    expect(contestModeError(on)).toMatch(/start time and an end time/);
+    expect(contestModeError({ ...on, scheduledAt: "2026-12-30T10:00" })).toMatch(/end time/);
+    expect(contestModeError({ ...on, expiresAt: "2026-12-30T11:00" })).toMatch(/start time/);
+    expect(contestModeError({ ...on, scheduledAt: "2026-12-30T10:00", expiresAt: "2026-12-30T11:00" })).toBeNull();
+    expect(contestModeError(base)).toBeNull();
+  });
+  it("switching contest mode off restores the previous choices", () => {
+    const before: ContestFormSettings = { ...base, answerMode: "instant", enableCamera: false, enableTabDetection: false, maxAttempts: 3 };
+    const snap = snapshotBeforeContestMode(before);
+    const back = leaveContestMode(enterContestMode(before), snap);
+    expect(back).toMatchObject({ contestMode: false, answerMode: "instant", enableCamera: false, enableTabDetection: false, maxAttempts: 3 });
+    expect(build(back)).toMatchObject({ contest_mode: false, shuffle_questions: false, single_device: false, face_check: false, max_attempts: 3 });
   });
 });
 
@@ -106,5 +142,57 @@ describe("CreateContestModal (rendered)", { timeout: 30000 }, () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  const toggleContest = () => act(() => { (host.querySelector('[role="switch"][aria-checked]') as HTMLButtonElement).click(); });
+  const answerLabels = () => Array.from(host.querySelectorAll('[role="radio"]')).map((b) => b.textContent || "");
+  const setLocal = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+
+  it("contest mode: no start/end time blocks Create with a message; with both it sends the flags", async () => {
+    await render();
+    toggleContest();
+    expect(host.textContent).toMatch(/Contest mode \(large class, proctored\)/);
+    await create();
+    expect(createContest).not.toHaveBeenCalled();
+    expect(host.textContent).toMatch(/Contest mode needs a start time and an end time/);
+
+    const [start, end] = Array.from(host.querySelectorAll('input[type="datetime-local"]')) as HTMLInputElement[];
+    const soon = new Date(Date.now() + 86400000), later = new Date(Date.now() + 2 * 86400000);
+    const fmt = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    await setLocal(start, fmt(soon));
+    await create();
+    expect(createContest).not.toHaveBeenCalled();
+    expect(host.textContent).toMatch(/needs an end time/);
+    await setLocal(end, fmt(later));
+    await create();
+    expect(createContest).toHaveBeenCalledTimes(1);
+    expect(createContest.mock.calls[0][0]).toMatchObject({
+      contest_mode: true, shuffle_questions: true, shuffle_options: true, single_device: true, face_check: true,
+      enable_camera: true, enable_tab_detection: true, max_attempts: 1,
+    });
+  });
+
+  it("contest mode does not offer the instant answer mode; turning it off brings it and the old choices back", async () => {
+    await render();
+    await act(async () => { (host.querySelector('[role="radio"]') as HTMLButtonElement).click(); });   // first radio = instant
+    expect(answerLabels().some((l) => /after each question/.test(l))).toBe(true);
+    const two = Array.from(host.querySelectorAll("button")).find((b) => /^2 attempts$/.test(b.textContent?.trim() || ""))!;
+    await act(async () => { two.click(); });
+    expect(two.getAttribute("aria-pressed")).toBe("true");
+
+    toggleContest();
+    expect(answerLabels().some((l) => /after each question/.test(l))).toBe(false);
+    expect(two.disabled).toBe(true);
+    expect(host.querySelector('[data-testid="contest-mode-note"]')?.textContent).toMatch(/second phone or screenshots/);
+
+    toggleContest();
+    expect(answerLabels().some((l) => /after each question/.test(l))).toBe(true);
+    expect((host.querySelector('[role="radio"]') as HTMLButtonElement).getAttribute("aria-checked")).toBe("true");
+    expect(two.disabled).toBe(false);
+    expect(two.getAttribute("aria-pressed")).toBe("true");
   });
 });
