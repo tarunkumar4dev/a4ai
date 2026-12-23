@@ -151,7 +151,7 @@ function scenario(text: string): { events: Draft[]; delay: number } {
 
 /** A confirm turn (1.6): the blueprint with `draftId` is confirmed → paper (saved, has test_id) + a navigate action. */
 function confirmScenario(draftId: string): { events: Draft[]; delay: number } {
-  const testId = nextId("test").slice(0, 36);
+  const testId = nextId("t").slice(2); // a real uuid shape: the navigate action's test_id param is uuid-typed in the registry
   return { delay: 80, events: [
       ...tool("generate_questions", 3200),
       { type: "paper_preview", draft_id: draftId, test_id: testId, title: "Trigonometry — Unit Test",
