@@ -9,7 +9,8 @@ import { createPortal } from "react-dom";
 import { Copy, Download, Share2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useBackToClose } from "@/hooks/useBackToClose";
-import { graceOf, isPublishable, marksText } from "./checkerExport";
+import { isPublishable } from "./checkerExport";
+import { totalText } from "./copyTotal";
 import {
   averagePct, defaultScope, pickRows, podiumOf, posterFileName, shareScopes, type RankedRow, type ShareScope,
 } from "./leaderboardRanks";
@@ -49,11 +50,11 @@ export default function ShareLeaderboard({ rows: allRows, nameOf, title, meta, b
     const avg = averagePct(rows);
     return {
       title, meta, batch, date: today(),
-      rows: picked.map(r => ({ rank: r.rank, name: nameOf(r.s), marks: marksText(r.s) ?? "", max: r.max, pct: r.pct, tied: r.tied })),
+      // the final total only ("21", never "19+2*"): this picture goes to students and parents
+      rows: picked.map(r => ({ rank: r.rank, name: nameOf(r.s), marks: totalText(r.s, r.max) ?? "", max: r.max, pct: r.pct, tied: r.tied })),
       podium: podiumOf(picked)?.length ?? 0,
       chips: [picked.length < rows.length ? `Top ${picked.length} of ${rows.length}` : `${rows.length} checked`,
         ...(avg != null ? [`Class average ${avg}%`] : [])],
-      graceNote: picked.some(r => graceOf(r.s) > 0),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, scope, title, meta, batch]);

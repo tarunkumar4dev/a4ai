@@ -8,7 +8,7 @@
 
 import { effectiveMarks, type Advice, type GradedQuestion } from "./AiGradeBreakdown";
 import { isClean, safeText } from "./reportLanguage";
-import { sheetTotal } from "./checkerExport";
+import { finalTotal } from "./copyTotal";
 import type { CheckSheet } from "./copyCheckerApi";
 
 /** Below this many graded copies there is no class to average. A parent reading "class average 48%"
@@ -19,7 +19,7 @@ export type ClassAverage = { avgPct: number; copies: number };
 
 export function classAverage(sheets: CheckSheet[], paperMax: number): ClassAverage | null {
   if (!(paperMax > 0)) return null;
-  const totals = sheets.map(s => sheetTotal(s)).filter((t): t is number => t != null);
+  const totals = sheets.map(s => finalTotal(s, paperMax)).filter((t): t is number => t != null);
   if (totals.length < MIN_CLASS_COPIES) return null;
   const avg = totals.reduce((a, b) => a + b, 0) / totals.length;
   return { avgPct: Math.round((avg / paperMax) * 1000) / 10, copies: totals.length };

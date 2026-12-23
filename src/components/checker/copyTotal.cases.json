@@ -1,0 +1,151 @@
+{
+  "_about": "Shared cases for a copy's final total. Frontend: src/components/checker/copyTotal.test.ts. Backend copy: RAG-BACKEND test-generator-backend/tests/fixtures/copy_total_cases.json (tests/test_copy_total.py). Change both together. expect null = not checked yet.",
+  "cases": [
+    {
+      "name": "the reported copy: 19 checked + 2 grace on a 40-mark paper shows 21",
+      "sheet": { "status": "approved", "final_marks": 21, "grace_marks": 2, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 19, "grace": 2, "total": 21, "text": "21", "out_of": "21/40", "breakdown": "19 + 2 grace = 21" }
+    },
+    {
+      "name": "AI marks only, approved (migration 47)",
+      "sheet": { "status": "approved", "final_marks": 19, "grace_marks": 0, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "max_marks": 40 } },
+      "paper_max": null,
+      "expect": { "earned": 19, "grace": 0, "total": 19, "text": "19", "out_of": "19/40", "breakdown": null }
+    },
+    {
+      "name": "AI marks only, checked but not approved",
+      "sheet": { "status": "checked", "final_marks": null, "grace_marks": 0, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "max_marks": 40 } },
+      "paper_max": null,
+      "expect": { "earned": 19, "grace": 0, "total": 19, "text": "19", "out_of": "19/40", "breakdown": null }
+    },
+    {
+      "name": "teacher's per-question changes win over the AI total",
+      "sheet": { "status": "checked", "final_marks": null, "grace_marks": null, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "teacher_total": 20, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 20, "grace": 0, "total": 20, "text": "20", "out_of": "20/40", "breakdown": null }
+    },
+    {
+      "name": "changes + grace, approved: final_marks already holds both",
+      "sheet": { "status": "approved", "final_marks": 22, "grace_marks": 2, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "teacher_total": 20, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 20, "grace": 2, "total": 22, "text": "22", "out_of": "22/40", "breakdown": "20 + 2 grace = 22" }
+    },
+    {
+      "name": "changes + grace on a copy held back for review (status checked, no final_marks yet)",
+      "sheet": { "status": "checked", "final_marks": null, "grace_marks": 2, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "teacher_total": 20, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 20, "grace": 2, "total": 22, "text": "22", "out_of": "22/40", "breakdown": "20 + 2 grace = 22" }
+    },
+    {
+      "name": "approved total wins over the AI total (older copy, marks typed at approval)",
+      "sheet": { "status": "approved", "final_marks": 25, "grace_marks": 0, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 25, "grace": 0, "total": 25, "text": "25", "out_of": "25/40", "breakdown": null }
+    },
+    {
+      "name": "same copy not approved: the typed marks don't count",
+      "sheet": { "status": "checked", "final_marks": 25, "grace_marks": 0, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 19, "grace": 0, "total": 19, "text": "19", "out_of": "19/40", "breakdown": null }
+    },
+    {
+      "name": "grace that would pass the maximum is lowered to fit (half marks)",
+      "sheet": { "status": "checked", "final_marks": null, "grace_marks": 2, "ai_marks": 39.5, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 39.5, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 39.5, "grace": 0.5, "total": 40, "text": "40", "out_of": "40/40", "breakdown": "39.5 + 0.5 grace = 40" }
+    },
+    {
+      "name": "grace on a copy that already has full marks counts for nothing",
+      "sheet": { "status": "checked", "final_marks": null, "grace_marks": 3, "ai_marks": 40, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 40, "max_marks": 40 } },
+      "paper_max": null,
+      "expect": { "earned": 40, "grace": 0, "total": 40, "text": "40", "out_of": "40/40", "breakdown": null }
+    },
+    {
+      "name": "the paper maximum from the rubric caps grace even when the copy's own max is higher",
+      "sheet": { "status": "approved", "final_marks": 37, "grace_marks": 2, "ai_marks": 35, "max_marks": 45,
+                 "ai_result": { "total_marks_awarded": 35, "max_marks": 45 } },
+      "paper_max": 36,
+      "expect": { "earned": 35, "grace": 1, "total": 36, "text": "36", "out_of": "36/36", "breakdown": "35 + 1 grace = 36" }
+    },
+    {
+      "name": "earned marks are never cut, even above the maximum (a grading error stays visible)",
+      "sheet": { "status": "checked", "final_marks": null, "grace_marks": 2, "ai_marks": 41, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 41, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 41, "grace": 0, "total": 41, "text": "41", "out_of": "41/40", "breakdown": null }
+    },
+    {
+      "name": "zero grace",
+      "sheet": { "status": "approved", "final_marks": 19, "grace_marks": 0, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 19, "grace": 0, "total": 19, "text": "19", "out_of": "19/40", "breakdown": null }
+    },
+    {
+      "name": "fractional: 18.5 + 1.5 grace = 20",
+      "sheet": { "status": "approved", "final_marks": 20, "grace_marks": 1.5, "ai_marks": 18.5, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 18.5, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 18.5, "grace": 1.5, "total": 20, "text": "20", "out_of": "20/40", "breakdown": "18.5 + 1.5 grace = 20" }
+    },
+    {
+      "name": "fractional: 18.5 + 2 grace = 20.5",
+      "sheet": { "status": "approved", "final_marks": 20.5, "grace_marks": 2, "ai_marks": 18.5, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 18.5, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 18.5, "grace": 2, "total": 20.5, "text": "20.5", "out_of": "20.5/40", "breakdown": "18.5 + 2 grace = 20.5" }
+    },
+    {
+      "name": "numeric columns as strings (PostgREST numeric)",
+      "sheet": { "status": "approved", "final_marks": "13.00", "grace_marks": "2.0", "ai_marks": "11.00", "max_marks": "40.00",
+                 "ai_result": { "total_marks_awarded": 11, "max_marks": 40 } },
+      "paper_max": null,
+      "expect": { "earned": 11, "grace": 2, "total": 13, "text": "13", "out_of": "13/40", "breakdown": "11 + 2 grace = 13" }
+    },
+    {
+      "name": "no maximum known: grace is not capped",
+      "sheet": { "status": "checked", "final_marks": null, "grace_marks": 2, "ai_marks": null, "max_marks": null,
+                 "ai_result": { "total_marks_awarded": 19 } },
+      "paper_max": null,
+      "expect": { "earned": 19, "grace": 2, "total": 21, "text": "21", "out_of": "21", "breakdown": "19 + 2 grace = 21" }
+    },
+    {
+      "name": "no totals on the result: the counted questions are added up (an OR-alternative not counted)",
+      "sheet": { "status": "checked", "final_marks": null, "grace_marks": 1, "ai_marks": null, "max_marks": 15,
+                 "ai_result": { "max_marks": 15, "graded_questions": [
+                   { "marks_awarded": 5 }, { "marks_awarded": 3, "teacher_marks": 4 }, { "marks_awarded": 5, "counted": false } ] } },
+      "paper_max": null,
+      "expect": { "earned": 9, "grace": 1, "total": 10, "text": "10", "out_of": "10/15", "breakdown": "9 + 1 grace = 10" }
+    },
+    {
+      "name": "negative or junk grace counts as none",
+      "sheet": { "status": "checked", "final_marks": null, "grace_marks": -3, "ai_marks": 19, "max_marks": 40,
+                 "ai_result": { "total_marks_awarded": 19, "max_marks": 40 } },
+      "paper_max": 40,
+      "expect": { "earned": 19, "grace": 0, "total": 19, "text": "19", "out_of": "19/40", "breakdown": null }
+    },
+    {
+      "name": "approved total without a stored result still counts (older rows)",
+      "sheet": { "status": "approved", "final_marks": 26, "grace_marks": 2, "ai_marks": null, "max_marks": 30, "ai_result": null },
+      "paper_max": 30,
+      "expect": { "earned": 24, "grace": 2, "total": 26, "text": "26", "out_of": "26/30", "breakdown": "24 + 2 grace = 26" }
+    },
+    {
+      "name": "not checked yet",
+      "sheet": { "status": "pending", "final_marks": null, "grace_marks": 2, "ai_marks": null, "max_marks": 40, "ai_result": null },
+      "paper_max": 40,
+      "expect": null
+    }
+  ]
+}

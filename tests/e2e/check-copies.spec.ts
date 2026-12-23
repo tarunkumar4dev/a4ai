@@ -3,8 +3,8 @@
 // enqueue_check_sheets (never the old in-browser /copy-checker calls); the waiting screen says the page can be
 // closed; the server's result shows up on its own (polling) as the leaderboard; add student → photo → Done
 // opens the form for the next student; a copy held by the daily limit does not keep the page on "checking".
-// Migration 47: a checked copy is final at once (no Approve), the AI's marks can't be edited, grace marks show as
-// "3+1*"; a student's ⋯ menu downloads the checked copy as a PDF.
+// Migration 47: a checked copy is final at once (no Approve), the AI's marks can't be edited, grace marks go into
+// the total ("4", with "3 + 1 grace = 4" for the teacher, never "3+1*"); a student's ⋯ menu downloads the checked copy.
 // A PDF over the 15 MB bucket limit is compressed in the browser (real pdf.js + jsPDF) before it is uploaded.
 import { readFile } from "node:fs/promises";
 import { test, expect, type Page, type Route } from "@playwright/test";
@@ -457,7 +457,7 @@ test("a student's ⋯ menu edits the name + roll no and removes the student", as
   await expect(page.getByText("Ravi Kumar")).toHaveCount(0);
 });
 
-test("a checked copy is final: no Approve, the AI's marks can't be edited, grace marks show as 3+1*", async ({ page }) => {
+test("a checked copy is final: no Approve, the AI's marks can't be edited, grace marks go into the total", async ({ page }) => {
   const db = readyDb();
   db.addSheet("Asha Verma", "1", { pages: ["p"], ...checkedFields(3) });
   db.addSheet("Ravi Kumar", "2", { pages: ["p"], ...checkedFields(4) });
@@ -483,15 +483,18 @@ test("a checked copy is final: no Approve, the AI's marks can't be edited, grace
   expect(db.writes("check_sheets", "PATCH")[0].body).toMatchObject({ grace_marks: 1 });
   expect(db.writes("check_sheets", "PATCH")[0].body).not.toHaveProperty("final_marks");   // the server works it out
 
-  // 3 by the AI + 1 grace: shown as 3+1*, ties with Ravi's 4 on the total
-  await expect(board).toContainText("3+1*/5");
-  await expect(board).toContainText("grace marks you added on top of the checked marks");
+  // 3 by the AI + 1 grace: the total is 4 (ties with Ravi's 4); the teacher sees "+1 grace" beside it
+  await expect(board).toContainText("4/5");
+  await expect(board).not.toContainText("3+1*");
+  await expect(board).toContainText("+1 grace");
+  await expect(board).toContainText("Totals include the grace marks you added");
 
-  // the copy: the score with the star, no ✎ on a question, no Approve; the bottom button just moves on
+  // the copy: the final total as the headline, the breakdown under it, no ✎ on a question, no Approve
   await board.getByText("Asha Verma").click();
   const copy = page.getByRole("dialog", { name: /Asha Verma/ });
-  await expect(copy.getByText("3+1*", { exact: true })).toBeVisible();
-  await expect(copy.getByText("3 checked + 1 grace (*) = 4")).toBeVisible();
+  await expect(copy.getByText("4", { exact: true }).first()).toBeVisible();
+  await expect(copy.getByText("3 + 1 grace = 4")).toBeVisible();
+  await expect(copy).not.toContainText("3+1*");
   await expect(copy.getByRole("button", { name: /Change marks for Q/ })).toHaveCount(0);
   await expect(copy.getByRole("button", { name: /Approve/ })).toHaveCount(0);
   await expect(copy.getByRole("button", { name: "Change grace marks (+1)" })).toBeVisible();
@@ -650,7 +653,7 @@ test("the open check rebuilds a downloaded PDF after grace marks change", async 
   const dialog = page.getByRole("alertdialog", { name: "Grace marks · Asha Verma" });
   await dialog.getByLabel(/Grace marks/).fill("1");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("region", { name: "Leaderboard" })).toContainText("4+1*/5");
+  await expect(page.getByRole("region", { name: "Leaderboard" })).toContainText("+1 grace");      // 4 + 1 = 5/5
   const second = await downloadFromMenu(page);
   expect(db.storage.filter(c => c === "POST /object/sign/answer-sheets")).toHaveLength(2);
   expect((await readFile((await first.path())!)).equals(await readFile((await second.path())!))).toBe(false);
@@ -1032,7 +1035,7 @@ test("parents: rapid clicks share once, a change in grace creates a fresh marked
   const edit = page.getByRole("alertdialog");
   await edit.getByLabel(/Grace marks/).fill("1.5");
   await edit.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("3+1.5*").first()).toBeVisible();
+  await expect(page.getByText("+1.5 grace").first()).toBeVisible();                                // 3 + 1.5 = 4.5
   await page.getByRole("button", { name: "Send to parents" }).click();
   await expect(btn).toBeEnabled();
   await expect(dialog).toContainText("0 chats opened");

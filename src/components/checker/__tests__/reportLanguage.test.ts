@@ -23,6 +23,7 @@ const REPORT_FACING = [
   "markedCopyLayout.ts",       // what the red pen writes on the page
   "parentCopy.ts",             // the WhatsApp message and the parent PDF link
   "reportSummary.ts",          // the figures and the "Topics to focus on" card
+  "leaderboardPoster.ts",      // the leaderboard picture teachers share with the class and parents
 ];
 
 
