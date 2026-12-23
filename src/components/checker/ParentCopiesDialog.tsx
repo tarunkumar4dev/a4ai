@@ -5,6 +5,7 @@ import { indianMobile10, maskParentPhone, WA_WINDOW } from "@/lib/parentNotify";
 import { isPublishable } from "./checkerExport";
 import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 import { copyScore, hasCopyPages, LINK_DAYS, parentContacts, prepareParentCopy, type ParentContact, type PreparedCopy } from "./parentCopy";
+import { nameNeedsConfirm } from "./copyChecks";
 
 const PAGE_SIZE = 50;
 const supportsFiles = () => {
@@ -100,6 +101,7 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
       const phone = indianMobile10(typed ? manual[sheet.id] : contact?.parent_phone);
       const score = copyScore(sheet, paperMax);
       const issue = !score ? "Check the score and paper total."
+        : nameNeedsConfirm(sheet) ? "The name written on this copy is different. Open the copy and confirm it first."
         : !hasCopyPages(sheet, teacherId) ? "Marked pages unavailable. Recheck this copy."
         : !typed && !contact ? "Student record unavailable."
         : !typed && !phone ? "Add a valid parent number in the student profile." : null;
