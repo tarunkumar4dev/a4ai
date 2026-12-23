@@ -1,11 +1,8 @@
-/* /pricing only. Glossy pills, sliders and switches in the landing page's colours (coral, #111111, peach, lavender,
-   butter). The gloss is painted with gradients and inset shadows: no blur, no transitions (see styles/lite.css). */
+/* /pricing only: flat pill buttons, sliders and switches in the landing page's colours (coral, #111111, peach,
+   lavender, butter). No blur, no transitions (see styles/lite.css). */
 
-/* ── Buttons ── */
+/* ── Buttons: flat, solid colours ── */
 .gl-btn {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -15,67 +12,33 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.gl-btn::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 1px 3px auto;
-  height: 46%;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.06));
-}
 .gl-btn:focus-visible { outline: 2px solid #F95D6A; outline-offset: 2px; }
-.gl-btn:active { transform: translateY(1px); filter: brightness(0.94); }
 .gl-btn:disabled { cursor: not-allowed; opacity: 0.45; }
 
-.gl-black {
-  color: #fff;
-  border: 1px solid #000;
-  background: linear-gradient(180deg, #3d3d3d 0%, #151515 50%, #000 100%);
-  box-shadow: inset 0 -7px 10px -7px rgba(255, 255, 255, 0.35), 0 10px 20px -10px rgba(0, 0, 0, 0.55);
-}
-.gl-black::before { background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.05)); }
-
-.gl-coral {
-  color: #fff;
-  border: 1px solid #D93F4D;
-  background: linear-gradient(180deg, #F95D6A 0%, #D93F4D 46%, #D93F4D 62%, #F95D6A 100%);
-  box-shadow: inset 0 -5px 8px -5px rgba(255, 225, 228, 0.7), 0 10px 20px -10px rgba(249, 93, 106, 0.8);
-}
+.gl-black { color: #fff; border: 1px solid #111111; background: #111111; }
+.gl-coral { color: #fff; border: 1px solid #f75961; background: #f75961; }
 .gl-coral:focus-visible { outline-color: #111111; }
-
-.gl-white {
-  color: #1B1B1B;
-  border: 1px solid #DfE2E7;
-  background: linear-gradient(180deg, #ffffff 0%, #F6F7F9 50%, #ECEEF2 100%);
-  box-shadow: inset 0 1px 0 #fff, 0 4px 10px -6px rgba(17, 17, 17, 0.25);
-}
+.gl-white { color: #1B1B1B; border: 1px solid #DFE2E7; background: #ffffff; }
 
 @media (hover: hover) {
-  .gl-btn:not(:disabled):not(:active):hover { filter: brightness(1.08); }
-  .gl-white:not(:disabled):not(:active):hover { filter: none; border-color: #F95D6A; color: #D93F4D; }
+  .gl-black:not(:disabled):hover { background: #262626; }
+  .gl-coral:not(:disabled):hover { background: #e8454d; border-color: #e8454d; }
+  .gl-white:not(:disabled):hover { border-color: #F95D6A; color: #D93F4D; }
 }
 
 /* ── Pill groups (audience tabs, type pickers) ── */
-.gl-dock {
-  border-radius: 999px;
-  border: 1px solid #E5E7EB;
-  background: linear-gradient(180deg, #EEF0F3, #F8F9FB);
-  box-shadow: inset 0 2px 4px rgba(17, 17, 17, 0.07);
-}
+.gl-dock { border-radius: 999px; border: 1px solid #E5E7EB; background: #F7F8FA; }
 
 /* ── Slider (Radix) ── */
 .gl-track {
   height: 12px;
   border-radius: 999px;
-  background: linear-gradient(180deg, #DDE0E6, #EEF0F4);
-  box-shadow: inset 0 1px 3px rgba(17, 17, 17, 0.18);
+  background: #E5E7EB;
 }
 .gl-range {
   height: 100%;
   border-radius: 999px;
-  background-color: var(--tone);
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.12) 45%, rgba(0, 0, 0, 0.08) 100%);
+  background: var(--tone);
 }
 .gl-thumb {
   position: relative;
@@ -84,8 +47,8 @@
   height: 28px;
   border-radius: 999px;
   border: 3px solid var(--tone);
-  background: radial-gradient(circle at 50% 25%, #ffffff 0%, #ffffff 45%, #E9EBF0 100%);
-  box-shadow: 0 4px 10px -2px rgba(17, 17, 17, 0.35), inset 0 -2px 3px rgba(17, 17, 17, 0.1);
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(17, 17, 17, 0.25);
   cursor: grab;
 }
 .gl-thumb::after { content: ""; position: absolute; inset: -11px; border-radius: 999px; } /* 44px touch target */
@@ -100,14 +63,13 @@
   height: 30px;
   border-radius: 999px;
   border: 1px solid #CBD0D8;
-  background: linear-gradient(180deg, #C9CED6, #E3E6EB);
-  box-shadow: inset 0 2px 4px rgba(17, 17, 17, 0.18);
+  background: #CBD0D8;
   cursor: pointer;
 }
 .gl-switch[data-state="checked"],
 .gl-switch-choice {
-  border-color: #D93F4D;
-  background: linear-gradient(180deg, #D93F4D, #F95D6A);
+  border-color: #f75961;
+  background: #f75961;
 }
 .gl-switch:focus-visible { outline: 2px solid #111111; outline-offset: 2px; }
 .gl-switch > span {
@@ -116,8 +78,8 @@
   height: 24px;
   margin-left: 2px;
   border-radius: 999px;
-  background: radial-gradient(circle at 50% 22%, #fff 0%, #fff 45%, #E6E8ED 100%);
-  box-shadow: 0 2px 5px rgba(17, 17, 17, 0.35);
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(17, 17, 17, 0.25);
 }
 .gl-switch[data-state="checked"] > span { transform: translateX(24px); }
 

@@ -34,7 +34,7 @@ export function PillPicker<T extends string>({ name, legend, value, options, onC
           return (
             <label
               key={o.value}
-              className={`gl-btn flex-1 ${active ? "gl-black" : "border border-transparent text-[#5D6570] before:hidden hover:text-[#1B1B1B]"} ${
+              className={`gl-btn flex-1 ${active ? "gl-black" : "border border-transparent text-[#5D6570] hover:text-[#1B1B1B]"} ${
                 size === "lg" ? "min-h-[44px] px-3 text-[14px]" : "min-h-[36px] px-3.5 text-[13px]"
               } has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[#F95D6A]`}
             >

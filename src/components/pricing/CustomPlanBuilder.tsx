@@ -60,9 +60,9 @@ export default function CustomPlanBuilder({ initialAudience }: { initialAudience
         <div className="flex min-w-0 flex-col gap-6">
           {/* Phones: the price stays in view while the sliders move. */}
           <div className="sticky top-[72px] z-30 flex items-center justify-between gap-3 rounded-full border border-[#F6D5D9] bg-white py-1.5 pl-5 pr-1.5 shadow-[0_12px_24px_-14px_rgba(17,17,17,0.45)] lg:hidden">
-            <p className="text-[15px] text-[#5D6570]"><b className="text-[20px] font-extrabold tabular-nums text-[#1B1B1B]">{total}</b> / month</p>
+            <p className="text-[15px] text-[#5D6570]"><b className="text-[20px] font-extrabold tabular-nums text-[#1B1B1B]">{total}</b><span className="hidden min-[360px]:inline"> / month</span></p>
             <button type="button" className="gl-btn gl-coral min-h-[40px] px-4 text-[14px]" onClick={() => document.getElementById("plan-summary")?.scrollIntoView({ block: "start" })}>
-              See breakdown
+              Breakdown
             </button>
           </div>
 

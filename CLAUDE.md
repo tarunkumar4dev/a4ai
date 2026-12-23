@@ -876,8 +876,8 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   Teachers / Institutes / Colleges plans (same prices, features, links) + 4th tab "Custom plan" (`?plan=custom&for=teacher|
   institute&papers=&paper=&sheets=&check=&agent=&features=a.b`, so refresh / Back / a shared link keep the plan). All rates +
   the sum = `src/lib/pricing/customPlan.ts` (whole paise; customer prices only, never cost / margin). UI
-  `src/components/pricing/` (CustomPlanBuilder, PlanSummary, parts, tones, pricing.css = glossy `gl-*` pills, sliders,
-  switches). "Get this plan" → /contact with the plan in the message (router state); PDF estimate `estimatePdf.ts`.
+  `src/components/pricing/` (CustomPlanBuilder, PlanSummary, parts, tones, pricing.css = flat `gl-*` pill buttons — the
+  owner rejected glossy ones — sliders, switches). "Get this plan" → /contact with the plan in the message (router state); PDF estimate `estimatePdf.ts`.
   Tests: customPlan.test.ts (10), `tests/e2e/pricing.spec.ts` (10).
 - Known after the custom plan: nothing bills or enforces it (sold by the team). Its rates are far below the ready plans
   (10 papers = ₹20 vs Starter ₹199) — owner to decide. 30 free agent questions are counted per month. JSX with an explicit

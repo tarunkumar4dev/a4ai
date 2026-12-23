@@ -437,7 +437,7 @@ export default function PricingPage() {
                   className={`gl-btn min-h-[44px] px-3 text-[13px] sm:px-5 sm:text-[14px] ${
                     active
                       ? t.id === "custom" ? "gl-coral" : "gl-black"
-                      : `border border-transparent before:hidden ${t.id === "custom" ? "text-[#D93F4D] hover:bg-[#FFF1EC]" : "text-slate-700 hover:bg-white"}`
+                      : `border border-transparent ${t.id === "custom" ? "text-[#D93F4D] hover:bg-[#FFF1EC]" : "text-slate-700 hover:bg-white"}`
                   }`}
                 >
                   {t.icon}
@@ -490,7 +490,7 @@ export default function PricingPage() {
             const price = plan.price[billingPeriod];
             const note = plan.priceNote?.[billingPeriod] || "";
             const isFree = plan.free;
-            const buttonGloss = plan.popular ? "gl-coral" : "gl-black";
+            const buttonStyle = plan.popular ? "gl-coral" : "gl-black";
             const isSales = plan.isSales || false;
 
             /* per-day badge for yearly billing */
@@ -600,7 +600,7 @@ export default function PricingPage() {
                       navigate("/contact");
                     }
                   }}
-                  className={`gl-btn mt-3 h-12 w-full px-4 text-[14px] ${buttonGloss}`}
+                  className={`gl-btn mt-3 h-12 w-full px-4 text-[14px] ${buttonStyle}`}
                   style={hx}
                 >
                   {isSales
