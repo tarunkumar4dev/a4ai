@@ -202,6 +202,11 @@ export const leniencyPlan = (sessionId: string, subId: string) =>
 
 /** Give the question to the class, or (undo: true) take it back. The marks the marking gave are kept in
  *  check_sheets.leniency_audit, so undo restores them exactly. Applying twice changes nothing. */
+/** "This is the right student's copy" when the name written on the sheet differs from the student row
+ *  (CHECKER_MAPPING=v2). Until then the copy is not shared with a parent. */
+export const confirmSheetName = (sheetId: string) =>
+  post(`/sheets/${sheetId}/name-check/confirm`) as Promise<{ ok: boolean; sheet: CheckSheet }>;
+
 export const applyLeniency = (sessionId: string, subId: string, undo = false) =>
   post(`/sessions/${sessionId}/leniency`, { sub_id: subId, undo }) as
     Promise<{ copies_changed: number; were_approved: number; undone: boolean }>;
@@ -209,8 +214,10 @@ export const applyLeniency = (sessionId: string, subId: string, undo = false) =>
 /** Old direct calls: the browser waits for the result. Used only while the server has no migration 46. */
 const buildRubric = (sessionId: string, force = false) =>
   post(`/sessions/${sessionId}/rubric`, { force }) as Promise<{ rubric: { status: string; total_marks: number }; full_rubric: Rubric }>;
+// force=true: every check from this page is the teacher's own action ("Check" / "Check again"), which grades fresh;
+// the server reuses a stored result (CHECKER_MAPPING=v2) only for calls without it.
 const checkSheet = (sheetId: string) =>
-  post(`/sheets/${sheetId}/check`) as Promise<{ sheet: CheckSheet }>;
+  post(`/sheets/${sheetId}/check?force=true`) as Promise<{ sheet: CheckSheet }>;
 
 /** PostgREST: the function is not in the schema cache (migration 46 not run yet). */
 const missingRpc = (e: { code?: string; message?: string } | null) =>

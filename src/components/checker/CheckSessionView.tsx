@@ -39,6 +39,7 @@ import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import CheckLeaderboard from "./CheckLeaderboard";
 import StudentPicker from "./StudentPicker";
 import ParentCopiesDialog from "./ParentCopiesDialog";
+import CopyChecksPanel from "./CopyChecksPanel";
 import { isTest } from "./parentCopy";
 import CheckSteps, { currentStep } from "./CheckSteps";
 import { useConfirm } from "./useConfirm";
@@ -1583,6 +1584,7 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
                 </div>
               )}
               {sheetAdvice && <AdviceSummary advice={sheetAdvice} />}
+              {!blind && <CopyChecksPanel sheet={sheet} onChange={onChange} />}
               <div className="ck-panel overflow-hidden rounded-2xl">
                 {r.reliability && <div className="border-b border-gray-100 px-3 py-2.5 sm:px-6"><CopyReliabilitySummary r={r.reliability} /></div>}
                 <AiQuestionList questions={r.graded_questions || []}

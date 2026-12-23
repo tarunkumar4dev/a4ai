@@ -176,6 +176,25 @@ export type AiResult = {
     reasons?: string[]; by_question?: Record<string, string[]>;
     blocking?: string[]; integrity?: Record<string, number | null>;
   };
+  /** CHECKER_MAPPING=v2, teacher-facing only (never on a report, marked copy or parent message): the name the
+   *  grader read on the sheet, and how it compares with the student row the copy is filed under. */
+  name_on_sheet?: string;
+  name_check?: {
+    status: "match" | "mismatch" | "no_name"; roster: string; version?: number;
+    confirmed_at?: string; confirmed_by?: string; confirmed_roster?: string;
+  };
+  /** Which handwriting block answers which question (backend answer_checker/answer_mapping.py). */
+  mapping?: {
+    version: string; status: string;
+    regions?: { id: string; page_index: number; y_start: number; y_end: number; label: string; gist: string }[];
+    assignment?: Record<string, { primary: string; regions: string[]; continuations: string[]; via: string }>;
+    orphans?: { regions: string[]; page_index: number; y_start: number; label: string; gist: string; best?: string[] }[];
+    dropped?: { q_no: string; regions: string[]; to: string[] }[];
+    repaired?: string[];
+  };
+  /** A "Check again" with the same pages, scheme, prompt and model: what moved compared with the previous check. */
+  recheck?: { same_inputs: boolean; changed_questions: string[]; moved_questions: string[];
+              previous_total: number | null; total: number | null };
 };
 
 export type NormPage = {
