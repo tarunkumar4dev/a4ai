@@ -2376,7 +2376,12 @@
             "type": "string",
             "enum": [
               "finalize_test",
-              "assign_to_section"
+              "assign_to_section",
+              "fee_record_payment",
+              "fee_waive",
+              "fee_reverse",
+              "fee_set_structure_amount",
+              "fee_send_reminders"
             ],
             "title": "Action"
           },

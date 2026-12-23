@@ -6,3 +6,7 @@ major_version = 15
 [functions.send-whatsapp-otp]
 # Called by Supabase Auth (Send SMS Hook) with a Standard Webhooks signature, not a user JWT.
 verify_jwt = false
+
+[functions.send-fee-whatsapp]
+# Called by pg_net / pg_cron with X-Job-Secret (no JWT) and by the app with a user JWT; the function checks both itself.
+verify_jwt = false
