@@ -6,6 +6,8 @@
 
 import React, { useState, useRef } from 'react';
 import { supabase } from '@/lib/supabaseClient';
+import { LimitCard } from '@/components/LimitCard';
+import { backendError, planLimitOf, usageChanged, type PlanLimit } from '@/lib/quota';
 import { useAuth } from '@/providers/AuthProvider';
 import {
   Upload,
@@ -22,6 +24,7 @@ import {
   Sliders,
   Building,
   Check,
+  AlertCircle,
 } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -84,6 +87,7 @@ export const WorksheetGenerator: React.FC = () => {
   const [step, setStep] = useState<Step>('upload');
   const [worksheetData, setWorksheetData] = useState<any>(null);
   const [error, setError] = useState('');
+  const [limit, setLimit] = useState<PlanLimit | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -152,6 +156,7 @@ export const WorksheetGenerator: React.FC = () => {
     }
 
     setError('');
+    setLimit(null);
     setStep('generating');
 
     try {
@@ -195,13 +200,16 @@ export const WorksheetGenerator: React.FC = () => {
 
       const data = await res.json();
       if (!data.success) {
-        throw new Error(data.detail || data.error || 'Generation failed');
+        throw backendError(data, 'Generation failed');
       }
 
+      usageChanged();
       setWorksheetData(data.worksheet);
       setStep('preview');
     } catch (err: any) {
-      setError(err.message || 'Failed to generate worksheet');
+      const refused = planLimitOf(err);
+      if (refused) { setLimit(refused); usageChanged(); }
+      else setError(err.message || 'Failed to generate worksheet');
       setStep('upload');
     }
   };
@@ -228,7 +236,7 @@ export const WorksheetGenerator: React.FC = () => {
       });
 
       const data = await res.json();
-      if (!data.success) throw new Error(data.detail || 'Download failed');
+      if (!data.success) throw backendError(data, 'Download failed');
 
       const byteChars = atob(data.pdf_base64);
       const byteArray = new Uint8Array(byteChars.length);
@@ -572,6 +580,7 @@ export const WorksheetGenerator: React.FC = () => {
             </div>
 
             {/* Error Message */}
+            {limit && <LimitCard limit={limit} />}
             {error && (
               <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-bold flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />

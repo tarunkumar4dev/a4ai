@@ -72,6 +72,8 @@ const POLL_SLOW_MS = 60_000;
  *  after this long it is shown as failed with Retry instead of staying locked. */
 const STUCK_AFTER_MS = 6 * 60 * 1000;
 const STUCK_MESSAGE = "Checking stopped before it finished. Tap Retry.";
+/** Held by the monthly plan limit (job_worker MSG PLAN_LIMIT / PLAN_LOCKED), not by the daily one. */
+const isPlanHold = (error?: string | null) => /\bplan\b/i.test(error || "");
 /** Job states in which the server still works on a copy (or will, tomorrow). */
 const ACTIVE_JOB = new Set<CheckJob["state"]>(["queued", "running", "failed_retryable", "paused", "blocked_quota"]);
 
@@ -658,6 +660,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
   /** Copies sent for checking that the server is working on (activeWaiting) or holds until tomorrow (daily limit). */
   const waiting = activeWaiting;
+  const planHold = sheets.map(s => s.status === "checking" && jobs?.copies.get(s.id)).find(j => j && j.state === "blocked_quota" && isPlanHold(j.error));
   const quotaHeld = sheets.filter(s => s.status === "checking" && jobs?.copies.get(s.id)?.state === "blocked_quota").length;
   // Questions already given to the whole class, read back from the copies themselves rather than kept
   // in their own state: the ruling lives on the server, and load() after an apply is the single refresh.
@@ -721,7 +724,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** What a copy that is "checking" is waiting for, in a few words (list row) and a sentence (open copy). */
   const checkingState = (s: CheckSheet): { label: string; note: string; held: boolean } => {
     const job = jobs?.copies.get(s.id);
-    if (job?.state === "blocked_quota") return { label: "Checks tomorrow", held: true,
+    if (job?.state === "blocked_quota") return { label: isPlanHold(job.error) ? "Plan limit" : "Checks tomorrow", held: true,
       note: job.error || "Today's check limit is reached. This copy is checked tomorrow, on its own." };
     if (!rubricReady) return { label: "Waiting for scheme", held: false,
       note: "Waiting for the marking scheme. This copy is checked as soon as it is ready — you can close this page." };
@@ -975,7 +978,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             )}
             {quotaHeld > 0 && (
               <p className="mt-4 flex items-start gap-1.5 text-left text-xs font-semibold leading-5 text-amber-800">
-                <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> Today's check limit is reached: {copies(quotaHeld)} will be checked tomorrow, on their own.
+                <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> {planHold ? `${copies(quotaHeld)} waiting. ${planHold.error}` : `Today's check limit is reached: ${copies(quotaHeld)} will be checked tomorrow, on their own.`}
               </p>
             )}
             <p className="mt-4 text-xs font-medium text-gray-500">You can close this page — checking continues on the server. Come back any time for the scores.</p>

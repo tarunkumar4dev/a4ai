@@ -2,6 +2,7 @@
 // One way to call the checker backend (Check Copies + Assignments AI check), so a teacher never sees
 // "Failed to fetch" / "Request failed (504)" — only a sentence they can act on.
 
+import { backendError, parsePlanLimit } from "@/lib/quota";
 import { supabase } from "@/lib/supabaseClient";
 
 export const NETWORK_ERROR = "Couldn't reach the server. Try again.";
@@ -33,6 +34,7 @@ export async function checkerFetch(url: string, method: "GET" | "POST" | "PATCH"
     // our backend always sends a readable sentence in `detail`; anything else (Vercel 504 page,
     // validation arrays) is replaced
     if (typeof data.detail === "string" && data.detail.trim()) throw new Error(data.detail);
+    if (parsePlanLimit(data.detail)) throw backendError(data, "");
     throw new Error(res.status >= 500 ? SERVER_ERROR : GENERIC_ERROR);
   }
   return data;
