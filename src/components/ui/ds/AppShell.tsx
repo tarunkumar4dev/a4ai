@@ -157,7 +157,8 @@ function SidebarBody({
 }) {
   const brand = (
     <>
-      <img src="/ICON.ico" alt="" width={32} height={32} className="h-8 w-8 shrink-0 object-contain" />
+      {/* black mark: on a white chip in dark mode so it stays visible */}
+      <img src="/ICON.ico" alt="" width={32} height={32} className="h-8 w-8 shrink-0 object-contain dark:rounded-ds-sm dark:bg-white dark:p-0.5" />
       {!collapsed && <span className="text-ds-xl font-bold tracking-ds-tight text-ink">a4ai</span>}
     </>
   );

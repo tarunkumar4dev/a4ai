@@ -236,3 +236,118 @@ Every other tab keeps the same "Welcome, Priya / Here's what's happening…" hea
 | 6 | Floating mic purple → ink/coral; help bubble accent → token | Every staff page | Low |
 | 7 | Remove legacy palettes (`zolvio`, glow shadows, `gradient-accent`), delete dead `DashboardSidebar.tsx`/`DashboardPage.tsx` | None visible; less drift | Low |
 | 8 | Student banners: one accent per product area from the token tints | Student pages | Low |
+
+## 8. Pilot: teacher dashboard shell + home (Phase 2)
+
+What changed (presentation only — same queries, same routes, same actions, same `?tab=` deep links):
+
+- **Shell** (`src/components/ui/ds/AppShell.tsx`, used by `src/pages/TeacherDashboardPage.tsx`): 240 px white sidebar
+  with the landing logo treatment, lucide icons, peach + coral-bar active item, collapsible to a 72 px rail
+  (remembered); a compact plan card and "Help and docs" at the bottom. 64 px top bar like the landing navbar: the
+  current section's name + the institute name, search, text size, notifications, account menu (Radix menus: arrow
+  keys, Esc, focus return). The top bar sits outside `<main>`, so it never scrolls away and needs no blur. Phones: a
+  drawer (Radix dialog — focus trapped, Esc closes) instead of the old off-canvas aside; search opens as a row
+  under the bar. `.dashboard-root` is the AppShell root, with no transform on it or its parents.
+- **Every tab** now has its own title in the top bar; the "Welcome, Priya / Here's what's happening…" header is on
+  Home only (it was repeated on all 11 tabs).
+- **Home** (`src/components/teacher/home/TeacherHome.tsx`): the four tasks first — *Create a test paper* (primary),
+  *Check answer sheets*, *Attendance & Marks*, *Class analytics* — then recent tests with Paper / Answer key
+  downloads, the teacher's classes, "This month" (tests created, tests left on the plan) and "More tools" (video to
+  quiz, PDF to contest, contest, worksheet studio, flashcards, question bank, join an institute, all tools).
+- Removed from Home: the invented stat tiles, the permanent unread dot, the duplicate "AI Teaching Tools" grid
+  (every tool is in "More tools" or the AI Tools tab), the dead invite modal, the 9-colour scheme picker (was not
+  saved), emoji buttons. Kept: dark mode, text size, language (English / हिंदी), notifications content.
+- `InstituteTeacherPanel` (Home + Students tab): orange gradient header and emoji → tokens; `data-testid`s,
+  keyboard activation and data unchanged.
+
+Before / after (desktop 1440 × 900, mobile 390 × 844):
+
+| | Desktop | Mobile |
+|---|---|---|
+| Teacher home, before → after | [compare/teacher-home-desktop.png](compare/teacher-home-desktop.png) | [compare/teacher-home-mobile.png](compare/teacher-home-mobile.png) |
+| Full page | [compare/teacher-home-desktop-full.png](compare/teacher-home-desktop-full.png) | [after/teacher-home-mobile-full.png](after/teacher-home-mobile-full.png) |
+| Landing page next to the new home | [compare/landing-vs-teacher-home-desktop.png](compare/landing-vs-teacher-home-desktop.png) | [compare/landing-vs-teacher-home-mobile.png](compare/landing-vs-teacher-home-mobile.png) |
+| Other tabs in the new shell (content not redesigned yet) | [attendance](compare/teacher-attendance-desktop.png) · [fees](compare/teacher-fees-desktop.png) · [my tests](compare/teacher-my-tests-desktop.png) | `after/teacher-*-mobile.png` |
+| Checks | [institute Fees modal](after/check-institute-fees-modal-desktop.png) · [teacher Fees modal](after/check-teacher-fees-modal-desktop.png) · [keyboard focus](after/check-teacher-focus-desktop.png) · [dark mode](after/check-teacher-dark-desktop.png) | [institute Fees modal](after/check-institute-fees-modal-mobile.png) · [phone menu](after/check-teacher-menu-mobile.png) · [dark mode](after/check-teacher-dark-mobile.png) |
+
+All other surfaces were recaptured in `after/` to show nothing else moved (only the teacher shell, Home and
+`InstituteTeacherPanel` differ).
+
+## 9. Rollout plan for the remaining surfaces (Phase 3 — not done)
+
+One small PR per row, each revertible on its own. Order = biggest visible change for the least risk first. Size:
+S < ½ day, M ≈ 1 day, L = 2–3 days (split into the listed PRs).
+
+| # | Surface | What | Size | DS components it needs | Risk / check |
+|---|---|---|---|---|---|
+| 1 | Global floating layers (every staff page) | Floating mic: purple jewel + glow → ink with coral ring; "Ask a4ai" pill → `Button`; help bubble accent from tokens | S | Button | Voice e2e (`agent-v2` mock config) |
+| 2 | Teacher tabs in the new shell, one PR each: My tests · Attendance & Marks · Students · Analytics · Assignments (+ worksheet sub-tabs → `Tabs`, emoji out) · Calendar · Modules · Fees panel | Drop each tab's own big header for `PageHeader`; buttons/cards/badges → DS; `TeacherAttendanceView` comment about the old sticky header | 8 × S–M | PageHeader, Card, Button, Badge, Tabs, DataTable, EmptyState, Field | Each tab's e2e (attendance-marks, test-history-delete, teacher-analytics, fees) |
+| 3 | IA decision from §6 (if approved) | Sidebar groups + sentence-case labels; "AI Tools" tab folded into Home's "More tools" | S | Sidebar (group headings) | `myTestsAndPreview.test.ts` asserts the nav labels — update with the decision |
+| 4 | shadcn theme | Map shadcn HSL variables to the tokens: primary purple → `#111111`, ring → ink, muted text ≥ 4.5:1. Changes all 165 shadcn buttons at once | S code / M check | — | Agent contrast audit (`playwright.agent-mock.config.ts`), screenshot pass over the 33 files using `ui/button` |
+| 5 | Institute dashboard (split): shell → `AppShell` · overview · classes/teachers/students · attendance & marks · fees · analytics | `#FF7043` → coral tokens, Google Fonts `@import` out, `btn-orange`/`field`/own modals → DS; keep the 5-slot phone dock as a `Sidebar` mobile variant | L (6 PRs) | AppShell, StatTile, DataTable, Modal, Field, Badge, Tabs | Fees modals keep portalling into `.dashboard-root`; institute + fees e2e; HOD shares the theme (flag off) |
+| 6 | Test generator + Check copies | `checker.css` (1069 lines, 312 colours) onto tokens; top bar → `TopBar` | L (2–3 PRs) | TopBar, Button, Card, Field, Modal, Tabs | check-copies + answer-key-import e2e |
+| 7 | Student pages | Banner colours (crimson/green/blue/navy/gold) → token tints; `StudentNav` active mark crimson → coral; `student/ui.ts` values → `var()` | M | Card, StatTile, Button, Badge, EmptyState | student + contests e2e |
+| 8 | Settings · Join institute · Student profile · Community quiz pages · Contest pages | Own `<style>` blocks, gradient page, Inter from Google Fonts → DS | M | PageHeader, Card, Field, Button | |
+| 9 | Pricing page | `#f75961` → coral token, `pricing.css` on tokens (pixel-diff like the landing move) | S | — | pricing e2e + pixel diff |
+| 10 | Clean-up | Delete the sample-data `/dashboard/analytics` page (agent registry key `analytics.page` first), dead `DashboardSidebar.tsx`/`DashboardPage.tsx`, `zolvio`/glow/gradient palettes in Tailwind, the second toast system | S | — | build + agent route contract |
+
+## 10. Verification (24 Dec 2026, this machine: Windows, Node 24.22, 4 cores)
+
+Baseline = untouched `origin/main` (f1f4bee) in a separate worktree, same machine, same commands.
+
+| Check | main | this branch |
+|---|---|---|
+| `npm run build` | passes | passes |
+| Type errors (`tsc -p tsconfig.app.json --noEmit`) | 55 | 53 — no new ones; 2 were in the old home code that is gone |
+| Vitest | 1250 passed, 5 failed | 1287 passed (+37 design-system tests), the same 5 failed |
+| Playwright e2e (`npm run e2e`, 170 tests) | 137 passed, 20 failed, 4 skipped, 9 did not run | 140 passed, 17 failed, 4 skipped, 9 did not run — see the e2e note below |
+| Lighthouse accessibility, teacher home (desktop / mobile) | 90 / 90 (button-name, color-contrast) | 100 / 100 (no failed audits) |
+| Fees modal position (institute + teacher) | — | dialog layer = the full viewport at 1440 × 900 and 390 × 844 ([shots](after/check-institute-fees-modal-desktop.png)) |
+| Other surfaces, pixel diff before → after | — | 0 px on 45 of 50 shots; landing mobile = hero carousel autoplay timing (0 px with reduced motion), student dashboard = "Good morning/afternoon", test generator / contests = ≤ 1/255 anti-aliasing |
+| Teacher dashboard chunk (same build mode) | 130.5 KB (24.3 KB gzip) | 107.0 KB (23.4 KB gzip) |
+
+Notes:
+- e2e, failure by failure: **6 attendance-marks tests that fail on main pass here** (they open the tab with a button
+  named "Attendance & Marks" on `/dashboard`, which the new Home has). Failing on both, same error on both:
+  agent × 4, institute-dashboard × 4 (stale "Departments" nav), test-history-delete × 4 (stale "Test History"
+  heading), student "school portal…" × 1, ui-audit-shots × 1 (needs the agent-mock build; its 9 serial siblings
+  don't run). Failing only in the full branch run: check-copies "several pages upload…" (a timing assert, 1331 ms vs
+  < 1300) and "parents: large class pages…" (timeout) — both pass when rerun alone; student "streak calendar…" —
+  fails on main too when rerun alone (same strict-mode error; it passed in the earlier main run, so it depends on
+  the time of day). Fees e2e: 6 / 6 on both.
+- e2e on Node 24 needs `NODE_OPTIONS=--experimental-transform-types`: Node's own type stripping rejects the
+  parameter properties in `attendance-marks.spec.ts` / `test-history-delete.spec.ts` and nothing runs
+  (`--no-experimental-strip-types` made Playwright hang). Both runs above used it.
+- Lighthouse ran against the e2e build with Supabase mocked by Playwright routes in the same Chromium
+  (`--disable-storage-reset`), so the numbers compare the same page with the same data.
+- Keyboard (scripted walk, 45 Tab stops on the home): skip link, logo, 11 nav items, Upgrade, Help, Collapse,
+  search, text size, notifications, account menu, the four task tiles, View all, each recent test + Paper / Answer
+  key, both batch cards, the More tools rows, All tools. 44 show their own opaque 2 px ring; the search field shows
+  it on its wrapper (`focus-within`). ([shot](after/check-teacher-focus-desktop.png)). The global "Ask a4ai"
+  launcher (mounted in `App.tsx`, outside this page) still comes before the skip link — rollout step 1.
+  Menu keyboard behaviour (Enter/Space, arrows, Esc, focus return) is Radix's; not tested separately here.
+
+## 11. Decisions made in this task (overrule any of them)
+
+1. The design system lives in `src/components/ui/ds/` next to shadcn instead of restyling shadcn's `Button` (165 uses):
+   restyling it would have changed every screen at once. shadcn's purple theme is untouched (rollout step 4).
+2. One app font: Plus Jakarta Sans for all dashboard text (landing body text uses the system font; its headlines and
+   the pricing page use Jakarta).
+3. Coral is decoration only. Active nav = peach background + ink text + 3 px coral bar (the landing's coral text on
+   white is 3.1:1). Focus ring = ink `#111111` everywhere (the landing mixes coral and ink rings).
+4. Two colours the landing page doesn't have: danger `#B91C1C` (it has no error state) and muted text `#6B7280`
+   (its `#9CA3AF` fails AA).
+5. Removed from Home: invented stat tiles → real numbers (tests this month, tests left on the plan); permanent unread
+   dot (notification items kept); dead invite modal; the 9-colour scheme picker (it was never saved); the "AI
+   Teaching Tools" grid (every tool is in "More tools" or the AI Tools tab).
+6. Phone navigation = drawer, not a bottom bar: 11 destinations, and the help bubble + voice mic already sit in the
+   bottom-right thumb zone.
+7. Top bar title is plain text, not a heading, so tabs that keep their own "Fees" / "My Tests" heading don't get two
+   (the Fees e2e asserts a single "Fees" heading).
+8. Sidebar labels unchanged ("My Tests", "AI Tools", "Attendance"): naming is part of the IA decision and
+   `myTestsAndPreview.test.ts` asserts them. The Home tile uses the tab's real name, "Attendance & Marks".
+9. `InstituteTeacherPanel` restyled although it also appears on the Students tab (it is on Home).
+10. The landing page itself moved onto the tokens (pixel-identical) so both sides read one source.
+11. Help bubble header colour → `#111111` (was the per-session theme orange).
+12. Copy: sentence case on Home; "📄 PDF / 🔑 Key" → "Paper / Answer key"; notifications reworded without
+    exclamation marks; "Logout" → "Log out".

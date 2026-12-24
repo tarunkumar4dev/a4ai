@@ -95,6 +95,11 @@ const RPCS: Record<string, unknown> = {
     { batch_id: "b-2", student_count: 12, distinct_students: 24 },
   ],
   get_user_plan_status: [{ plan_slug: "free", plan_name: "Free Plan", tests_used: 3, test_limit: 10 }],
+  // Fees settings (same shapes as tests/e2e/fees.spec.ts)
+  fee_find_classes: [{ class_id: "d-1", name: "Class 10", student_count: 24 }],
+  fee_ensure_installments: 0,
+  fee_reconcile: { ok: true, checked_at: "2026-12-22T10:00:00Z", checks: [{ name: "allocations_equal_payments", ok: true, discrepancy: 0, details: {} }] },
+  fee_health: { jobs: [], sent_7d: 0, failed_7d: 0, queued_now: 0, failed: [] },
 };
 
 async function install(page: Page, role: Role) {
@@ -139,6 +144,17 @@ interface Surface {
   nav?: string;
   /** also save a full-page shot (<name>-<vp>-full.png) */
   full?: boolean;
+  /** extra steps after the page settles (open a modal, press Tab…), run at the first viewport */
+  act?: (page: Page) => Promise<void>;
+  /** default both; e.g. ["mobile"] for the phone menu */
+  viewports?: ("desktop" | "mobile")[];
+}
+
+/** Logs where a dialog sits, so "positioned correctly" is a number, not a feeling */
+async function dialogBox(page: Page) {
+  const box = await page.getByRole("dialog").first().boundingBox();
+  const vp = page.viewportSize();
+  console.log(`[capture] dialog box ${JSON.stringify(box)} in viewport ${JSON.stringify(vp)}`);
 }
 
 const SURFACES: Surface[] = [
@@ -182,6 +198,36 @@ const SURFACES: Surface[] = [
   { name: "student-rewards", role: "student", path: "/rewards" },
   // no account (access code / link / parent)
   { name: "student-portal", role: "anon", path: "/student" },
+  // checks: Fees modals still portal + position correctly inside .dashboard-root, phone menu, keyboard focus
+  {
+    name: "check-institute-fees-modal", role: "admin", path: "/institute?tab=fees",
+    act: async (page) => {
+      await page.getByRole("button", { name: /Create fee structure/ }).first().click(); // overview → settings
+      await page.getByTestId("fee-create-structure").click({ timeout: 20_000 });
+      await page.waitForTimeout(500);
+      await dialogBox(page);
+    },
+  },
+  {
+    name: "check-teacher-fees-modal", role: "teacher", path: "/dashboard?tab=fees",
+    act: async (page) => { await page.getByRole("button", { name: /Record fee payment/i }).first().click(); await page.waitForTimeout(500); await dialogBox(page); },
+  },
+  {
+    name: "check-teacher-menu", role: "teacher", path: "/dashboard", viewports: ["mobile"],
+    act: async (page) => { await page.getByRole("button", { name: "Open menu" }).click(); await page.waitForTimeout(400); },
+  },
+  {
+    name: "check-teacher-dark", role: "teacher", path: "/dashboard",
+    act: async (page) => {
+      await page.getByRole("button", { name: /account menu/i }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Dark mode" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    name: "check-teacher-focus", role: "teacher", path: "/dashboard", viewports: ["desktop"],
+    act: async (page) => { for (let i = 0; i < 4; i++) await page.keyboard.press("Tab"); await page.waitForTimeout(200); },
+  },
   { name: "upload-link", role: "anon", path: "/s/tok-demo" },
   { name: "fee-receipt", role: "anon", path: "/fee-receipt/AbCdEfGhIjKlMnOpQrStUv" },
 ];
@@ -206,7 +252,9 @@ async function fullShot(page: Page, file: string) {
 for (const s of SURFACES) {
   if (ONLY.length && !ONLY.includes(s.name)) continue;
   test(`capture ${s.name}`, async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
+    const vps = s.viewports ?? ["desktop", "mobile"];
+    const size = { desktop: { width: 1440, height: 900 }, mobile: { width: 390, height: 844 } };
+    await page.setViewportSize(size[vps[0]]);
     if (REDUCED) await page.emulateMedia({ reducedMotion: "reduce" });
     await install(page, s.role);
     await page.goto(s.path);
@@ -215,13 +263,16 @@ for (const s of SURFACES) {
       await page.locator("aside").getByRole("button", { name: s.nav, exact: true }).first().click();
       await settle(page);
     }
-    await page.screenshot({ path: path.join(OUT, `${s.name}-desktop.png`) });
-    if (s.full) await fullShot(page, path.join(OUT, `${s.name}-desktop-full.png`));
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await settle(page);
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: path.join(OUT, `${s.name}-mobile.png`) });
-    if (s.full) await fullShot(page, path.join(OUT, `${s.name}-mobile-full.png`));
+    if (s.act) await s.act(page);
+    for (const [i, vp] of vps.entries()) {
+      if (i > 0) {
+        await page.setViewportSize(size[vp]);
+        await settle(page);
+        if (!s.act) await page.evaluate(() => window.scrollTo(0, 0));
+        if (s.act && /modal/.test(s.name)) await dialogBox(page);
+      }
+      await page.screenshot({ path: path.join(OUT, `${s.name}-${vp}.png`) });
+      if (s.full) await fullShot(page, path.join(OUT, `${s.name}-${vp}-full.png`));
+    }
   });
 }

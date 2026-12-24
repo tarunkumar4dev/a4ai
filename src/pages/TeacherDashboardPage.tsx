@@ -1,4 +1,5 @@
-// TeacherDashboardPage.tsx - Updated (removed batch-settings from navItems)
+// TeacherDashboardPage.tsx — teacher dashboard (/dashboard): design-system shell (AppShell, Sidebar, TopBar) + tabs.
+// Home = src/components/teacher/home/TeacherHome.tsx. Tokens: src/styles/tokens.css, docs/design-system.md.
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import StaticSarthi from "@/components/chat/StaticSarthi";
@@ -16,11 +17,22 @@ import { isAssignmentDocument } from "@/lib/documentContract";
 import { effectiveHomeRoute, PROCTOR_UI_ENABLED, feesEnabledFor } from "@/config/features";
 import { getTeacherSidebarNavItems } from "@/lib/teacherNav";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
+import {
+  Bell, CalendarCheck, CalendarDays, Check, ChevronDown, ChevronRight, ExternalLink, FilePlus2, FileText, FileUp,
+  FolderOpen, History, IndianRupee, LayoutGrid, LifeBuoy, LineChart, LogOut, MessagesSquare, Moon, ScanLine, Search,
+  Shapes, Star, Trophy, UserRound, Users, Video, X, type LucideIcon,
+} from "lucide-react";
+import {
+  AppContent, AppMain, AppShell, Button, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuLabel, MenuRadioGroup,
+  MenuRadioItem, MenuSeparator, MenuTrigger, Popover, PopoverContent, PopoverTrigger, Sidebar, TopBar, topBarIconButton,
+  type ShellNavItem,
+} from "@/components/ui/ds";
+import TeacherHome from "@/components/teacher/home/TeacherHome";
 
 // Each tab is its own chunk: opening the dashboard downloads only what the
 // first screen needs; a tab's code is fetched the first time it is opened.
 const AttendancePage = lazy(() => import("@/components/attendance/AttendancePage"));
-const InstituteTeacherPanel = lazy(() => import("@/components/institute/InstituteTeacherPanel"));
+const InstituteTeacherPanel = lazy(() => import("@/components/institute/InstituteTeacherPanel")); // Students tab (home loads it itself)
 const TeacherAssignmentsTab = lazy(() => import("@/components/teacher/TeacherAssignmentsTab"));
 const WorksheetGenerator = lazy(() => import("@/components/teacher/WorksheetGenerator"));
 const TeacherCalendarTab = lazy(() => import("@/components/teacher/TeacherCalendarTab"));
@@ -39,16 +51,8 @@ const TabFallback = () => (
 /* ------------------- STYLES ------------------- */
 const customStyles = `
 
-  .dashboard-root {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    -webkit-font-smoothing: antialiased;
-    background-color: #F7F8FA;
-    color: #1B1B1B;
-  }
-  .dark .dashboard-root {
-    background-color: #0A0A0A;
-    color: #F5F5F5;
-  }
+  /* root look comes from AppShell + tokens (bg-canvas, font-ui, text-ink); this only keeps the font smoothing */
+  .dashboard-root { -webkit-font-smoothing: antialiased; }
 
   @keyframes fadeInUp {
     from { opacity: 0; transform: translateY(16px); }
@@ -75,60 +79,14 @@ const customStyles = `
     50% { transform: scale(1.05); box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
   }
 
-  .btn-join-black {
-    background: linear-gradient(135deg, #1a1a1a 0%, #000000 100%) !important;
-    box-shadow: inset 0px 2px 4px rgba(255,255,255,0.1), inset 0px -2px 4px rgba(0,0,0,0.6), 0px 8px 20px rgba(0,0,0,0.3) !important;
-    border: 1px solid rgba(255,255,255,0.1) !important;
-    color: white !important;
-  }
-  .btn-join-black:hover {
-    filter: brightness(1.2) !important;
-    transform: translateY(-2px) !important;
-  }
-  .btn-join-black .text-white\/50 {
-    color: rgba(255,255,255,0.5) !important;
-  }
 
-  /* ── Auto-Moving Background Blobs ── */
-  @keyframes blobBounce {
-    0%   { transform: translate(0px, 0px) scale(1); }
-    33%  { transform: translate(30px, -50px) scale(1.1); }
-    66%  { transform: translate(-20px, 20px) scale(0.9); }
-    100% { transform: translate(0px, 0px) scale(1); }
-  }
-  .animate-blob { 
-    animation: blobBounce 15s infinite ease-in-out alternate; 
-  }
-  .animation-delay-2000 { animation-delay: 2s; }
-  .animation-delay-4000 { animation-delay: 4s; }
 
   .animate-entrance { animation: fadeInUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards; opacity: 0; }
   .animate-pop      { animation: scaleIn  0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
   .animate-drop     { animation: dropIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
   .animate-mic-pulse { animation: pulseRed 1.5s infinite; }
 
-  /* ── Scroll-reveal ── */
-  .scroll-reveal {
-    opacity: 1;
-    transform: translateY(0);
-    transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1),
-                transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-  .scroll-reveal.is-visible {
-    opacity: 1;
-    transform: translateY(0);
-  }
 
-  .shimmer-text {
-    background: linear-gradient(90deg, var(--theme-end) 0%, var(--theme-start) 50%, var(--theme-end) 100%);
-    background-size: 200% 100%;
-    animation: shimmer 2.4s infinite;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-
-  .new-badge { animation: bounceBadge 1.2s ease infinite; }
   .search-dropdown { animation: dropIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
   ::-webkit-scrollbar        { width: 6px; height: 6px; }
@@ -170,26 +128,6 @@ const customStyles = `
     border: 1px solid rgba(255, 255, 255, 0.05);
   }
 
-  /* Action tiles: white surface, hairline border, dark text; hover changes colour only. */
-  .btn-glossy-theme,
-  .btn-startups {
-    background: #FFFFFF;
-    border: 1px solid #E5E7EB;
-    box-shadow: 0 1px 2px rgba(17, 17, 17, 0.04);
-    color: #1B1B1B;
-    font-weight: 700;
-  }
-  .btn-glossy-theme:hover,
-  .btn-startups:hover { background: #F7F8FA; border-color: #D1D5DB; }
-  .btn-glossy-theme:focus-visible,
-  .btn-startups:focus-visible { outline: 2px solid #111111; outline-offset: 2px; }
-  .dark .btn-glossy-theme,
-  .dark .btn-startups { background: #171717; border-color: rgba(255, 255, 255, 0.08); color: #FFFFFF; }
-  .dark .btn-glossy-theme:hover,
-  .dark .btn-startups:hover { background: #1F1F1F; }
-
-  .folder-paper { fill: #F1F5F9; stroke: #CBD5E1; stroke-width: 2; }
-  .dark .folder-paper { fill: #222222; stroke: #444444; }
 
   @keyframes typingDot {
     0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
@@ -209,7 +147,7 @@ const customStyles = `
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .animate-blob, .new-badge, .typing-dot { animation: none !important; }
+    .typing-dot { animation: none !important; }
   }
 `;
 
@@ -248,10 +186,10 @@ const Icons = {
   Calendar: () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>,
 };
 
-/* ------------------- THEME COLORS ------------------- */
+/* ------------------- HINDI LABELS (language menu) ------------------- */
 const HI_LABELS: Record<string, string> = {
   "Welcome": "स्वागत है",
-  "Here's what's happening in your classes.": "आपकी कक्षाओं में आज क्या चल रहा है।",
+  "Start a task, or pick up where you left off.": "कोई काम शुरू करें, या जहाँ छोड़ा था वहीं से आगे बढ़ें।",
   "Language": "भाषा",
   "Dashboard": "डैशबोर्ड",
   "Calendar": "कैलेंडर",
@@ -263,95 +201,6 @@ const HI_LABELS: Record<string, string> = {
   "Analytics": "एनालिटिक्स",
   "AI Tools": "AI टूल्स",
 };
-
-const COLOR_SCHEMES = {
-  orange: { start: '#FF6B35', end: '#E85A28', shadow: 'rgba(255,107,53,0.35)' },
-  black: { start: '#333333', end: '#000000', shadow: 'rgba(0,0,0,0.4)' },
-  maroon: { start: '#A52A2A', end: '#800000', shadow: 'rgba(128,0,0,0.4)' },
-  magenta: { start: '#DB2777', end: '#8B008B', shadow: 'rgba(139,0,139,0.4)' },
-  teal: { start: '#20B2AA', end: '#008080', shadow: 'rgba(0,128,128,0.4)' },
-  darkYellow: { start: '#DAA520', end: '#B8860B', shadow: 'rgba(184,134,11,0.4)' },
-  darkGreen: { start: '#228B22', end: '#006400', shadow: 'rgba(0,100,0,0.4)' },
-  darkPurple: { start: '#8A2BE2', end: '#4B0082', shadow: 'rgba(75,0,130,0.4)' },
-  crimsonRed: { start: '#DC143C', end: '#8B0000', shadow: 'rgba(139,0,0,0.4)' },
-};
-
-/* ------------------- REUSABLE COMPONENTS ------------------- */
-const SidebarButton = ({ active, Icon, label, badge, onClick }: any) => (
-  <button
-    onClick={onClick}
-    aria-current={active ? "page" : undefined}
-    className={`w-full flex items-center justify-start px-4 sm:px-5 py-3 sm:py-3.5 min-h-[44px] rounded-[12px] font-semibold text-[15px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111] ${active
-      ? "bg-[#FFF1EC] text-[#D93F4D] dark:bg-slate-800 dark:text-white"
-      : "text-[#374151] hover:bg-[#F7F8FA] dark:text-slate-400 dark:hover:bg-slate-800/60"
-      }`}
-  >
-    <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-      <div className="shrink-0 text-current">
-        {Icon ? <Icon /> : null}
-      </div>
-      <span className="truncate tracking-wide">{label}</span>
-      {badge && (
-        <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#F95D6A] text-white shadow-xs shrink-0">
-          {badge}
-        </span>
-      )}
-    </div>
-  </button>
-);
-
-const GlossyButton = ({
-  icon: Icon,
-  label,
-  subLabel,
-  onClick,
-  fullWidth = false,
-  small = false,
-  showNewBadge = false,
-  isStartupsStyle = false,
-  primary = false,
-  disabled = false,
-}: any) => (
-  <button
-    onClick={disabled ? undefined : onClick}
-    disabled={disabled}
-    className={`relative flex items-center justify-start gap-3 rounded-[22px] ${disabled
-      ? "opacity-60 cursor-not-allowed filter grayscale"
-      : ""
-      } ${primary ? `!bg-[#111111] !border-[#111111] !text-white hover:!bg-[#222222] shadow-sm !rounded-xl${small ? "" : " !h-[58px] !min-h-[58px] !py-0"}` : isStartupsStyle ? "btn-startups" : "btn-glossy-theme"
-      } ${fullWidth ? "w-full" : "w-auto"
-      } ${small
-        ? "px-4 sm:px-5 py-2.5 sm:py-3 min-h-[44px] sm:min-h-[48px]"
-        : "px-4 sm:px-5 py-3.5 min-h-[60px] text-[15px] sm:text-base"
-      } overflow-hidden group`}
-  >
-    {Icon && (
-      <div
-        className={`flex items-center justify-center rounded-xl ${primary ? "bg-white/15 text-white" : "bg-[#FFF1EC] text-[#D93F4D] dark:bg-white/10 dark:text-white"} ${small ? "h-7 w-7 sm:h-8 sm:w-8" : "h-9 w-9 sm:h-10 sm:w-10"} shrink-0`}
-      >
-        <Icon size={small ? 14 : 18} />
-      </div>
-    )}
-    <div className="flex flex-1 flex-col text-left min-w-0">
-      <span className={`font-bold leading-tight tracking-tight flex flex-wrap items-center gap-x-2 gap-y-1 ${primary ? "text-white" : "text-[#1B1B1B] dark:text-white"}`}>
-        {label}
-        {showNewBadge && (
-          <span className="new-badge bg-[#FFF1EC] text-[#D93F4D] border border-[#FECDD3] text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
-            NEW
-          </span>
-        )}
-      </span>
-      {subLabel && !small && (
-        <span className={`mt-1 text-xs font-medium leading-snug ${primary ? "text-white/75" : "text-[#5D6570] dark:text-slate-400"}`}>{subLabel}</span>
-      )}
-    </div>
-    {!small && (
-      <div className="ml-auto pl-2 sm:pl-4 text-[#9CA3AF] shrink-0">
-        <Icons.ChevronRight />
-      </div>
-    )}
-  </button>
-);
 
 /* ------------------- SEARCH BAR ------------------- */
 interface SavedTest {
@@ -372,16 +221,18 @@ interface Suggestion {
   type: "test" | "nav" | "tool";
   label: string;
   sub: string;
-  Icon: React.ComponentType;
+  Icon: LucideIcon;
   action: () => void;
 }
 
 function SearchBar({
   tests,
   onNavChange,
+  autoFocus = false,
 }: {
   tests: SavedTest[];
   onNavChange: (tab: string) => void;
+  autoFocus?: boolean;
 }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
@@ -404,19 +255,19 @@ function SearchBar({
   }, []);
 
   const staticSuggestions: Suggestion[] = [
-    { type: "nav", label: "Dashboard", sub: "Overview & stats", Icon: Icons.Grid, action: () => { navigate("/dashboard"); onNavChange("dashboard"); } },
-    { type: "nav", label: "My Tests", sub: "All generated, NCERT & checked tests", Icon: Icons.History, action: () => onNavChange("tests") },
-    { type: "nav", label: "Attendance", sub: "Daily class attendance", Icon: Icons.Clock, action: () => onNavChange("attendance") },
-    { type: "nav", label: "Students", sub: "Manage your class", Icon: Icons.Users, action: () => onNavChange("students") },
-    { type: "nav", label: "Analytics", sub: "Performance graphs", Icon: Icons.Chart, action: () => onNavChange("analytics") },
-    { type: "nav", label: "Modules", sub: "Manage your modules", Icon: Icons.FolderOpen, action: () => onNavChange("modules") },
-    { type: "nav", label: "AI Tools", sub: "Teaching utilities", Icon: Icons.Brain, action: () => onNavChange("ai-tools") },
-    { type: "tool", label: "AI Paper Checker", sub: "Grade answer sheets & tests", Icon: Icons.Sparkles, action: () => navigate("/dashboard/test-generator?tab=check") },
-    { type: "tool", label: "PDF to Contest", sub: "Turn question PDF into live contest", Icon: Icons.FileText, action: () => navigate("/dashboard/test-generator?tab=contest-pdf") },
-    { type: "tool", label: "Community Quiz", sub: "From YouTube video", Icon: Icons.Youtube, action: () => navigate("/teacher/community-quiz/new") },
-    { type: "tool", label: "Create Test", sub: "Test generator", Icon: Icons.Zap, action: () => navigate("/dashboard/test-generator") },
-    { type: "tool", label: "Host Contest", sub: "Live competition", Icon: Icons.Trophy, action: () => navigate("/contests") },
-    { type: "tool", label: "Pricing / Plans", sub: "Buy Premium", Icon: Icons.Star, action: () => navigate("/pricing") },
+    { type: "nav", label: "Dashboard", sub: "Overview & stats", Icon: LayoutGrid, action: () => { navigate("/dashboard"); onNavChange("dashboard"); } },
+    { type: "nav", label: "My Tests", sub: "All generated, NCERT & checked tests", Icon: History, action: () => onNavChange("tests") },
+    { type: "nav", label: "Attendance", sub: "Daily class attendance", Icon: CalendarCheck, action: () => onNavChange("attendance") },
+    { type: "nav", label: "Students", sub: "Manage your class", Icon: Users, action: () => onNavChange("students") },
+    { type: "nav", label: "Analytics", sub: "Performance graphs", Icon: LineChart, action: () => onNavChange("analytics") },
+    { type: "nav", label: "Modules", sub: "Manage your modules", Icon: FolderOpen, action: () => onNavChange("modules") },
+    { type: "nav", label: "AI Tools", sub: "Teaching utilities", Icon: Shapes, action: () => onNavChange("ai-tools") },
+    { type: "tool", label: "AI Paper Checker", sub: "Grade answer sheets & tests", Icon: ScanLine, action: () => navigate("/dashboard/test-generator?tab=check") },
+    { type: "tool", label: "PDF to Contest", sub: "Turn question PDF into live contest", Icon: FileUp, action: () => navigate("/dashboard/test-generator?tab=contest-pdf") },
+    { type: "tool", label: "Community Quiz", sub: "From YouTube video", Icon: Video, action: () => navigate("/teacher/community-quiz/new") },
+    { type: "tool", label: "Create Test", sub: "Test generator", Icon: FilePlus2, action: () => navigate("/dashboard/test-generator") },
+    { type: "tool", label: "Host Contest", sub: "Live competition", Icon: Trophy, action: () => navigate("/contests") },
+    { type: "tool", label: "Pricing / Plans", sub: "Buy Premium", Icon: Star, action: () => navigate("/pricing") },
   ];
 
   const suggestions: Suggestion[] =
@@ -435,7 +286,7 @@ function SearchBar({
             type: "test",
             label: t.exam_title || "Untitled Test",
             sub: `Class ${t.class_grade} · ${t.subject} · ${t.board}`,
-            Icon: Icons.FileText,
+            Icon: FileText,
             action: () => onNavChange("tests"),
           })),
         ...staticSuggestions.filter(
@@ -453,25 +304,28 @@ function SearchBar({
 
   return (
     <div className="relative w-full">
-      <div className="flex items-center inset-pill rounded-full p-1.5 w-full lg:w-72 focus-within:ring-2 focus-within:ring-slate-400/40 transition-all duration-200">
-        <div className="pl-3 text-slate-500 dark:text-slate-400 shrink-0">
-          <Icons.Search />
-        </div>
+      <div className="flex h-9 w-full items-center rounded-ds-sm border border-line bg-surface focus-within:border-line-strong focus-within:ring-2 focus-within:ring-focus [@media(pointer:coarse)]:h-10">
+        <Search className="ml-3 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
         <input
           ref={inputRef}
-          type="text"
-          placeholder="Search tests, tools..."
+          type="search"
+          aria-label="Search tests and tools"
+          placeholder="Search tests, tools…"
           value={query}
+          autoFocus={autoFocus}
           onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
           onFocus={() => setOpen(true)}
-          className="flex-1 bg-transparent outline-none text-sm font-medium text-slate-700 dark:text-white px-2 placeholder-slate-400"
+          onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); setOpen(false); } }}
+          className="h-full min-w-0 flex-1 bg-transparent px-2 text-ds-base text-ink outline-none placeholder:text-ink-muted [&::-webkit-search-cancel-button]:hidden"
         />
         {query && (
           <button
+            type="button"
+            aria-label="Clear search"
             onClick={() => { setQuery(""); setOpen(false); }}
-            className="pr-3 text-slate-400 hover:text-slate-600 transition-colors shrink-0"
+            className="mr-1 grid h-7 w-7 shrink-0 place-items-center rounded-ds-sm text-ink-muted hover:text-ink"
           >
-            <Icons.X />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         )}
       </div>
@@ -479,35 +333,23 @@ function SearchBar({
       {open && suggestions.length > 0 && (
         <div
           ref={dropRef}
-          className="search-dropdown absolute top-full mt-3 left-0 w-full sm:w-80 glass-overlay rounded-[28px] p-2 z-[200] shadow-2xl"
+          className="absolute left-0 top-full z-[200] mt-2 w-full rounded-ds-md border border-line bg-surface-raised p-1 shadow-ds-lg sm:w-80"
         >
           {suggestions.map((s, i) => {
             const SuggestionIcon = s.Icon;
             return (
               <button
                 key={i}
+                type="button"
                 onClick={() => handleSelect(s)}
-                className="w-full flex items-center gap-3 px-4 py-3 rounded-[20px] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-left group"
+                className="flex w-full items-center gap-3 rounded-ds-sm px-2.5 py-2 text-left hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
-                <div
-                  className={`p-2 rounded-[14px] inset-pill border-none shrink-0 ${s.type === "test"
-                    ? "text-slate-800 dark:text-slate-200"
-                    : s.type === "tool"
-                      ? "text-slate-500 dark:text-slate-400"
-                      : "text-slate-700 dark:text-slate-300"
-                    }`}
-                >
-                  <SuggestionIcon />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-bold text-sm text-slate-900 dark:text-white truncate group-hover:text-slate-600 transition-colors">
-                    {s.label}
-                  </p>
-                  <p className="text-xs text-slate-500 font-medium truncate">{s.sub}</p>
-                </div>
-                <div className="ml-auto text-slate-400 shrink-0">
-                  <Icons.ChevronRight />
-                </div>
+                <SuggestionIcon className="h-4 w-4 shrink-0 text-ink-secondary" aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-ds-base font-medium text-ink">{s.label}</span>
+                  <span className="block truncate text-ds-xs text-ink-muted">{s.sub}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-ink-faint" aria-hidden="true" />
               </button>
             );
           })}
@@ -517,109 +359,87 @@ function SearchBar({
   );
 }
 
-/* ------------------- SUBSCRIPTION & HELP WIDGETS ------------------- */
-function SubscriptionSidebarWidget({ navigate, testsCount = 0 }: { navigate: any; testsCount?: number }) {
+/* ------------------- PLAN USAGE + SIDEBAR FOOTER ------------------- */
+// Same numbers as before: tests used = max(plan status, this month's tests); limit defaults to 10.
+function usePlanUsage(testsCount: number) {
   const { status } = useSubscription();
-
-  const isPro = status?.plan_slug === "pro";
   const used = Math.max(status?.tests_used || 0, testsCount);
   const limit = status?.test_limit || 10;
-  const percent = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
+  return {
+    planName: status?.plan_name || "Free Plan",
+    isPro: status?.plan_slug === "pro",
+    showExpiry: status?.plan_slug !== "free" && !!status?.subscription_expires,
+    expires: status?.subscription_expires as string | undefined,
+    used,
+    limit,
+    percent: limit > 0 ? Math.min(100, (used / limit) * 100) : 0,
+  };
+}
 
+// Upgrade is not offered on phones / the app ("Coming soon"), as before.
+function useIsMobileDevice() {
   const [isMobile, setIsMobile] = useState(false);
-
   useEffect(() => {
-    const checkMobile = () => {
+    const check = () => {
       const isMobileWidth = window.innerWidth < 768;
       const isMobileAgent = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
       setIsMobile(isMobileWidth || isMobileAgent);
     };
-    checkMobile();
-    window.addEventListener("resize", checkMobile);
-    return () => window.removeEventListener("resize", checkMobile);
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
   }, []);
-
-  return (
-    <div className="bg-slate-50 dark:bg-slate-800/60 p-5 rounded-[32px] shadow-[0_4px_20px_rgba(0,0,0,0.03)] dark:shadow-none border border-slate-100 dark:border-white/5 mb-6 text-center flex flex-col items-center relative overflow-hidden">
-      <div className="w-12 h-12 bg-white dark:bg-slate-700 rounded-full flex items-center justify-center mb-4 shadow-sm border border-slate-100 dark:border-slate-600 shrink-0">
-        <div className="text-slate-800 dark:text-slate-200">
-          <Icons.Zap />
-        </div>
-      </div>
-
-      <h4 className="text-slate-900 dark:text-white font-extrabold text-lg mb-1 tracking-tight">
-        {status?.plan_name || "Free Plan"}
-      </h4>
-      <p className="text-slate-500 dark:text-slate-400 text-[13px] font-medium mb-4">
-        {used}/{limit} tests used
-      </p>
-      {status?.plan_slug !== "free" && status?.subscription_expires && (
-        <p className="text-slate-400 dark:text-slate-500 text-[12px] font-medium -mt-3 mb-4">
-          Valid till{" "}
-          {new Date(status.subscription_expires).toLocaleDateString("en-IN", {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-          })}
-        </p>
-      )}
-
-      <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full mb-6 overflow-hidden">
-        <div
-          className="h-full bg-slate-400 dark:bg-slate-500 rounded-full transition-all duration-500"
-          style={{ width: `${percent}%` }}
-        />
-      </div>
-
-      {!isPro && (
-        <GlossyButton
-          label={isMobile ? "Coming Soon" : "Upgrade"}
-          small
-          fullWidth
-          disabled={isMobile}
-          onClick={() => {
-            if (isMobile) {
-              return;
-            }
-            navigate("/pricing");
-          }}
-        />
-      )}
-    </div>
-  );
+  return isMobile;
 }
 
-function SidebarHelpWidget() {
+function SidebarFooter({ collapsed, plan, onUpgrade }: { collapsed: boolean; plan: ReturnType<typeof usePlanUsage>; onUpgrade: () => void }) {
+  const isMobile = useIsMobileDevice();
+  const help = (
+    <a
+      href="https://www.a4ai.in/docs"
+      target="_blank"
+      rel="noreferrer"
+      title={collapsed ? "Help and docs" : undefined}
+      className={`flex h-9 items-center gap-3 rounded-ds-sm px-3 text-ds-sm font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${collapsed ? "justify-center px-0" : ""}`}
+    >
+      <LifeBuoy className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+      {collapsed ? <span className="sr-only">Help and docs (opens in a new tab)</span> : <span className="flex-1">Help and docs</span>}
+      {!collapsed && <ExternalLink className="h-3.5 w-3.5 text-ink-faint" aria-hidden="true" />}
+    </a>
+  );
+  if (collapsed) return help;
   return (
-    <div className="pt-2 pb-4 px-4 flex flex-col items-center text-center relative z-10">
-      <div className="w-28 h-28 relative mb-2 flex items-center justify-center">
-        <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-xl overflow-visible">
-          <rect x="25" y="15" width="40" height="50" rx="2" className="folder-paper" transform="rotate(-15 45 40)" />
-          <line x1="30" y1="25" x2="55" y2="25" stroke="#CBD5E1" strokeWidth="2" strokeLinecap="round" transform="rotate(-15 45 40)" />
-          <line x1="30" y1="32" x2="50" y2="32" stroke="#CBD5E1" strokeWidth="2" strokeLinecap="round" transform="rotate(-15 45 40)" />
-          <rect x="35" y="15" width="45" height="55" rx="2" className="folder-paper" transform="rotate(10 55 40)" />
-          <circle cx="58" cy="35" r="8" fill="#E2E8F0" transform="rotate(10 55 40)" />
-          <path d="M58 27 A8 8 0 0 1 66 35 L58 35 Z" fill="#94A3B8" transform="rotate(10 55 40)" />
-          <rect x="40" y="10" width="35" height="50" rx="2" className="folder-paper" />
-          <line x1="45" y1="20" x2="70" y2="20" stroke="#CBD5E1" strokeWidth="2" strokeLinecap="round" />
-          <line x1="45" y1="26" x2="65" y2="26" stroke="#CBD5E1" strokeWidth="2" strokeLinecap="round" />
-          <line x1="45" y1="32" x2="70" y2="32" stroke="#CBD5E1" strokeWidth="2" strokeLinecap="round" />
-          <path d="M15 40 C15 35 18 32 23 32 L40 32 L48 40 L85 40 C90 40 93 43 93 48 L93 85 C93 90 90 93 85 93 L23 93 C18 93 15 90 15 85 Z" fill="var(--theme-end)" />
-          <path d="M12 48 C12 43 15 40 20 40 L45 40 L53 48 L88 48 C93 48 96 51 96 56 L90 88 C89 92 85 95 80 95 L20 95 C15 95 11 92 10 88 Z" fill="var(--theme-start)" />
-        </svg>
+    <>
+      <div className="rounded-ds-md border border-line bg-canvas p-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="truncate text-ds-sm font-semibold text-ink">{plan.planName}</p>
+          <p className="shrink-0 text-ds-xs text-ink-muted tabular-nums">{plan.used}/{plan.limit}</p>
+        </div>
+        <div
+          className="mt-2 h-1.5 overflow-hidden rounded-ds-full bg-line"
+          role="progressbar"
+          aria-label="Tests used"
+          aria-valuemin={0}
+          aria-valuemax={plan.limit}
+          aria-valuenow={Math.min(plan.used, plan.limit)}
+        >
+          <div className="h-full rounded-ds-full bg-coral" style={{ width: `${plan.percent}%` }} />
+        </div>
+        <p className="mt-1.5 text-ds-xs text-ink-muted">{plan.used} of {plan.limit} tests used</p>
+        {plan.showExpiry && plan.expires && (
+          <p className="text-ds-xs text-ink-muted">
+            Valid till{" "}
+            {new Date(plan.expires).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+          </p>
+        )}
+        {!plan.isPro && (
+          <Button variant="secondary" size="sm" block className="mt-3" disabled={isMobile} onClick={() => { if (!isMobile) onUpgrade(); }}>
+            {isMobile ? "Coming soon" : "Upgrade"}
+          </Button>
+        )}
       </div>
-
-      <h4 className="font-extrabold text-[15px] text-slate-800 dark:text-white mb-0.5 tracking-tight">Need help?</h4>
-      <p className="text-[11px] text-slate-500 font-medium mb-4">Please check our docs</p>
-
-      <button
-        onClick={() => window.open("https://www.a4ai.in/docs", "_blank")}
-        className="w-full bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-white rounded-xl py-2.5 text-[13px] font-bold mb-3 transition-colors shadow-sm flex items-center justify-center gap-2"
-      >
-        📚 Documentation
-        <span className="text-[10px] text-slate-500 dark:text-slate-400">↗</span>
-      </button>
-    </div>
+      {help}
+    </>
   );
 }
 
@@ -737,9 +557,7 @@ export default function TeacherDashboardPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   useSetVoiceAgentObstructed(mobileMenuOpen);
 
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const [showAppearance, setShowAppearance] = useState(false);
-  const [showLanguage, setShowLanguage] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [lang, setLang] = useState<"en" | "hi">(() => {
     try { return localStorage.getItem("a4ai_teacher_lang") === "hi" ? "hi" : "en"; } catch { return "en"; }
   });
@@ -749,17 +567,6 @@ export default function TeacherDashboardPage() {
   };
   const t = (en: string) => (lang === "hi" && HI_LABELS[en]) || en;
   const { fontSize, setFontSize } = useFontSize();
-  const [isNotifOpen, setIsNotifOpen] = useState(false);
-
-  const [showInviteModal, setShowInviteModal] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteSent, setInviteSent] = useState(false);
-
-  const profileRef = useRef<HTMLDivElement>(null);
-  const notifRef = useRef<HTMLDivElement>(null);
-
-  const [activeTheme, setActiveTheme] = useState<keyof typeof COLOR_SCHEMES>("orange");
-  const currentThemeConfig = COLOR_SCHEMES[activeTheme];
 
   const [allTests, setAllTests] = useState<SavedTest[]>([]);
   const [testsLoading, setTestsLoading] = useState(true);
@@ -794,8 +601,6 @@ export default function TeacherDashboardPage() {
     };
   }, [userId]);
 
-  const recentTests = allTests.slice(0, 3);
-
   const currentMonthTestsCount = useMemo(() => {
     const now = new Date();
     const currentMonth = now.getMonth();
@@ -813,32 +618,30 @@ export default function TeacherDashboardPage() {
     else root.classList.remove("dark");
   }, [isDarkMode]);
 
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (profileRef.current && !profileRef.current.contains(event.target as Node)) {
-        setIsProfileOpen(false);
-        setShowAppearance(false);
-      }
-      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
-        setIsNotifOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
   const getFirstName = () => displayName?.split(" ")[0] || "Educator";
 
-  const handleInvite = (e: React.FormEvent) => {
-    e.preventDefault();
-    setInviteSent(true);
-    setTimeout(() => { setInviteSent(false); setShowInviteModal(false); setInviteEmail(""); }, 2000);
+  // Recent tests: download the paper or its answer key (same call as before, now one handler)
+  const downloadRecent = async (test: SavedTest, isAnswerKey: boolean) => {
+    setDownloadingRecentId(test.id + (isAnswerKey ? "_key" : "_paper"));
+    try {
+      const rp = (test.request_payload && typeof test.request_payload === "object" ? test.request_payload : {}) as Record<string, any>;
+      await downloadTestDocument({
+        test: {
+          ...test,
+          document_type: isAssignmentDocument(test) ? "assignment" : "test",
+          institute_name: rp.institute_name || rp.instituteName || undefined,
+          teacher_name: rp.teacher_name || rp.teacherName || undefined,
+        },
+        format: "pdf",
+        isAnswerKey,
+        teacherId: user?.id,
+      });
+    } finally {
+      setDownloadingRecentId(null);
+    }
   };
 
-  const formatDate = (dateStr: string) => {
-    const d = new Date(dateStr);
-    return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-  };
+  const plan = usePlanUsage(currentMonthTestsCount);
 
   const handleLogout = async () => {
     try {
@@ -849,18 +652,19 @@ export default function TeacherDashboardPage() {
     }
   };
 
-  const NAV_ICON_BY_ID: Record<string, React.ComponentType> = {
-    dashboard: Icons.Grid,
-    tests: Icons.History,
-    attendance: Icons.Clock,
-    students: Icons.Users,
-    analytics: Icons.Chart,
-    assignments: Icons.FileText,
-    modules: Icons.FolderOpen,
-    calendar: Icons.Calendar,
-    section: Icons.Grid,
-    "ai-tools": Icons.Sparkles,
-    agent: Icons.Sparkles,
+  const NAV_ICON_BY_ID: Record<string, LucideIcon> = {
+    dashboard: LayoutGrid,
+    tests: History,
+    attendance: CalendarCheck,
+    students: Users,
+    analytics: LineChart,
+    assignments: FileText,
+    fees: IndianRupee,
+    modules: FolderOpen,
+    calendar: CalendarDays,
+    section: LayoutGrid,
+    "ai-tools": Shapes,
+    agent: MessagesSquare,
   };
 
   const finalNavItems = getTeacherSidebarNavItems({
@@ -868,775 +672,159 @@ export default function TeacherDashboardPage() {
     proctorUiEnabled: PROCTOR_UI_ENABLED,
     hasAgentAccess: Boolean(access && access.primary_role !== "none"),
     hasFees: !!access && access.primary_role !== "none" && feesEnabledFor(access.institute_id),
-  }).map((item) => ({ ...item, label: t(item.label), Icon: NAV_ICON_BY_ID[item.id] || Icons.Grid }));
+  }).map((item) => ({ ...item, label: t(item.label), Icon: NAV_ICON_BY_ID[item.id] || LayoutGrid }));
+  const shellItems: ShellNavItem[] = finalNavItems.map((i) => ({ id: i.id, label: i.label, icon: i.Icon, badge: (i as { badge?: string }).badge }));
+
+  // Sidebar: the dashboard item also resets the URL (drops ?tab=…), as before
+  const selectTab = (id: string) => {
+    if (id === "dashboard") navigate("/dashboard");
+    setActiveTab(id);
+  };
+  const sectionTitle = finalNavItems.find((i) => i.id === activeTab)?.label ?? t("Dashboard");
+  const initials = (displayName || "T").split(/\s+/).map((w: string) => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase();
+
+  const topActions = (
+    <>
+      <div className="hidden w-56 md:block lg:w-64">
+        <SearchBar tests={allTests} onNavChange={(tab) => { setActiveTab(tab); }} />
+      </div>
+      <button
+        type="button"
+        className={`${topBarIconButton} md:hidden`}
+        aria-label={mobileSearchOpen ? "Close search" : "Search tests and tools"}
+        aria-expanded={mobileSearchOpen}
+        onClick={() => setMobileSearchOpen((v) => !v)}
+      >
+        {mobileSearchOpen ? <X className="h-4 w-4" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}
+      </button>
+      <FontSizeMenu iconClassName="h-4 w-4" className={`${topBarIconButton} hidden h-9 w-9 sm:grid`} />
+
+      <Popover>
+        <PopoverTrigger className={topBarIconButton} aria-label="Notifications">
+          <Bell className="h-4 w-4" aria-hidden="true" />
+        </PopoverTrigger>
+        <PopoverContent>
+          <p className="px-2 pb-2 pt-1 text-ds-base font-semibold text-ink">Notifications</p>
+          <ul className="space-y-1">
+            <li className="flex gap-3 rounded-ds-sm px-2 py-2">
+              <Check className="mt-0.5 h-4 w-4 shrink-0 text-status-success" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="text-ds-base font-medium text-ink">Welcome to a4ai</p>
+                <p className="text-ds-sm text-ink-secondary">Start by creating a test paper.</p>
+              </div>
+            </li>
+            <li className="flex gap-3 rounded-ds-sm px-2 py-2">
+              <Video className="mt-0.5 h-4 w-4 shrink-0 text-ink-secondary" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="text-ds-base font-medium text-ink">Community quiz is here</p>
+                <p className="text-ds-sm text-ink-secondary">Turn any YouTube video into a class quiz.</p>
+              </div>
+            </li>
+          </ul>
+        </PopoverContent>
+      </Popover>
+
+      <Menu>
+        <MenuTrigger
+          className="flex h-9 items-center gap-2 rounded-ds-sm pl-0.5 pr-1 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus sm:pr-2 [@media(pointer:coarse)]:h-10"
+        >
+          {/* accessible name = the visible name first, then what the button does (WCAG 2.5.3 label in name) */}
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-full bg-cta text-ds-xs font-semibold text-cta-fg" aria-hidden="true">
+            {initials}
+          </span>
+          <span className="hidden max-w-[8rem] truncate text-ds-base font-medium text-ink lg:block">{displayName}</span>
+          <span className="sr-only lg:hidden">{displayName}</span>
+          <span className="sr-only">, account menu</span>
+          <ChevronDown className="hidden h-4 w-4 text-ink-muted lg:block" aria-hidden="true" />
+        </MenuTrigger>
+        <MenuContent className="w-64">
+          <div className="px-2.5 py-2">
+            <p className="truncate text-ds-base font-semibold text-ink">{displayName}</p>
+            <p className="truncate text-ds-sm text-ink-muted">{user?.email}</p>
+          </div>
+          <MenuSeparator />
+          <MenuItem onSelect={() => navigate("/settings")}>
+            <UserRound aria-hidden="true" /> My profile
+          </MenuItem>
+          <MenuSeparator />
+          <MenuLabel>{t("Language")}</MenuLabel>
+          <MenuRadioGroup value={lang} onValueChange={(v) => pickLang(v as "en" | "hi")}>
+            <MenuRadioItem value="en">English</MenuRadioItem>
+            <MenuRadioItem value="hi" lang="hi">हिंदी</MenuRadioItem>
+          </MenuRadioGroup>
+          <MenuSeparator />
+          <MenuLabel>Appearance</MenuLabel>
+          <MenuCheckboxItem checked={isDarkMode} onCheckedChange={(v) => setIsDarkMode(!!v)}>
+            <Moon aria-hidden="true" /> Dark mode
+          </MenuCheckboxItem>
+          <MenuLabel>Text size</MenuLabel>
+          <MenuRadioGroup value={fontSize} onValueChange={(v) => setFontSize(v as typeof fontSize)}>
+            {FONT_SIZE_OPTIONS.map((opt) => (
+              <MenuRadioItem key={opt.value} value={opt.value}>{opt.label}</MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+          <MenuSeparator />
+          <MenuItem danger onSelect={handleLogout}>
+            <LogOut aria-hidden="true" /> Log out
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    </>
+  );
 
   return (
-    <div
-      className={`dashboard-root ${isDarkMode ? "dark" : ""}`}
-      style={{
-        '--theme-start': currentThemeConfig.start,
-        '--theme-end': currentThemeConfig.end,
-        '--theme-shadow': currentThemeConfig.shadow,
-      } as React.CSSProperties}
-    >
-      <div className="flex h-[100dvh] w-full text-slate-800 dark:text-slate-100 overflow-hidden relative bg-[#F8F9FA] dark:bg-[#0A0A0A] transition-colors duration-500">
-        <style dangerouslySetInnerHTML={{ __html: customStyles }} />
+    <AppShell dark={isDarkMode}>
+      <style dangerouslySetInnerHTML={{ __html: customStyles }} />
 
-        {mobileMenuOpen && (
-          <div
-            className="fixed inset-0 bg-black/30 dark:bg-black/60 z-[190] lg:hidden"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-        )}
+      <Sidebar
+        label="Teacher dashboard"
+        items={shellItems}
+        activeId={activeTab}
+        onSelect={selectTab}
+        mobileOpen={mobileMenuOpen}
+        onMobileOpenChange={setMobileMenuOpen}
+        onBrandClick={() => selectTab("dashboard")}
+        footer={(collapsed) => <SidebarFooter collapsed={collapsed} plan={plan} onUpgrade={() => navigate("/pricing")} />}
+      />
 
-        {/* ===== SIDEBAR ===== */}
-        <aside
-          className={`fixed lg:relative top-0 left-0 w-[288px] h-full flex flex-col bg-white dark:bg-[#0A0A0A] border-r border-[#E5E7EB] dark:border-white/5 z-[200] lg:z-50 shrink-0 transform transition-transform duration-300 overflow-y-auto ${mobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-            }`}
-        >
-          <div className="p-5 pb-2">
-            <div className="flex items-center justify-between mb-8 px-2 border-b border-slate-100 dark:border-white/5 pb-6">
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-[20px] sm:rounded-[24px] inset-pill border-none flex items-center justify-center shrink-0 overflow-hidden bg-white dark:bg-slate-800">
-                  <img
-                    src="/ICON.ico"
-                    alt="a4ai logo"
-                    className="w-8 h-8 sm:w-10 sm:h-10 object-contain"
-                    onError={(e: any) => {
-                      e.currentTarget.style.display = "none";
-                      const parent = e.currentTarget.parentElement;
-                      if (parent) {
-                        parent.innerHTML = '<span style="font-size:1.375rem;font-weight:900;color:#111">a4</span>';
-                      }
-                    }}
-                  />
-                </div>
-                <span className="font-black text-2xl sm:text-3xl tracking-tight text-slate-900 dark:text-white leading-none">
-                  a4ai
-                </span>
+      <AppMain
+        topbar={
+          <TopBar
+            title={sectionTitle}
+            context={access?.institute_name || undefined}
+            onMenuClick={() => setMobileMenuOpen(true)}
+            menuOpen={mobileMenuOpen}
+            actions={topActions}
+          >
+            {mobileSearchOpen && (
+              <div className="border-t border-line-subtle px-3 py-2 md:hidden">
+                <SearchBar autoFocus tests={allTests} onNavChange={(tab) => { setActiveTab(tab); setMobileSearchOpen(false); }} />
               </div>
-              <button
-                className="lg:hidden text-slate-500 bg-slate-100 p-1.5 rounded-full"
-                onClick={() => setMobileMenuOpen(false)}
-              >
-                <Icons.X />
-              </button>
-            </div>
-
-            <div>
-              <nav className="space-y-1.5 mt-2">
-                {finalNavItems.map((item) => {
-                  const ItemIcon = item.Icon;
-                  return (
-                    <SidebarButton
-                      key={item.id}
-                      active={activeTab === item.id}
-                      Icon={ItemIcon}
-                      label={item.label}
-                      colorClass={item.color}
-                      badge={(item as any).badge}
-                      onClick={() => {
-                        if (item.id === "dashboard") {
-                          navigate("/dashboard");
-                        }
-                        setActiveTab(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                    />
-                  );
-                })}
-              </nav>
-            </div>
-          </div>
-
-          <div className="mt-auto px-5 pb-4">
-            <SubscriptionSidebarWidget navigate={navigate} testsCount={currentMonthTestsCount} />
-            <SidebarHelpWidget />
-          </div>
-        </aside>
-
-        {/* ===== MAIN CONTENT ===== */}
-        <main className="flex-1 h-full overflow-y-auto relative z-10 scroll-smooth pb-24 sm:pb-32">
-          <div className="p-4 sm:p-6 lg:p-10 max-w-[1400px] mx-auto relative">
-
-            {/* HEADER */}
-            <header
-              className="sticky lg:relative top-0 z-[150] lg:z-[100] bg-white/95 dark:bg-black/95 lg:bg-transparent backdrop-blur-xl lg:backdrop-blur-none border-b lg:border-none border-slate-200/50 dark:border-white/5 px-4 sm:px-6 lg:px-0 py-3 lg:py-0 -mx-4 sm:-mx-6 lg:mx-0 mb-6 lg:mb-12 flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3 sm:gap-4 lg:gap-6 transition-colors duration-500"
-              style={{ animationDelay: "100ms" }}
-            >
-              <div className="flex lg:hidden items-center gap-3">
-                <button
-                  className="p-2 sm:p-2.5 text-slate-800 dark:text-white glass-panel rounded-[16px] sm:rounded-[20px] shrink-0"
-                  onClick={() => setMobileMenuOpen(true)}
-                >
-                  <Icons.Menu />
-                </button>
-                <button
-                  onClick={() => { navigate("/dashboard"); setActiveTab("dashboard"); }}
-                  className="flex items-center gap-3 ml-1"
-                >
-                  <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-[12px] sm:rounded-[16px] inset-pill border-none flex items-center justify-center shrink-0 overflow-hidden bg-white dark:bg-slate-800">
-                    <img
-                      src="/ICON.ico"
-                      alt="a4ai logo"
-                      className="w-5 h-5 sm:w-6 sm:h-6 object-contain"
-                      onError={(e: any) => {
-                        e.currentTarget.style.display = "none";
-                        const parent = e.currentTarget.parentElement;
-                        if (parent) {
-                          parent.innerHTML = '<span style="font-size:0.875rem;font-weight:900;color:#111">a4</span>';
-                        }
-                      }}
-                    />
-                  </div>
-                  <span className="font-black text-xl sm:text-2xl tracking-tight text-slate-900 dark:text-white leading-none">
-                    a4ai
-                  </span>
-                </button>
-              </div>
-
-              <div className="hidden lg:flex flex-col min-w-0 w-full lg:w-auto">
-                <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-[#1B1B1B] dark:text-white tracking-[-0.02em] truncate">
-                  {t("Welcome")}, {getFirstName()}
-                </h1>
-                <p className="text-slate-600 dark:text-slate-400 text-sm sm:text-base mt-1 sm:mt-2 font-medium truncate">
-                  {t("Here's what's happening in your classes.")}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 sm:gap-3 w-full lg:w-auto justify-between lg:justify-end">
-                <div className="flex-1 lg:flex-none min-w-0">
-                  <SearchBar tests={allTests} onNavChange={(tab) => { setActiveTab(tab); }} />
-                </div>
-
-                <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                  <FontSizeMenu iconClassName="h-5 w-5" className="h-auto w-auto p-2.5 sm:p-3 rounded-[20px] sm:rounded-[24px] inset-pill text-slate-500 dark:text-slate-400 hover:bg-transparent dark:hover:bg-transparent hover:text-slate-800 dark:hover:text-white data-[state=open]:bg-transparent dark:data-[state=open]:bg-transparent" />
-                  <div className="relative shrink-0" ref={notifRef}>
-                    <button
-                      onClick={() => setIsNotifOpen(!isNotifOpen)}
-                      className={`p-2.5 sm:p-3 rounded-[20px] sm:rounded-[24px] inset-pill transition-all relative ${isNotifOpen ? "text-slate-800 dark:text-white" : "text-slate-500 dark:text-slate-400"
-                        }`}
-                    >
-                      <Icons.Bell />
-                      <span className="absolute top-2 sm:top-2.5 right-2 sm:right-2.5 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-black" style={{ background: "var(--theme-start)" }} />
-                    </button>
-                    {isNotifOpen && (
-                      <div className="absolute right-0 top-full mt-3 w-72 sm:w-80 glass-overlay rounded-[32px] sm:rounded-[40px] p-4 sm:p-5 flex flex-col gap-2 z-[150]">
-                        <div className="flex justify-between items-center mb-3 px-2">
-                          <h3 className="font-extrabold text-base sm:text-lg text-slate-900 dark:text-white tracking-tight">
-                            Notifications
-                          </h3>
-                          <span className="text-[10px] font-bold bg-[#FFF1EC] text-[#D93F4D] border border-[#FECDD3] px-2.5 py-1 rounded-full">
-                            New
-                          </span>
-                        </div>
-                        <div className="flex gap-3 items-start p-3 sm:p-4 hover:bg-black/5 dark:hover:bg-white/10 rounded-[24px] sm:rounded-[28px] transition-colors cursor-pointer inset-pill border-none">
-                          <div className="shrink-0 mt-0.5" style={{ color: "var(--theme-start)" }}><Icons.Check /></div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                              Welcome to a4ai!
-                            </p>
-                            <p className="text-xs text-slate-500 font-medium mt-0.5">
-                              Start generating test papers.
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex gap-3 items-start p-3 sm:p-4 hover:bg-black/5 dark:hover:bg-white/10 rounded-[24px] sm:rounded-[28px] transition-colors cursor-pointer inset-pill border-none">
-                          <div className="shrink-0 mt-0.5" style={{ color: "var(--theme-start)" }}><Icons.Youtube /></div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                              Community Quiz is here!
-                            </p>
-                            <p className="text-xs text-slate-500 font-medium mt-0.5">
-                              Create quizzes from any YouTube video instantly.
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="relative shrink-0" ref={profileRef}>
-                    <button
-                      onClick={() => {
-                        setIsProfileOpen(!isProfileOpen);
-                        if (isProfileOpen) setShowAppearance(false);
-                      }}
-                      className={`flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 sm:py-2.5 rounded-[24px] glass-panel transition-all duration-200 hover:shadow-md group ${isProfileOpen ? "ring-2 ring-slate-400/50" : ""
-                        }`}
-                    >
-                      <div
-                        className="w-8 h-8 sm:w-10 sm:h-10 rounded-[18px] sm:rounded-[20px] flex items-center justify-center text-white shrink-0 shadow-sm"
-                        style={{ background: `linear-gradient(135deg, var(--theme-start), var(--theme-end))` }}
-                      >
-                        <Icons.GradCap />
-                      </div>
-                      <div className="hidden sm:block text-left">
-                        <p className="text-sm font-bold text-slate-900 dark:text-white leading-tight transition-colors truncate max-w-[110px]">
-                          {displayName}
-                        </p>
-                        <p className="text-[11px] text-slate-500 font-medium">Educator</p>
-                      </div>
-                      <div className="text-slate-400 hidden sm:block transition-transform duration-200" style={{ transform: isProfileOpen ? "rotate(180deg)" : "rotate(0deg)" }}>
-                        <Icons.ChevronDown />
-                      </div>
-                    </button>
-
-                    {isProfileOpen && (
-                      <div className="absolute right-0 top-full mt-3 w-72 sm:w-80 glass-overlay rounded-[32px] sm:rounded-[40px] p-3 flex flex-col gap-1 z-[150]">
-                        <div className="px-4 sm:px-5 py-4 sm:py-5 mb-1 inset-pill rounded-[28px] sm:rounded-[32px] border-none flex items-center gap-4">
-                          <div
-                            className="w-12 h-12 rounded-[20px] flex items-center justify-center text-white shrink-0 shadow-md"
-                            style={{ background: `linear-gradient(135deg, var(--theme-start), var(--theme-end))` }}
-                          >
-                            <Icons.GradCap />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="font-extrabold text-slate-800 dark:text-white text-base truncate">
-                              {displayName}
-                            </p>
-                            <p className="text-xs text-slate-500 font-medium truncate">{user?.email}</p>
-                          </div>
-                        </div>
-
-                        <button
-                          onClick={() => { navigate("/settings"); setIsProfileOpen(false); }}
-                          className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 rounded-[24px] sm:rounded-[28px] transition-colors group"
-                        >
-                          <div className="flex items-center gap-3">
-                            <Icons.User /> My Profile
-                          </div>
-                          <div className="text-slate-400 transition-transform">
-                            <Icons.ChevronRight />
-                          </div>
-                        </button>
-
-                        <div className="flex flex-col rounded-[24px] sm:rounded-[28px] overflow-hidden">
-                          <button
-                            onClick={(e) => { e.stopPropagation(); setShowLanguage(!showLanguage); }}
-                            className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 transition-colors group w-full"
-                          >
-                            <div className="flex items-center gap-3">
-                              <Icons.Globe /> {t("Language")}
-                            </div>
-                            <div className="text-slate-400 transition-transform duration-200" style={{ transform: showLanguage ? "rotate(180deg)" : "rotate(0deg)" }}>
-                              <Icons.ChevronDown />
-                            </div>
-                          </button>
-                          {showLanguage && (
-                            <div className="px-4 sm:px-5 pb-3 pt-1 flex flex-col gap-1 bg-black/5 dark:bg-white/5">
-                              {([["en", "English"], ["hi", "हिंदी"]] as const).map(([code, name]) => (
-                                <button
-                                  key={code}
-                                  onClick={(e) => { e.stopPropagation(); pickLang(code); }}
-                                  className="flex items-center justify-between px-2 py-2 text-sm font-bold text-slate-700 dark:text-slate-200 rounded-xl hover:bg-black/5 dark:hover:bg-white/10"
-                                >
-                                  {name}
-                                  {lang === code && <span aria-label="selected">✓</span>}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex flex-col rounded-[24px] sm:rounded-[28px] overflow-hidden">
-                          <button
-                            onClick={(e) => { e.stopPropagation(); setShowAppearance(!showAppearance); }}
-                            className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 text-sm font-bold text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 transition-colors group w-full"
-                          >
-                            <div className="flex items-center gap-3">
-                              <Icons.Sun /> Appearance
-                            </div>
-                            <div className="text-slate-400 transition-transform duration-200" style={{ transform: showAppearance ? "rotate(180deg)" : "rotate(0deg)" }}>
-                              <Icons.ChevronDown />
-                            </div>
-                          </button>
-
-                          {showAppearance && (
-                            <div className="px-4 sm:px-5 pb-4 pt-1 flex flex-col gap-4 bg-black/5 dark:bg-white/5">
-                              <div className="flex items-center justify-between pt-2">
-                                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Dark Mode</span>
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); setIsDarkMode(!isDarkMode); }}
-                                  className={`w-11 h-6 rounded-full shadow-inner relative flex items-center px-1 transition-colors duration-300 ${isDarkMode ? "bg-slate-700" : "bg-slate-300"
-                                    }`}
-                                >
-                                  <div
-                                    className={`w-4 h-4 rounded-full bg-white shadow transition-transform duration-300 ${isDarkMode ? "translate-x-5" : "translate-x-0"
-                                      }`}
-                                  />
-                                </button>
-                              </div>
-
-                              <div>
-                                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-2 block">Color Scheme</span>
-                                <div className="flex flex-wrap gap-3 place-items-center">
-                                  {(Object.keys(COLOR_SCHEMES) as Array<keyof typeof COLOR_SCHEMES>).map((key) => (
-                                    <button
-                                      key={key}
-                                      onClick={(e) => { e.stopPropagation(); setActiveTheme(key); }}
-                                      className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full flex items-center justify-center transition-transform shadow-sm border-2 ${activeTheme === key ? "border-slate-800 dark:border-white scale-110" : "border-transparent"
-                                        }`}
-                                      style={{ background: COLOR_SCHEMES[key].start }}
-                                      title={key}
-                                    />
-                                  ))}
-                                </div>
-                              </div>
-
-                              <div>
-                                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 mb-2 block">Text Size</span>
-                                <div role="radiogroup" aria-label="Text size" className="grid grid-cols-3 gap-1 p-1 rounded-[14px] bg-black/5 dark:bg-white/5">
-                                  {FONT_SIZE_OPTIONS.map((opt) => (
-                                    <button
-                                      key={opt.value}
-                                      role="radio"
-                                      aria-checked={fontSize === opt.value}
-                                      onClick={(e) => { e.stopPropagation(); setFontSize(opt.value); }}
-                                      className={`flex items-baseline justify-center gap-1 py-1.5 rounded-[10px] transition-colors ${fontSize === opt.value
-                                        ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
-                                        : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white"
-                                        }`}
-                                    >
-                                      <span className="font-black leading-none" style={{ fontSize: `${opt.px - 2}px` }}>A</span>
-                                      <span className="text-[11px] font-bold">{opt.label}</span>
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="h-px bg-slate-200/50 dark:bg-slate-700/50 my-1 mx-4" />
-
-                        <button
-                          onClick={handleLogout}
-                          className="flex items-center gap-3 px-4 sm:px-5 py-3 sm:py-4 text-sm font-bold text-red-500 hover:bg-red-500/10 rounded-[24px] sm:rounded-[28px] transition-colors"
-                        >
-                          <Icons.LogOut /> Logout
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </header>
-
-            {/* MOBILE GREETING */}
-            <div className="lg:hidden mb-6 sm:mb-8 px-1" style={{ animationDelay: "150ms" }}>
-              <h1 className="text-2xl sm:text-3xl font-bold text-[#1B1B1B] dark:text-white tracking-[-0.02em] truncate">
-                {t("Welcome")}, {getFirstName()}
-              </h1>
-              <p className="text-slate-600 dark:text-slate-400 text-sm sm:text-base font-medium mt-1 truncate">
-                {t("Here's what's happening in your classes.")}
-              </p>
-            </div>
-
+            )}
+          </TopBar>
+        }
+      >
+        <AppContent>
             <Suspense fallback={<TabFallback />}>
-            {/* ===== DASHBOARD TAB ===== */}
+            {/* ===== DASHBOARD (HOME) ===== */}
             {activeTab === "dashboard" && (
-              <div className="space-y-6 sm:space-y-8">
-                {/* Create Test Paper hero: moved above InstituteTeacherPanel so it's the first thing a teacher
-                    sees on /dashboard, no scroll needed. */}
-                <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5 sm:gap-8">
-                  <div className="glass-panel rounded-[32px] sm:rounded-[40px] p-6 sm:p-10 lg:p-12 relative overflow-hidden flex flex-col justify-center group">
-                    <div className="absolute top-0 right-0 w-full h-full bg-gradient-to-br from-white/30 to-transparent pointer-events-none rounded-[48px]" />
-                    <div className="relative z-10 max-w-xl">
-                      <div className="flex items-center gap-2 mb-4 sm:mb-6 bg-white/60 dark:bg-black/50 border border-white/40 dark:border-white/10 w-fit px-3 sm:px-5 py-1.5 sm:py-2 rounded-[20px] sm:rounded-[24px] shadow-sm">
-                        <div style={{ color: "var(--theme-start)" }}><Icons.Brain /></div>
-                        <span className="text-[10px] sm:text-[11px] font-extrabold text-slate-800 dark:text-slate-200 uppercase tracking-widest">
-                          Test Generator
-                        </span>
-                      </div>
-                      <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black text-slate-900 dark:text-white mb-4 sm:mb-6 tracking-tight leading-[1.1]">
-                        Create Test Papers in Minutes.
-                      </h2>
-                      <p className="text-slate-600 dark:text-slate-400 text-sm sm:text-base lg:text-lg mb-6 sm:mb-10 font-medium">
-                        Pick chapters, set marks — get a section-wise paper with answer key, ready to print.
-                      </p>
-                      <GlossyButton
-                        label="Create & Check Test Paper"
-                        onClick={() => navigate("/dashboard/test-generator")}
-                        primary
-                      />
-                    </div>
-                  </div>
-
-                  <div className="glass-panel rounded-[32px] sm:rounded-[40px] p-5 sm:p-6 flex flex-col relative overflow-hidden">
-                    <div className="flex items-center gap-3 sm:gap-5 mb-6 sm:mb-8">
-                      <div className="w-12 h-12 sm:w-14 sm:h-14 inset-pill border-none flex items-center justify-center shadow-inner rounded-[24px] sm:rounded-[28px] shrink-0" style={{ color: "var(--theme-start)" }}>
-                        <Icons.Sparkles />
-                      </div>
-                      <h3 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-                        What's New
-                      </h3>
-                    </div>
-                    <div className="space-y-3 sm:space-y-4">
-                      <GlossyButton
-                        label="AI Paper Checker"
-                        subLabel="Magical Answer Sheet Grader"
-                        icon={Icons.Sparkles}
-                        fullWidth
-                        showNewBadge
-                        isStartupsStyle
-                        onClick={() => navigate("/dashboard/test-generator?tab=check")}
-                      />
-                      <GlossyButton
-                        label="Community Quiz"
-                        subLabel="From any YouTube video"
-                        icon={Icons.Youtube}
-                        fullWidth
-                        showNewBadge
-                        onClick={() => navigate("/teacher/community-quiz/new")}
-                      />
-                      <GlossyButton
-                        label="Host Contest"
-                        subLabel="Start Live Competition"
-                        icon={Icons.Trophy}
-                        fullWidth
-                        onClick={() => navigate("/contests")}
-                      />
-                      <button
-                        onClick={() => navigate("/join-institute")}
-                        className="w-full flex items-center justify-center gap-3 px-5 py-4 rounded-[28px] font-bold text-white transition-all duration-300 btn-join-black group"
-                      >
-                        <div className="flex items-center justify-center rounded-full bg-white/20 text-white backdrop-blur-md h-8 w-8 border border-white/40 shadow-inner shrink-0">
-                          <Icons.Users />
-                        </div>
-                        <div className="flex flex-col text-left min-w-0">
-                          <span className="font-bold leading-none tracking-tight truncate text-white">Join Institute</span>
-                          <span className="text-xs font-medium text-white/60 truncate">Enter code to join</span>
-                        </div>
-                        <div className="ml-auto pl-2 text-white/30 transition-transform shrink-0">
-                          <Icons.ChevronRight />
-                        </div>
-                      </button>
-                      <GlossyButton
-                        label="My Tests"
-                        subLabel="Papers, NCERT builder & check runs"
-                        icon={Icons.History}
-                        fullWidth
-                        onClick={() => setActiveTab("tests")}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <InstituteTeacherPanel
-                    userId={user?.id}
-                    userEmail={user?.email}
-                    onSelectBatch={(batchId) => {
-                      setSelectedBatchForStudents(batchId);
-                      setActiveTab("students");
-                    }}
-                  />
-                </div>
-
-                <div
-                  className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5 lg:gap-8"
-                >
-                  {[
-                    { t: "Active Students", v: "156", c: "+12%", Icon: Icons.Users },
-                    { t: "Tests Created", v: String(allTests.length || "0"), c: "All time", Icon: Icons.FileText },
-                    { t: "Engagement", v: "92%", c: "+3.2%", Icon: Icons.Chart },
-                    { t: "Time Saved", v: "8h", c: "This week", Icon: Icons.Clock },
-                  ].map((stat, i) => {
-                    const StatIcon = stat.Icon;
-                    return (
-                      <div
-                        key={i}
-                        className="glass-panel rounded-[24px] sm:rounded-[40px] p-4 sm:p-8 flex flex-col items-center text-center sm:hover:-translate-y-2 transition-all duration-300"
-                      >
-                        <div className="mb-3 sm:mb-5 inset-pill p-2.5 sm:p-4 rounded-[16px] sm:rounded-[24px] border-none shrink-0" style={{ color: "var(--theme-start)" }}>
-                          <StatIcon />
-                        </div>
-                        <h3 className="text-2xl sm:text-4xl lg:text-5xl font-black text-slate-900 dark:text-white mb-1 sm:mb-2 tracking-tight stat-number">
-                          {stat.v}
-                        </h3>
-                        <p className="text-[9px] sm:text-[11px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-2 sm:mb-4">
-                          {stat.t}
-                        </p>
-                        <span className="text-[10px] sm:text-xs text-slate-800 dark:text-slate-200 font-extrabold bg-slate-200/50 dark:bg-white/10 px-2.5 sm:px-4 py-1 sm:py-1.5 rounded-[16px] sm:rounded-[20px] border border-slate-300/50 dark:border-white/10">
-                          {stat.c}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* ===== AI TOOLS QUICK SECTION ===== */}
-                <div
-                  className="glass-panel rounded-[32px] sm:rounded-[48px] p-6 sm:p-10"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 sm:mb-8">
-                    <div>
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-[#F95D6A] text-white shadow-xs">
-                          ✨ AI SUPERPOWERS
-                        </span>
-                      </div>
-                      <h3 className="font-black text-slate-900 dark:text-white text-xl sm:text-3xl tracking-tight">
-                        AI Teaching Tools
-                      </h3>
-                      <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 mt-1">
-                        Automate grading, test creation, and interactive learning in seconds.
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => setActiveTab("ai-tools")}
-                      className="inset-pill text-slate-800 dark:text-slate-200 px-4 sm:px-6 py-2.5 sm:py-3 rounded-[20px] sm:rounded-[24px] font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors border-none self-start sm:self-auto flex items-center gap-1.5 cursor-pointer"
-                    >
-                      Explore All Tools <Icons.ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-                    {[
-                      {
-                        Icon: Icons.Sparkles,
-                        title: "AI Paper Checker",
-                        desc: "Magically check & auto-grade handwritten answer sheets, test papers & assignments with instant scoring and line-by-line feedback.",
-                        action: () => navigate("/dashboard/test-generator?tab=check"),
-                        badge: "MAGICAL AI",
-                        badgeClass: "bg-[#F95D6A] text-white",
-                        btnLabel: "Check Papers",
-                        highlight: true,
-                      },
-                      {
-                        Icon: Icons.Brain,
-                        title: "Test Generator",
-                        desc: "Create complete CBSE & state board test papers from 1 Lakh+ NCERT questions in 30 seconds with ready answer keys.",
-                        action: () => navigate("/dashboard/test-generator"),
-                        badge: "PRO",
-                        badgeClass: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20",
-                        btnLabel: "Create Test",
-                      },
-                      {
-                        Icon: Icons.Youtube,
-                        title: "Video to Quiz",
-                        desc: "Turn any educational YouTube video into an interactive live community quiz instantly.",
-                        action: () => navigate("/teacher/community-quiz/new"),
-                        badge: "NEW",
-                        badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20",
-                        btnLabel: "Create Quiz",
-                      },
-                      {
-                        Icon: Icons.Grid,
-                        title: "Worksheet Studio",
-                        desc: "Design structured practice worksheets and homework drill sheets tailored to your curriculum.",
-                        action: () => {
-                          setAssignmentsSubTab("worksheet");
-                          setActiveTab("assignments");
-                        },
-                        badge: "PRACTICE",
-                        badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20",
-                        btnLabel: "Open Studio",
-                      },
-                      {
-                        Icon: Icons.Book,
-                        title: "Smart Flashcards",
-                        desc: "Convert textbook chapters and class notes into high-retention active recall study flashcards.",
-                        action: () => navigate("/dashboard/flashcards"),
-                        badge: "STUDY",
-                        badgeClass: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20",
-                        btnLabel: "Explore Cards",
-                      },
-                      {
-                        Icon: Icons.Search,
-                        title: "PYQ Question Bank",
-                        desc: "Search, filter & assign verified Previous Year Questions with step-by-step marking rubrics.",
-                        action: () => navigate("/practice"),
-                        badge: "10 YRS",
-                        badgeClass: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20",
-                        btnLabel: "Browse PYQs",
-                      },
-                    ].map((tool, idx) => {
-                      const ToolIcon = tool.Icon;
-                      return (
-                        <div
-                          key={idx}
-                          onClick={tool.action}
-                          className={`glass-panel p-5 sm:p-7 rounded-[24px] sm:rounded-[36px] flex flex-col justify-between transition-all duration-300 cursor-pointer group hover:shadow-xl border ${
-                            tool.highlight
-                              ? "border-amber-400/50 bg-amber-500/5 dark:bg-amber-500/10"
-                              : "hover:border-blue-500/30"
-                          }`}
-                        >
-                          <div>
-                            <div className="flex items-center justify-between gap-2 mb-4">
-                              <div
-                                className="w-10 h-10 sm:w-12 sm:h-12 rounded-[16px] sm:rounded-[20px] inset-pill border-none flex items-center justify-center shrink-0 transition-transform"
-                                style={{ color: "var(--theme-start)" }}
-                              >
-                                <ToolIcon />
-                              </div>
-                              {tool.badge && (
-                                <span className={`text-[9px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full shadow-xs ${tool.badgeClass}`}>
-                                  {tool.badge}
-                                </span>
-                              )}
-                            </div>
-                            <h4 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
-                              {tool.title}
-                            </h4>
-                            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium mt-1.5 leading-relaxed line-clamp-2">
-                              {tool.desc}
-                            </p>
-                          </div>
-                          <div className="mt-5 pt-3 border-t border-slate-100 dark:border-white/5 flex items-center justify-between">
-                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 group-hover:text-blue-600 transition-colors">
-                              {tool.btnLabel}
-                            </span>
-                            <div className="text-slate-400 group-hover:text-blue-600 transition-all">
-                              <Icons.ChevronRight className="w-4 h-4" />
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div
-                  className="glass-panel rounded-[32px] sm:rounded-[48px] p-5 sm:p-8 lg:p-12"
-                >
-                  <div className="flex justify-between items-center mb-5 sm:mb-8">
-                    <h3 className="font-black text-slate-900 dark:text-white text-xl sm:text-3xl tracking-tight">
-                      Recent Tests
-                    </h3>
-                    <button
-                      onClick={() => setActiveTab("tests")}
-                      className="inset-pill text-slate-800 dark:text-slate-200 px-4 sm:px-6 py-2 sm:py-3 rounded-[20px] sm:rounded-[24px] font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors border-none"
-                    >
-                      View All
-                    </button>
-                  </div>
-
-                  {testsLoading ? (
-                    <div className="space-y-3">
-                      {[1, 2, 3].map((i) => (
-                        <div key={i} className="h-20 bg-black/5 dark:bg-white/5 rounded-[20px]" />
-                      ))}
-                    </div>
-                  ) : recentTests.length === 0 ? (
-                    <div className="text-center py-8">
-                      <p className="text-slate-500 font-medium">No tests yet — create your first one!</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3 sm:space-y-4">
-                      {recentTests.map((test) => (
-                        <div
-                          key={test.id}
-                          className="flex flex-col sm:flex-row sm:items-center justify-between p-4 sm:p-6 rounded-[20px] sm:rounded-[32px] bg-white/40 dark:bg-slate-800/30 border border-black/5 dark:border-white/10 hover:bg-white/80 dark:hover:bg-slate-800/60 transition-all duration-300 group gap-3"
-                        >
-                          <div
-                            onClick={() => setActiveTab("tests")}
-                            className="flex items-center gap-3 sm:gap-5 min-w-0 cursor-pointer flex-1"
-                          >
-                            <div className="p-3 sm:p-4 rounded-[16px] sm:rounded-[24px] inset-pill border-none shadow-inner shrink-0" style={{ color: "var(--theme-start)" }}>
-                              <Icons.FileText />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <h4 className="font-extrabold text-slate-900 dark:text-white text-base sm:text-xl transition-colors truncate">
-                                  {test.exam_title || (isAssignmentDocument(test) ? "Untitled Assignment" : "Untitled Test")}
-                                </h4>
-                                {isAssignmentDocument(test) && (
-                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-300">
-                                    Assignment
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 sm:mt-1 font-medium">
-                                Class {test.class_grade} · {test.subject} · {formatDate(test.created_at)}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 sm:gap-3 flex-wrap sm:flex-nowrap shrink-0">
-                            {test.total_questions > 0 && (
-                              <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 inset-pill border-none px-3 sm:px-4 py-1.5 sm:py-2 rounded-[16px] sm:rounded-[20px]">
-                                {isAssignmentDocument(test) ? `${test.total_questions}Q` : `${test.total_questions}Q · ${test.total_marks}M`}
-                              </span>
-                            )}
-                            <button
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                setDownloadingRecentId(test.id + "_paper");
-                                try {
-                                  const rp = (test.request_payload && typeof test.request_payload === "object" ? test.request_payload : {}) as Record<string, any>;
-                                  await downloadTestDocument({
-                                    test: {
-                                      ...test,
-                                      document_type: isAssignmentDocument(test) ? "assignment" : "test",
-                                      institute_name: rp.institute_name || rp.instituteName || undefined,
-                                      teacher_name: rp.teacher_name || rp.teacherName || undefined,
-                                    },
-                                    format: "pdf",
-                                    isAnswerKey: false,
-                                    teacherId: user?.id,
-                                  });
-                                } finally {
-                                  setDownloadingRecentId(null);
-                                }
-                              }}
-                              disabled={downloadingRecentId === test.id + "_paper"}
-                              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 hover:bg-indigo-100 transition-all cursor-pointer shadow-xs disabled:opacity-50"
-                              title="Download Question Paper PDF"
-                            >
-                              {downloadingRecentId === test.id + "_paper" ? (
-                                <div className="w-3 h-3 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-                              ) : (
-                                "📄 PDF"
-                              )}
-                            </button>
-                            <button
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                setDownloadingRecentId(test.id + "_key");
-                                try {
-                                  const rp = (test.request_payload && typeof test.request_payload === "object" ? test.request_payload : {}) as Record<string, any>;
-                                  await downloadTestDocument({
-                                    test: {
-                                      ...test,
-                                      document_type: isAssignmentDocument(test) ? "assignment" : "test",
-                                      institute_name: rp.institute_name || rp.instituteName || undefined,
-                                      teacher_name: rp.teacher_name || rp.teacherName || undefined,
-                                    },
-                                    format: "pdf",
-                                    isAnswerKey: true,
-                                    teacherId: user?.id,
-                                  });
-                                } finally {
-                                  setDownloadingRecentId(null);
-                                }
-                              }}
-                              disabled={downloadingRecentId === test.id + "_key"}
-                              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 hover:bg-emerald-100 transition-all cursor-pointer shadow-xs disabled:opacity-50"
-                              title="Download Answer Key PDF"
-                            >
-                              {downloadingRecentId === test.id + "_key" ? (
-                                <div className="w-3 h-3 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-                              ) : (
-                                "🔑 Key"
-                              )}
-                            </button>
-                            <span
-                              className={`text-[10px] px-3 py-1.5 rounded-[16px] font-extrabold uppercase border ${test.status === "saved"
-                                  ? "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                  : "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800/60 dark:text-slate-400"
-                                }`}
-                            >
-                              {test.status}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
+              <TeacherHome
+                greetingTitle={`${t("Welcome")}, ${getFirstName()}`}
+                greetingLine={t("Start a task, or pick up where you left off.")}
+                tests={allTests}
+                testsLoading={testsLoading}
+                monthCount={currentMonthTestsCount}
+                plan={{ planName: plan.planName, used: plan.used, limit: plan.limit }}
+                isAssignment={(test) => isAssignmentDocument(test as SavedTest)}
+                downloadingId={downloadingRecentId}
+                onDownload={(test, key) => downloadRecent(test as SavedTest, key)}
+                onOpenTab={(tab) => setActiveTab(tab)}
+                onNavigate={(path) => navigate(path)}
+                onOpenWorksheet={() => { setAssignmentsSubTab("worksheet"); setActiveTab("assignments"); }}
+                userId={user?.id}
+                userEmail={user?.email}
+                onSelectBatch={(batchId) => { setSelectedBatchForStudents(batchId); setActiveTab("students"); }}
+              />
             )}
 
             {/* ===== STUDENTS TAB ===== */}
@@ -1878,69 +1066,11 @@ export default function TeacherDashboardPage() {
                 </div>
               </div>
             )}
-          </div>
-        </main>
+        </AppContent>
+      </AppMain>
 
-        {/* ===== AI SARTHI (static quick help — no AI call, no animation) ===== */}
-        <StaticSarthi variant="teacher" onTab={setActiveTab} accent={currentThemeConfig.start} />
-
-        {/* ===== INVITE MODAL ===== */}
-        {showInviteModal && (
-          <div className="fixed inset-0 z-[200] flex items-center justify-center px-4">
-            <div
-              className="absolute inset-0 bg-slate-900/40 backdrop-blur-md"
-              onClick={() => setShowInviteModal(false)}
-            />
-            <div className="glass-overlay p-6 sm:p-10 lg:p-12 rounded-[32px] sm:rounded-[40px] w-full max-w-md relative z-10 text-center">
-              <button
-                onClick={() => setShowInviteModal(false)}
-                className="absolute top-4 sm:top-8 right-4 sm:right-8 p-2 sm:p-3 text-slate-500 inset-pill border-none rounded-full hover:text-slate-800 dark:hover:text-white"
-              >
-                <Icons.X />
-              </button>
-              {!inviteSent ? (
-                <>
-                  <div className="w-16 h-16 sm:w-24 sm:h-24 inset-pill border-none rounded-[24px] sm:rounded-[36px] flex items-center justify-center mx-auto mb-5 sm:mb-8" style={{ color: "var(--theme-start)" }}>
-                    <div className="scale-100 sm:scale-125"><Icons.Mail /></div>
-                  </div>
-                  <h3 className="text-2xl sm:text-4xl font-black mb-3 sm:mb-4 text-slate-900 dark:text-white tracking-tight">
-                    Invite Student
-                  </h3>
-                  <p className="text-sm sm:text-base text-slate-500 mb-6 sm:mb-10 font-medium">
-                    Send an email invitation to your student.
-                  </p>
-                  <form onSubmit={handleInvite} className="space-y-5 sm:space-y-8 text-left">
-                    <div className="relative">
-                      <div className="absolute left-4 sm:left-6 top-1/2 -translate-y-1/2" style={{ color: "var(--theme-start)" }}>
-                        <Icons.Mail />
-                      </div>
-                      <input
-                        required
-                        type="email"
-                        placeholder="Email Address"
-                        className="w-full pl-12 sm:pl-16 pr-4 sm:pr-6 py-4 sm:py-5 rounded-[24px] sm:rounded-[32px] inset-pill border-none focus:outline-none focus:ring-2 focus:ring-slate-400/50 font-bold text-slate-800 dark:text-white placeholder-slate-400"
-                        value={inviteEmail}
-                        onChange={(e) => setInviteEmail(e.target.value)}
-                      />
-                    </div>
-                    <GlossyButton label="Send Invitation" fullWidth />
-                  </form>
-                </>
-              ) : (
-                <div className="py-8 sm:py-10">
-                  <div className="w-20 h-20 sm:w-28 sm:h-28 bg-slate-200/50 dark:bg-white/10 rounded-full flex items-center justify-center mx-auto mb-6 sm:mb-8 border border-slate-300/50 dark:border-white/10" style={{ color: "var(--theme-start)" }}>
-                    <div className="scale-125 sm:scale-150"><Icons.Check /></div>
-                  </div>
-                  <h4 className="font-black text-2xl sm:text-3xl text-slate-900 dark:text-white mb-3 sm:mb-4 tracking-tight">Sent!</h4>
-                  <p className="text-slate-500 font-medium text-sm sm:text-lg">
-                    They'll appear once they join.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+      {/* ===== AI SARTHI (static quick help — no AI call, no animation) ===== */}
+      <StaticSarthi variant="teacher" onTab={setActiveTab} accent="#111111" />
+    </AppShell>
   );
 }
