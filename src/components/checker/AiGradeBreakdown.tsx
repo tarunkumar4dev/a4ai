@@ -192,9 +192,15 @@ export type AiResult = {
     dropped?: { q_no: string; regions: string[]; to: string[] }[];
     repaired?: string[];
   };
-  /** A "Check again" with the same pages, scheme, prompt and model: what moved compared with the previous check. */
-  recheck?: { same_inputs: boolean; changed_questions: string[]; moved_questions: string[];
-              previous_total: number | null; total: number | null };
+  /** A "Check again" with the same pages, scheme, prompt and model: what moved compared with the previous check.
+   *  reason "key_changed" (CHECKER_KEY_CONFIRM): a re-check because the answer key changed — only the affected
+   *  questions could move, and kept / dropped overrides are listed. */
+  recheck?: { same_inputs?: boolean; changed_questions: string[]; moved_questions?: string[];
+              previous_total: number | null; total: number | null;
+              reason?: "key_changed"; affected_questions?: string[]; kept_overrides?: string[];
+              dropped_overrides?: string[]; from_version?: number; to_version?: number };
+  /** The answer-key version this copy was graded with (CHECKER_KEY_CONFIRM). Missing = before it (version 1). */
+  key?: { version: number; hash: string | null; status?: string };
 };
 
 export type NormPage = {
