@@ -760,9 +760,12 @@ test.describe("desktop", () => {
     const db = new StudentDb();
     await db.install(page);
     await page.goto("/rewards");
-    await expect(page.getByRole("region", { name: "Achievement Badges" })).toBeVisible();
-    await expect(page.getByText("Bronze Scholar")).toBeVisible();
-    await expect(page.getByText("Platinum Grandmaster")).toBeVisible();
+    const badges = page.getByRole("region", { name: "Achievement Badges" });
+    await expect(badges).toBeVisible();
+    // the server's numbers (120 solved): Bronze unlocked, next milestone Silver — no "0 solved" fallback first
+    await expect(badges.getByText(/Next milestone:/)).toContainText("Silver Solver");
+    await expect(badges.getByText("Bronze Scholar", { exact: true })).toBeVisible();
+    await expect(badges.getByText("Platinum Grandmaster", { exact: true })).toBeVisible();
     await expect(page.getByRole("grid", { name: "Verified daily practice calendar" })).toBeVisible();
     await page.getByRole("button", { name: "Previous month" }).click();
     await page.getByRole("button", { name: "Today" }).click();
@@ -771,6 +774,23 @@ test.describe("desktop", () => {
     await dbMissing.install(page);
     await page.goto("/leaderboard");
     await expect(page.getByText("Student Leaderboard is syncing")).toBeVisible();
+  });
+
+  test("rewards: while badges load there is a skeleton, never a made-up '0 solved · Bronze next' first", async ({ page }) => {
+    const db = new StudentDb();
+    await db.install(page);
+    // slow achievements call (registered after the mock, so it runs first and then hands over to it)
+    await page.route("**/rest/v1/rpc/get_my_achievements", async (route) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.fallback();
+    });
+    await page.goto("/rewards");
+    const badges = page.getByRole("region", { name: "Achievement Badges" });
+    await expect(badges.getByTestId("badges-loading")).toBeVisible();
+    await expect(badges.getByText(/Next milestone:/)).toHaveCount(0);
+    await expect(badges.getByText(/0 solved/)).toHaveCount(0);
+    await expect(badges.getByText(/Next milestone:/)).toContainText("Silver Solver");
+    await expect(badges.getByTestId("badges-loading")).toHaveCount(0);
   });
 
   test("practice still works when the backend is down (direct read of the question bank)", async ({ page }) => {
