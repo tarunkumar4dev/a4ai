@@ -68,7 +68,7 @@ const INFO = {
   total_questions: 3, total_marks: 3, enable_camera: false, enable_tab_detection: true, allow_back_navigation: true, max_warnings: 5, status: "active",
   contest_mode: true, face_check: false, single_device: true, bundle_version: null,
 };
-/** fields the lobby reads that the backend does not send yet (ContestInfoResponse has no shuffle flags) */
+/** /info sends the two shuffle flags (ContestInfoResponse) */
 const SHUFFLE_INFO = { shuffle_questions: true, shuffle_options: true };
 
 const startBody = (over: Record<string, unknown> = {}) => {
@@ -106,7 +106,8 @@ class Backend {
   /** (parsed request body, number of /start calls so far including this one) → reply */
   start: (body: any, n: number) => Reply = () => ({ status: 200, body: startBody() });
   progress: Reply = { status: 200, body: { ok: true } };
-  events: Reply = { status: 200, body: { ok: true } };
+  /** POST .../events: 202 {accepted: n}; 409 {code: "SESSION_REPLACED", detail}; 404; 422 */
+  events: Reply | null = null;
   submit: Reply = { status: 200, body: { attempt_id: AID, status: "submitted", score: 1, total_marks: 3, percentage: 33, answered_count: 1, total_questions: 3 } };
   bundle: unknown = null;
   myContests: unknown[] = [];
@@ -135,10 +136,13 @@ class Backend {
       if (/^[^/]+\/bundle$/.test(path)) return this.bundle ? send({ status: 200, body: this.bundle }) : send({ status: 404, body: { detail: "no bundle" } });
       if (/\/start$/.test(path)) return send(this.start(body, this.starts.length));
       if (/\/progress$/.test(path)) return send(this.progress);
-      if (/\/events$/.test(path)) return send(this.events);
+      if (/\/events$/.test(path)) return send(this.events ?? { status: 202, body: { accepted: Array.isArray(body?.events) ? body.events.length : 0 } });
       if (/\/submit$/.test(path)) return send(this.submit);
       if (/\/leaderboard$/.test(path)) return send({ status: 200, body: { contest_id: CID, title: "Contest mode test", total_attempts: 0, attempts: [] } });
-      if (/\/proctor$/.test(path)) return send({ status: 200, body: { attempts: [], events: [] } });
+      if (/\/proctor$/.test(path)) return send({ status: 200, body: { contest_id: path.split("/")[0], attempts: [
+        { attempt_id: AID, student_name: "Asha Verma", status: "in_progress", warning_count: 1, device_switches: 0, last_event_at: "2026-12-24T10:05:00+00:00", counts: { tab_hidden: 1 } },
+        { attempt_id: "att-2", student_name: null, status: "submitted", warning_count: 0, device_switches: 0, last_event_at: null, counts: {} },
+      ], events: [{ attempt_id: AID, student_name: "Asha Verma", type: "tab_hidden", at: "2026-12-24T10:05:00+00:00", detail: null }] } });
       if (path === "my") return send({ status: 200, body: { contests: this.myContests } });
       return send({ status: 404, body: { detail: "unmocked " + path } });
     });
@@ -350,7 +354,7 @@ test.describe("contest mode", () => {
 
   test("409 SESSION_REPLACED on a proctor event shows the same screen", async ({ page }) => {
     const be = new Backend();
-    be.events = { status: 409, body: { code: "SESSION_REPLACED" } };
+    be.events = { status: 409, body: { code: "SESSION_REPLACED", detail: "This attempt is open on another device." } };
     await open(page, be);
     await startTest(page);
     await page.evaluate(() => {
@@ -578,6 +582,10 @@ test.describe("teacher: live view", () => {
     // the panel reads the server (the realtime channel is not available in this test)
     await expect.poll(() => be.of(/\/proctor$/).length, { timeout: 30_000 }).toBeGreaterThan(0);
     expect(be.of(/\/proctor$/)[0].path).toBe(`${CID.toLowerCase()}/proctor`);
+    // the rows come from the real body shape (null name -> "Student", null last_event_at -> "No alerts")
+    await expect(page.getByTestId(`proctor-row-${AID}`)).toContainText("Asha Verma");
+    await expect(page.getByTestId("proctor-row-att-2")).toContainText("Student");
+    await expect(page.getByTestId("proctor-row-att-2")).toContainText("No alerts");
     await page.getByRole("button", { name: "Close live view" }).first().click();
     await expect(page.getByTestId("proctor-live-panel")).toHaveCount(0);
     // teacher-facing text never says "AI"
