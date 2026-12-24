@@ -22,7 +22,7 @@ import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Note, type Rect, type Tick,
-  chipText, findSpot, inkGridFromLuma, layoutOnPage, marksText as qMarksText, oneMarkPerRegion, questionComment,
+  chipText, findSpot, inkGridFromFine, layoutOnPage, marksText as qMarksText, oneMarkPerRegion, questionComment,
   subpartLine, summaryRows, wrapText,
 } from "./markedCopyLayout";
 import { ensureLatestBuild } from "@/lib/buildVersion";
@@ -61,21 +61,25 @@ function fontsFor(s: number): LayoutFonts {
   };
 }
 
-/** Ink map of the page (see markedCopyLayout.inkGridFromLuma). If the pixels can't be read, the whole page counts
- * as written on: marks still go next to each answer (on a white backing), comments go to the notes. */
+/** Samples per cell side for the ink map: enough to catch a thin pen stroke that a cell's average would wash out. */
+const INK_SAMPLES = 3;
+
+/** Ink map of the page (see markedCopyLayout.inkGridFromFine). If the pixels can't be read, the whole page counts
+ * as written on: marks and comments then go to the notes under the page. */
 function inkGridOf(img: HTMLImageElement, cell: number): InkGrid {
   const cols = Math.max(1, Math.ceil(img.naturalWidth / cell)), rows = Math.max(1, Math.ceil(img.naturalHeight / cell));
   try {
+    const k = INK_SAMPLES, fw = cols * k, fh = rows * k;
     const c = document.createElement("canvas");
-    c.width = cols; c.height = rows;
+    c.width = fw; c.height = fh;
     const ctx = c.getContext("2d", { willReadFrequently: true })!;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, 0, 0, cols, rows);
-    const px = ctx.getImageData(0, 0, cols, rows).data;
-    const luma = new Uint8ClampedArray(cols * rows);
+    ctx.drawImage(img, 0, 0, fw, fh);
+    const px = ctx.getImageData(0, 0, fw, fh).data;
+    const luma = new Uint8ClampedArray(fw * fh);
     for (let i = 0; i < luma.length; i++) luma[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
-    return inkGridFromLuma(luma, cols, rows, cell);
+    return inkGridFromFine(luma, cols, rows, k, cell);
   } catch {
     return { cols, rows, cell, ink: new Uint8Array(cols * rows).fill(1) };
   }
