@@ -11,8 +11,11 @@ import fs from "fs";
 import path from "path";
 
 const SET = process.env.CAPTURE_SET ?? "before";
-const OUT = path.resolve(process.cwd(), "docs/design-audit", SET);
+// CAPTURE_DIR overrides the folder (e.g. a scratch folder for pixel diffs)
+const OUT = process.env.CAPTURE_DIR ? path.resolve(process.env.CAPTURE_DIR) : path.resolve(process.cwd(), "docs/design-audit", SET);
 const ONLY = (process.env.CAPTURE_ONLY ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+/** CAPTURE_REDUCED_MOTION=1: prefers-reduced-motion (the landing showcase then starts paused → stable pixels for diffs) */
+const REDUCED = !!process.env.CAPTURE_REDUCED_MOTION;
 fs.mkdirSync(OUT, { recursive: true });
 
 const MOCK = "http://mock.supabase.local";
@@ -142,6 +145,7 @@ const SURFACES: Surface[] = [
   // public, for comparison
   { name: "landing", role: "anon", path: "/", full: true },
   { name: "pricing", role: "anon", path: "/pricing" },
+  { name: "about", role: "anon", path: "/about" },
   // teacher (/dashboard)
   { name: "teacher-home", role: "teacher", path: "/dashboard", full: true },
   { name: "teacher-my-tests", role: "teacher", path: "/dashboard?tab=tests" },
@@ -203,6 +207,7 @@ for (const s of SURFACES) {
   if (ONLY.length && !ONLY.includes(s.name)) continue;
   test(`capture ${s.name}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    if (REDUCED) await page.emulateMedia({ reducedMotion: "reduce" });
     await install(page, s.role);
     await page.goto(s.path);
     await settle(page);
