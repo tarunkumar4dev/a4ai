@@ -68,6 +68,8 @@ const INFO = {
   total_questions: 3, total_marks: 3, enable_camera: false, enable_tab_detection: true, allow_back_navigation: true, max_warnings: 5, status: "active",
   contest_mode: true, face_check: false, single_device: true, bundle_version: null,
 };
+/** fields the lobby reads that the backend does not send yet (ContestInfoResponse has no shuffle flags) */
+const SHUFFLE_INFO = { shuffle_questions: true, shuffle_options: true };
 
 const startBody = (over: Record<string, unknown> = {}) => {
   const now = Date.now();
@@ -198,14 +200,14 @@ test.describe("contest mode", () => {
 
   test("lobby: contest-mode rules; the prefetched-bundle request is made once the contest is open", async ({ page }) => {
     const be = new Backend();
-    be.info = { ...INFO, face_check: true, single_device: true, bundle_version: "v1" };
+    be.info = { ...INFO, ...SHUFFLE_INFO, face_check: true, single_device: true, bundle_version: "v1" };
     be.bundle = seal("v1", QUESTIONS).bundle;
     await open(page, be);
     await page.clock.install();
     await page.goto(`/contest/${CODE}`);
     await expect(page.getByText("This is a proctored contest.")).toBeVisible();
     await page.waitForTimeout(300);
-    await expect(page.getByText(/different order from your classmates/)).toBeVisible();
+    await expect(page.getByText(/questions and options are in a different order from your classmates/)).toBeVisible();
     await expect(page.getByText(/Copy, paste, right-click and printing are blocked/)).toBeVisible();
     await expect(page.getByText(/face stays in view/)).toBeVisible();
     await expect(page.getByText(/Use one device only/)).toBeVisible();
@@ -214,6 +216,35 @@ test.describe("contest mode", () => {
     await expect.poll(() => be.bundles.length).toBe(1);
     expect(be.bundles[0].query).toBe("?v=v1");
     await expect(page.locator("body")).not.toContainText(/\bAI\b/);
+  });
+
+  test("lobby: the 'different order' line only appears when shuffle is on", async ({ page }) => {
+    const be = new Backend();
+    be.info = { ...INFO };                                  // contest mode, shuffle flags absent / off
+    await open(page, be);
+    await page.goto(`/contest/${CODE}`);
+    await expect(page.getByText("This is a proctored contest.")).toBeVisible();
+    await expect(page.getByText(/different order/)).toHaveCount(0);
+    be.info = { ...INFO, shuffle_options: true };
+    await page.reload();
+    await expect(page.getByText(/Your options are in a different order/)).toBeVisible();
+  });
+
+  test("Ctrl+A selects the student's own text answer (copy and paste stay blocked)", async ({ page }) => {
+    const be = new Backend();
+    await open(page, be);
+    await startTest(page);
+    await page.getByRole("button", { name: /^Question 3,/ }).click();
+    const box = page.getByLabel("Your answer");
+    await box.fill("my own words");
+    await page.keyboard.press("Control+A");
+    const sel = await box.evaluate((el: HTMLTextAreaElement) => el.selectionEnd - el.selectionStart);
+    expect(sel).toBe("my own words".length);
+    await page.keyboard.type("replaced");
+    await expect(box).toHaveValue("replaced");
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Control+X");
+    await expect(box).toHaveValue("replaced");
   });
 
   test("a text answer cannot be pasted; the try is blocked and reported to /events", async ({ page }) => {
@@ -527,7 +558,10 @@ test.describe("teacher: live view", () => {
     const be = new Backend();
     const mk = (id: string, code: string, title: string, mode: boolean) => ({
       contest_id: id, title, subject: "Physics", class_grade: "10", short_code: code, share_link: `/contest/${code}`, total_questions: 3, total_marks: 3,
-      total_attempts: 0, duration_minutes: 30, answer_mode: "after_test", status: "active", created_at: "2026-12-01T10:00:00Z", contest_mode: mode,
+      total_attempts: 0, duration_minutes: 30, answer_mode: "after_test", status: "active", created_at: "2026-12-01T10:00:00Z",
+      // exactly the keys GET /contests/my sends (list_teacher_contests)
+      attempts_count: 0, scheduled_at: null, expires_at: null, results_published_at: null,
+      contest_mode: mode, single_device: mode, face_check: mode,
     });
     be.myContests = [mk(CID, CODE, "Proctored class test", true), mk("aaaaaaaa-0000-4000-8000-000000000002", "plain002", "Ordinary quiz", false)];
     await open(page, be, "teacher");

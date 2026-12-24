@@ -142,6 +142,9 @@ export interface ContestInfo {
   contest_mode?: boolean;
   face_check?: boolean;
   single_device?: boolean;
+  /** NOT sent by the backend yet (needs adding to ContestInfoResponse): without them the lobby does not mention shuffling */
+  shuffle_questions?: boolean;
+  shuffle_options?: boolean;
   /** version of the encrypted question bundle the lobby can download early */
   bundle_version?: string | null;
 }

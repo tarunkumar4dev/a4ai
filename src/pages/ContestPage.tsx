@@ -319,7 +319,10 @@ export default function ContestPage() {
         {needCamera && <p>• Keep your camera on for the whole test.</p>}
         {info?.contest_mode && (
           <>
-            <p>• This is a proctored contest. You must be logged in, and your questions and options are in a different order from your classmates'.</p>
+            <p>• This is a proctored contest. You must be logged in.</p>
+            {(info.shuffle_questions || info.shuffle_options) && (
+              <p>• Your {info.shuffle_questions && info.shuffle_options ? "questions and options are" : info.shuffle_questions ? "questions are" : "options are"} in a different order from your classmates'.</p>
+            )}
             <p>• Copy, paste, right-click and printing are blocked. Each try is noted for your teacher.</p>
             {info.face_check && <p>• Your camera also checks that your face stays in view. If you look away or another person appears, your teacher is alerted. This is not counted as a tab switch.</p>}
             {info.single_device && <p>• Use one device only. If you open this test on another device, this one stops.</p>}

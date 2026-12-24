@@ -66,6 +66,18 @@ describe("installLockdown: blocks", () => {
     expect(fire(document.body, "keydown", { key: "с", code: "KeyC", ctrlKey: true }).defaultPrevented).toBe(true);
   });
 
+  it("allows select-all and caret keys inside inputs and textareas, still blocks them elsewhere and copy / cut / paste", () => {
+    const ta = document.getElementById("ta")!;
+    expect(fire(ta, "keydown", { key: "a", ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(fire(ta, "keydown", { key: "A", metaKey: true }).defaultPrevented).toBe(false);
+    for (const k of ["ArrowLeft", "ArrowRight", "Home", "End"]) {
+      expect(fire(ta, "keydown", { key: k }).defaultPrevented).toBe(false);
+      expect(fire(ta, "keydown", { key: k, ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    }
+    expect(fire(document.body, "keydown", { key: "a", ctrlKey: true }).defaultPrevented).toBe(true);
+    for (const k of ["c", "x", "v"]) expect(fire(ta, "keydown", { key: k, ctrlKey: true }).defaultPrevented).toBe(true);
+  });
+
   it("blocks shortcuts typed inside a textarea too", () => {
     expect(fire(document.getElementById("ta")!, "keydown", { key: "v", ctrlKey: true }).defaultPrevented).toBe(true);
   });

@@ -73,7 +73,8 @@ revoke all on function public.contest_save_progress(uuid, uuid, uuid, jsonb, int
 grant execute on function public.contest_save_progress(uuid, uuid, uuid, jsonb, integer, jsonb) to service_role;
 """
 
-BASELINE = f"""
+def baseline(with_v1=True):
+    return f"""
 create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
 create schema auth;
 create table auth.users (id uuid primary key);
@@ -138,7 +139,7 @@ create policy "Teachers manage own contest questions" on public.contest_question
 create policy "Teachers view attempts on their contests" on public.contest_attempts for select using (exists (
   select 1 from public.contests where contests.id = contest_attempts.contest_id and contests.teacher_id = auth.uid()));
 create policy contest_attempts_own_select on public.contest_attempts for select to authenticated using (student_id = auth.uid());
-{V1_BODY}
+{V1_BODY if with_v1 else ''}
 insert into auth.users values ('{T}'), ('{T2}'), ('{S}'), ('{S2}');
 """
 
@@ -233,8 +234,18 @@ def state(conn):
     )
 
 
+def v1_acl(conn):
+    """The ACL of v1 as sorted text (None when v1 does not exist)."""
+    return conn.execute(f"select (select string_agg(grantee::regrole::text || ':' || privilege_type, ',' order by grantee::regrole::text, privilege_type) "
+                        f"from aclexplode(p.proacl)), p.proacl is null from pg_proc p where p.oid = to_regprocedure('{V1_SIG}')").fetchone()
+
+
 def test_apply(conn):
     print("apply twice (re-runnable)")
+    acl_before = v1_acl(conn)
+    report("v1 baseline ACL is postgres + service_role only", acl_before is not None and acl_before[0] is not None
+           and "anon" not in acl_before[0] and "authenticated" not in acl_before[0] and "service_role:EXECUTE" in acl_before[0], str(acl_before))
+    conn._acl_before = acl_before
     before = one(conn, "select count(*) from information_schema.columns where table_name = 'contest_attempts' and column_name = 'device_session_hash'")
     report("baseline has none of the new columns", before == 0)
     run_file(conn, MAIN)
@@ -253,6 +264,7 @@ def test_apply(conn):
     report("device_switches int not null default 0", cols["device_switches"] == ("integer", "NO", "0"))
     report("counts are nullable ints", all(cols[c][:2] == ("integer", "YES") for c in ("correct_count", "wrong_count", "left_count")))
     report("v1 is untouched (same name, same 6 args, still exists)", one(conn, f"select to_regprocedure('{V1_SIG}') is not null"))
+    report("v1 ACL is exactly what it was before 67", v1_acl(conn) == acl_before, f"{acl_before} -> {v1_acl(conn)}")
 
 
 def test_lockdown(conn):
@@ -291,10 +303,13 @@ def test_lockdown(conn):
         report(f"{name}: has_function_privilege anon/authenticated false, service_role true",
                not one(conn, f"select has_function_privilege('anon', '{sig}', 'execute') or has_function_privilege('authenticated', '{sig}', 'execute')")
                and one(conn, f"select has_function_privilege('service_role', '{sig}', 'execute')"))
-    # v1's revoke is re-asserted on every run
-    conn.execute(f"grant execute on function {V1_SIG} to anon, authenticated")
+    # v1 is not 67's to manage: whatever its ACL is, re-running leaves it alone
+    conn.execute(f"grant execute on function {V1_SIG} to anon")
+    odd = v1_acl(conn)
     run_file(conn, MAIN)
-    report("a stray grant on v1 is revoked again by re-running", not one(conn, f"select has_function_privilege('anon', '{V1_SIG}', 'execute') or has_function_privilege('authenticated', '{V1_SIG}', 'execute')"))
+    report("re-running 67 does not touch v1's ACL (even an odd one)", v1_acl(conn) == odd, f"{odd} -> {v1_acl(conn)}")
+    conn.execute(f"revoke execute on function {V1_SIG} from anon")
+    report("v1 ACL back to baseline", v1_acl(conn) == conn._acl_before, str(v1_acl(conn)))
     for sig in (V2_SIG, BUMP_SIG):
         report(f"{sig.split('(')[0]} is SECURITY DEFINER with search_path=public", one(
             conn, f"select prosecdef and proconfig::text like '%search_path=public%' from pg_proc where oid = '{sig}'::regprocedure"))
@@ -482,6 +497,7 @@ def test_rollback(conn):
     run_file(conn, ROLLBACK)
     run_file(conn, ROLLBACK)                      # re-runnable
     report("v2 and bump are gone", one(conn, f"select to_regprocedure('{V2_SIG}') is null and to_regprocedure('{BUMP_SIG}') is null"))
+    report("v1 ACL is exactly what it was before 67 (after rollback)", v1_acl(conn) == conn._acl_before, f"{conn._acl_before} -> {v1_acl(conn)}")
     report("v1 is still there and still service_role only", one(conn, f"select to_regprocedure('{V1_SIG}') is not null")
            and not one(conn, f"select has_function_privilege('anon', '{V1_SIG}', 'execute') or has_function_privilege('authenticated', '{V1_SIG}', 'execute')")
            and one(conn, f"select has_function_privilege('service_role', '{V1_SIG}', 'execute')"))
@@ -524,10 +540,32 @@ def test_rollback(conn):
     run_file(conn, MAIN)
 
 
+def test_no_v1():
+    """A database where contest_save_progress (v1) does not exist: 67 must still apply, twice, and not create v1."""
+    print("v1 absent: migration applies")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp2:
+        srv2 = pgserver.get_server(tmp2, cleanup_mode="delete")
+        with psycopg.connect(srv2.get_uri(), autocommit=True) as c2:
+            c2.execute(baseline(with_v1=False))
+            report("baseline has no v1", v1_acl(c2) is None)
+            try:
+                run_file(c2, MAIN)
+                run_file(c2, MAIN)
+                applied = True
+            except psycopg.Error as e:
+                applied, err = False, str(e).splitlines()[0]
+            report("67 applies (twice) without v1", applied, "" if applied else err)
+            report("v2 and bump exist, v1 was not created", one(c2, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{BUMP_SIG}') is not null")
+                   and v1_acl(c2) is None)
+            run_file(c2, ROLLBACK)
+            report("rollback runs without v1 and v1 stays absent", v1_acl(c2) is None)
+        srv2.cleanup()
+
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     srv = pgserver.get_server(tmp, cleanup_mode="delete")
     with psycopg.connect(srv.get_uri(), autocommit=True) as conn:
-        conn.execute(BASELINE)
+        conn.execute(baseline())
         test_apply(conn)
         test_lockdown(conn)
         test_v2(conn)
@@ -537,6 +575,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         test_guard(conn)
         test_rollback(conn)
     srv.cleanup()
+
+test_no_v1()
 
 print(f"\n{'ALL PASS' if not failures else f'{failures} FAILED'}")
 sys.exit(1 if failures else 0)

@@ -145,11 +145,9 @@ begin
 end
 $fn$;
 
--- 8. Who may call them: the backend (service_role) only ---------------------------------------------------------
-revoke all on function public.contest_save_progress(uuid, uuid, uuid, jsonb, integer, jsonb) from public, anon, authenticated;
+-- 8. Who may call them: the backend (service_role) only (v1 is not touched here: its grants stay as they are) ---------------------------------------------------------
 revoke all on function public.contest_save_progress_v2(uuid, uuid, uuid, jsonb, integer, jsonb, text) from public, anon, authenticated;
 revoke all on function public.contest_bump_attempts(uuid) from public, anon, authenticated;
-grant execute on function public.contest_save_progress(uuid, uuid, uuid, jsonb, integer, jsonb) to service_role;
 grant execute on function public.contest_save_progress_v2(uuid, uuid, uuid, jsonb, integer, jsonb, text) to service_role;
 grant execute on function public.contest_bump_attempts(uuid) to service_role;
 

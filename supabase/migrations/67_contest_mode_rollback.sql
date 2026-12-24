@@ -6,7 +6,7 @@
 --             (rows kept, still RLS-locked; if that name is taken a timestamp is added). Their primary key and
 --             identity sequence are renamed too, so applying 67 again creates fresh tables without name clashes.
 --   kept    : the new columns on contests / contest_attempts (data-safe; the old code ignores them) and
---             contest_save_progress (v1), whose grants stay service_role only.
+--             contest_save_progress (v1), which neither 67 nor this file touches (its grants stay as they are).
 -- Re-runnable. After it: notify pgrst, 'reload schema';
 --
 -- Careful: contest_secrets holds the key each contest's question bundle was encrypted with. If you apply 67 again

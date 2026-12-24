@@ -80,6 +80,8 @@ export function installLockdown(doc: Document, opts: LockdownOptions = {}): () =
     if (!(e.ctrlKey || e.metaKey)) return;
     const letter = shortcutLetter(e);
     if (!letter || !(letter in BLOCKED_KEYS)) return;
+    // select-all inside the student's own text answer is normal editing (copy / cut / paste stay blocked)
+    if (letter === "a" && isEditable(e.target)) return;
     e.preventDefault();
     const kind = BLOCKED_KEYS[letter];
     if (kind) report(kind);
