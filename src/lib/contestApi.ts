@@ -5,6 +5,7 @@
 
 import { getBackendApiBase } from "@/lib/apiBase";
 import { getPrefetchedBundle, openBundle } from "@/lib/contestBundle";
+import { loadSessionToken, saveSessionToken } from "@/lib/contestProgress";
 
 const API_V1 = `${getBackendApiBase()}/v1`;
 
@@ -405,6 +406,8 @@ export const contestApi = {
     studentEmail?: string,
     /** contest mode: the version of the bundle already downloaded; the reply then has bundle_key instead of questions */
     bundleVersion?: string | null,
+    /** contest mode: this tab's token for the attempt; without it the server treats /start as a device takeover */
+    sessionToken?: string | null,
   ): Promise<ContestData> {
     const res = await fetch(`${API_V1}/contests/${shortCode}/start`, {
       method: "POST",
@@ -413,6 +416,7 @@ export const contestApi = {
         student_name: studentName,
         student_email: studentEmail,
         ...(bundleVersion ? { bundle_version: bundleVersion } : {}),
+        ...(sessionToken ? { session_token: sessionToken } : {}),
       }),
     });
     if (!res.ok) throw await errorFromResponse(res, "Failed to start contest");
@@ -506,11 +510,15 @@ export async function startContest(
   bundleVersion?: string | null,
 ): Promise<ContestData> {
   const bundle = bundleVersion ? getPrefetchedBundle(shortCode, bundleVersion) : null;
-  const data = await contestApi.startAttempt(shortCode, studentName, studentEmail, bundle ? bundleVersion : null);
+  // a refresh / resume sends this tab's token, so the server does not count it as another device
+  const token = loadSessionToken(shortCode);
+  const data = await contestApi.startAttempt(shortCode, studentName, studentEmail, bundle ? bundleVersion : null, token);
+  if (data.session_token) saveSessionToken(shortCode, data.session_token);
   if (!data.bundle_key || (data.questions && data.questions.length > 0)) return data;
   const questions = bundle ? await openBundle<ContestQuestion>(bundle, data.bundle_key, bundleVersion ?? undefined) : null;
   if (questions && questions.length > 0) return { ...data, questions, bundle_key: null };
-  const full = await contestApi.startAttempt(shortCode, studentName, studentEmail, null);
+  const full = await contestApi.startAttempt(shortCode, studentName, studentEmail, null, data.session_token ?? token);
+  if (full.session_token) saveSessionToken(shortCode, full.session_token);
   if (!full.questions || full.questions.length === 0) throw new Error("Could not load the questions. Check your internet and try again.");
   return full;
 }

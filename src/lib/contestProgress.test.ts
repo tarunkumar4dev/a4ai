@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  answersFor, clearLocal, clientDeadline, createAwayTracker, createProgressSync, deadlineSubmitDelayMs, loadLocal, mergeProgress, saveLocal,
+  answersFor, clearLocal, clearSessionToken, loadSessionToken, saveSessionToken, clientDeadline, createAwayTracker, createProgressSync, deadlineSubmitDelayMs, loadLocal, mergeProgress, saveLocal,
   secondsLeft, submitWithRetry, syncTiming, DEADLINE_JITTER_MAX_MS, type AttemptProgress, type WarningType,
 } from "./contestProgress";
 import { isContestActive, setContestActive } from "./contestGuard";
@@ -169,6 +169,25 @@ describe("contest mode timing", () => {
     const log = [{ type: w, at: "t" }];
     const merged = mergeProgress({ ...prog([ans("q1", null)], 1), warning_log: log }, null);
     expect(merged?.warning_log[0].type).toBe("device_switch");
+  });
+});
+
+describe("session token storage", () => {
+  it("keeps the token per contest, clears it, and never throws when storage is blocked", () => {
+    expect(loadSessionToken("c1")).toBeNull();
+    saveSessionToken("c1", "tok-1");
+    saveSessionToken("c2", "tok-2");
+    expect(loadSessionToken("c1")).toBe("tok-1");
+    expect(loadSessionToken("c2")).toBe("tok-2");
+    saveSessionToken("c1", "tok-3");
+    expect(loadSessionToken("c1")).toBe("tok-3");
+    clearSessionToken("c1");
+    expect(loadSessionToken("c1")).toBeNull();
+    const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    const spy2 = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    expect(loadSessionToken("c2")).toBeNull();
+    expect(() => saveSessionToken("c2", "x")).not.toThrow();
+    spy.mockRestore(); spy2.mockRestore();
   });
 });
 

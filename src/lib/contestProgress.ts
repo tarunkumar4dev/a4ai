@@ -45,6 +45,18 @@ export function saveLocal(attemptId: string, v: LocalAttempt): void {
   try { localStorage.setItem(key(attemptId), JSON.stringify(v)); } catch { /* full / private mode */ }
 }
 
+// The contest-mode session token lives in sessionStorage (this tab only; a refresh keeps it, another device never has it).
+const tokenKey = (contest: string) => `a4_contest_session_${contest}`;
+export function loadSessionToken(contest: string): string | null {
+  try { return sessionStorage.getItem(tokenKey(contest)) || null; } catch { return null; }
+}
+export function saveSessionToken(contest: string, token: string): void {
+  try { sessionStorage.setItem(tokenKey(contest), token); } catch { /* private mode / full */ }
+}
+export function clearSessionToken(contest: string): void {
+  try { sessionStorage.removeItem(tokenKey(contest)); } catch { /* ignore */ }
+}
+
 export function clearLocal(attemptId: string): void {
   try { localStorage.removeItem(key(attemptId)); } catch { /* ignore */ }
 }

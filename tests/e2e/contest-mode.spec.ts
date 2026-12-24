@@ -293,6 +293,30 @@ test.describe("contest mode", () => {
     expect(be.calls.length).toBe(before.all);
   });
 
+  test("refresh mid-attempt: /start carries this tab's token, so no 'another device' screen and no warning", async ({ page }) => {
+    const be = new Backend();
+    // like the server: a /start without the current token is a takeover (new token, warning); with it, a plain resume
+    be.start = (body) => body.session_token === TOKEN
+      ? { status: 200, body: startBody() }
+      : { status: 200, body: startBody({ session_token: body.session_token ? "other" : n_ === 0 ? TOKEN : "tok-takeover" }) };
+    let n_ = 0;
+    const origStart = be.start;
+    be.start = (body, n) => { n_ = n - 1; return origStart(body, n); };
+    page.on("dialog", (d) => d.accept());   // "Leave page?"
+    await open(page, be);
+    await startTest(page);
+    expect(be.starts[0].body.session_token).toBeUndefined();   // first start: nothing stored yet
+    await page.getByRole("radio").nth(1).click();
+    await page.reload();
+    await page.getByRole("button", { name: "Continue test" }).click();
+    await expect(page.getByTestId("timer")).toBeVisible();
+    expect(be.starts).toHaveLength(2);
+    expect(be.starts[1].body.session_token).toBe(TOKEN);
+    await expect(page.getByTestId("session-replaced")).toHaveCount(0);
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 0/5");
+    await expect(page.getByRole("button", { name: "I Understand, Continue Test" })).toHaveCount(0);
+  });
+
   test("409 SESSION_REPLACED on a proctor event shows the same screen", async ({ page }) => {
     const be = new Backend();
     be.events = { status: 409, body: { code: "SESSION_REPLACED" } };
