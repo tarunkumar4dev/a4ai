@@ -1,10 +1,11 @@
 // TeacherDashboardPage.tsx - Updated (removed batch-settings from navItems)
-import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
+import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import StaticSarthi from "@/components/chat/StaticSarthi";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
 import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { useSubscription } from "@/hooks/useSubscription";
+import { meterPercent, meterText } from "@/lib/quota";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
 import { supabase } from "@/lib/supabaseClient";
@@ -518,13 +519,11 @@ function SearchBar({
 }
 
 /* ------------------- SUBSCRIPTION & HELP WIDGETS ------------------- */
-function SubscriptionSidebarWidget({ navigate, testsCount = 0 }: { navigate: any; testsCount?: number }) {
+function SubscriptionSidebarWidget({ navigate }: { navigate: any }) {
   const { status } = useSubscription();
 
   const isPro = status?.plan_slug === "pro";
-  const used = Math.max(status?.tests_used || 0, testsCount);
-  const limit = status?.test_limit || 10;
-  const percent = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
+  const meter = status ? { used: status.tests_used, limit: status.test_limit } : null;
 
   const [isMobile, setIsMobile] = useState(false);
 
@@ -551,7 +550,7 @@ function SubscriptionSidebarWidget({ navigate, testsCount = 0 }: { navigate: any
         {status?.plan_name || "Free Plan"}
       </h4>
       <p className="text-slate-500 dark:text-slate-400 text-[13px] font-medium mb-4">
-        {used}/{limit} tests used
+        {meterText(meter) ?? "\u00a0"}
       </p>
       {status?.plan_slug !== "free" && status?.subscription_expires && (
         <p className="text-slate-400 dark:text-slate-500 text-[12px] font-medium -mt-3 mb-4">
@@ -567,7 +566,7 @@ function SubscriptionSidebarWidget({ navigate, testsCount = 0 }: { navigate: any
       <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full mb-6 overflow-hidden">
         <div
           className="h-full bg-slate-400 dark:bg-slate-500 rounded-full transition-all duration-500"
-          style={{ width: `${percent}%` }}
+          style={{ width: `${meterPercent(meter)}%` }}
         />
       </div>
 
@@ -796,17 +795,6 @@ export default function TeacherDashboardPage() {
 
   const recentTests = allTests.slice(0, 3);
 
-  const currentMonthTestsCount = useMemo(() => {
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-    return allTests.filter((t) => {
-      if (!t.created_at) return true;
-      const d = new Date(t.created_at);
-      return !isNaN(d.getTime()) && d.getMonth() === currentMonth && d.getFullYear() === currentYear;
-    }).length;
-  }, [allTests]);
-
   useEffect(() => {
     const root = window.document.documentElement;
     if (isDarkMode) root.classList.add("dark");
@@ -950,7 +938,7 @@ export default function TeacherDashboardPage() {
           </div>
 
           <div className="mt-auto px-5 pb-4">
-            <SubscriptionSidebarWidget navigate={navigate} testsCount={currentMonthTestsCount} />
+            <SubscriptionSidebarWidget navigate={navigate} />
             <SidebarHelpWidget />
           </div>
         </aside>

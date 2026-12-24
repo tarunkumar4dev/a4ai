@@ -3,6 +3,7 @@
 // API wrapper for Community Quiz endpoints (v3 — with delete)
 // ──────────────────────────────────────────────────────────
 
+import { detailText, parsePlanLimit, type PlanLimit } from "@/lib/quota";
 import { supabase } from "@/lib/supabaseClient";
 import { backendUrl } from "@/lib/apiBase";
 
@@ -192,10 +193,12 @@ async function authHeaders(): Promise<HeadersInit> {
 class ApiError extends Error {
   code: string;
   status: number;
-  constructor(message: string, code = "unknown", status = 500) {
+  limit: PlanLimit | null;
+  constructor(message: string, code = "unknown", status = 500, limit: PlanLimit | null = null) {
     super(message);
     this.code = code;
     this.status = status;
+    this.limit = limit;
   }
 }
 
@@ -206,7 +209,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
     catch { throw new ApiError(`Request failed (${res.status})`, "http_error", res.status); }
     const d = detail?.detail;
     if (typeof d === "object" && d !== null) {
-      throw new ApiError(d.message || "Request failed", d.code || "api_error", res.status);
+      throw new ApiError(detailText(d, "Request failed"), d.code || "api_error", res.status, parsePlanLimit(d));
     }
     throw new ApiError(typeof d === "string" ? d : "Request failed", "api_error", res.status);
   }

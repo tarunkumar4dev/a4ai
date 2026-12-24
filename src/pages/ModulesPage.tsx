@@ -7,6 +7,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import ModuleCreator from '../components/ModuleCreator';
 import { supabase } from '@/lib/supabaseClient';
+import { toast } from 'sonner';
+import { LimitCard } from '@/components/LimitCard';
+import { getAuthHeaders } from '@/lib/contestApi';
+import { backendError, planLimitOf, usageChanged, type PlanLimit } from '@/lib/quota';
 import {
   BookOpen,
   FileText,
@@ -168,6 +172,7 @@ export const ModulesPage: React.FC = () => {
   const [deletingModule, setDeletingModule] = useState<string | null>(null);
   const [generatingTest, setGeneratingTest] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<any>(null);
+  const [limit, setLimit] = useState<{ moduleId: string; limit: PlanLimit } | null>(null);
   const [expandedTopics, setExpandedTopics] = useState<Record<string, Set<number>>>({});
 
   const fetchModules = useCallback(async () => {
@@ -178,7 +183,7 @@ export const ModulesPage: React.FC = () => {
         setLoading(false);
         return;
       }
-      const res = await fetch(`${API_URL}/modules/list?teacher_id=${teacherId}`);
+      const res = await fetch(`${API_URL}/modules/list?teacher_id=${teacherId}`, { headers: await getAuthHeaders() });
       const data = await res.json();
       if (data.success) {
         setModules(data.modules || []);
@@ -215,7 +220,7 @@ export const ModulesPage: React.FC = () => {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
         const teacherId = sessionData?.session?.user?.id;
-        const res = await fetch(`${API_URL}/modules/${moduleId}?teacher_id=${teacherId}`);
+        const res = await fetch(`${API_URL}/modules/${moduleId}?teacher_id=${teacherId}`, { headers: await getAuthHeaders() });
         const data = await res.json();
         if (data.success && data.summary) {
           setModuleSummary((prev) => ({ ...prev, [moduleId]: data.summary }));
@@ -239,6 +244,7 @@ export const ModulesPage: React.FC = () => {
       const teacherId = sessionData?.session?.user?.id;
       const res = await fetch(`${API_URL}/modules/${moduleId}?teacher_id=${teacherId}`, {
         method: 'DELETE',
+        headers: await getAuthHeaders(),
       });
       const data = await res.json();
       if (data.success) {
@@ -255,12 +261,13 @@ export const ModulesPage: React.FC = () => {
   const handleGenerateTest = async (moduleId: string) => {
     setGeneratingTest(moduleId);
     setTestResult(null);
+    setLimit(null);
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const teacherId = sessionData?.session?.user?.id;
       const res = await fetch(`${API_URL}/modules/${moduleId}/generate-test`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           teacher_id: teacherId,
           num_questions: 10,
@@ -269,10 +276,13 @@ export const ModulesPage: React.FC = () => {
         }),
       });
       const data = await res.json();
-      if (data.success) setTestResult(data.test);
-      else alert(data.error || 'Test generation failed');
+      if (!data.success) throw backendError(data, 'Test generation failed. Please try again.');
+      setTestResult(data.test);
+      usageChanged();
     } catch (err) {
-      alert('Test generation failed. Please try again.');
+      const refused = planLimitOf(err);
+      if (refused) { setLimit({ moduleId, limit: refused }); usageChanged(); }
+      else toast.error('Test generation failed. Please try again.');
     } finally {
       setGeneratingTest(null);
     }
@@ -632,6 +642,8 @@ export const ModulesPage: React.FC = () => {
                                 </div>
                               </div>
                             )}
+
+                            {limit?.moduleId === mod.id && <LimitCard limit={limit.limit} />}
 
                             {/* Action Buttons */}
                             <div className="flex items-center gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
