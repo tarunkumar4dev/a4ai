@@ -885,6 +885,128 @@ async function openParents(page: Page, db: Db, blockPopup = false) {
   return { dialog, chats };
 }
 
+test("parents: prepare five private copies, open separate chats, and remember only confirmed sends on reload", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 780 });
+  const db = readyDb();
+  for (let i = 1; i <= 6; i++) addParentCopy(db, `Pupil ${i}`, `987650000${i}`, checkedFields(i % 6));
+  addParentCopy(db, "No number", null);
+  const { dialog, chats } = await openParents(page, db);
+  const pick = (i: number) => dialog.getByLabel(`Select Pupil ${i}`);
+  await dialog.getByRole("button", { name: "Select next 5" }).click();
+  await expect(pick(6)).toBeDisabled();
+  await expect(dialog.getByLabel("Select No number")).toHaveCount(0);
+  await pick(2).uncheck();
+  await dialog.getByLabel("Find student").fill("Pupil 6");
+  await pick(6).check();
+  await dialog.getByLabel("Find student").clear();
+  await expect(pick(2)).toBeDisabled();
+  await dialog.getByRole("button", { name: "Prepare batch (5/5)" }).click();
+  await expect(dialog).toContainText("Batch · 0/5 marked sent");
+  await expect(dialog.getByRole("listitem")).toHaveCount(5);
+  expect(db.uploads).toHaveLength(5);
+  expect(db.linkLifetimes).toHaveLength(0);
+  expect(chats).toHaveLength(0);
+  const order = [1, 3, 4, 5, 6];
+  for (const [index, i] of order.entries()) {
+    const name = index ? `Mark sent & open Pupil ${i}` : "WhatsApp Pupil 1's parent";
+    await dialog.getByRole("button", { name }).click();
+    await expect.poll(() => chats.length).toBe(index + 1);
+    const message = chats[index].searchParams.get("text")!;
+    expect(chats[index].pathname).toBe(`/91987650000${i}`);
+    expect(message.match(/Pupil \d/g)).toEqual([`Pupil ${i}`]);
+    expect(message).toContain(`Score *${i % 6}/5*`);
+    expect(message).toContain("/p/" + `sh-${i}`.padStart(22, "a"));
+    await expect(dialog).toContainText(`${index + 1} chats opened · ${index} marked sent`);
+  }
+  expect(db.uploads).toHaveLength(5);
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const stored = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith("a4ai:parent-chat:")));
+  expect(stored).toHaveLength(5);
+  for (const [key, status] of stored) {
+    expect(key).toMatch(/^a4ai:parent-chat:[a-f0-9]{64}$/);
+    expect(["opened", "sent"]).toContain(status);
+  }
+  await page.goto("/dashboard/test-generator?tab=check");
+  await page.getByRole("button", { name: /^Biology unit test/ }).click();
+  await page.getByRole("button", { name: "Send to parents" }).click();
+  await expect(dialog).toContainText("5 chats opened · 4 marked sent");
+  const last = dialog.getByRole("listitem").filter({ hasText: "Pupil 6" });
+  await last.getByRole("button", { name: "Mark sent" }).click();
+  await expect(dialog).toContainText("5 chats opened · 5 marked sent");
+  await last.getByRole("button", { name: "Undo" }).click();
+  await expect(dialog).toContainText("5 chats opened · 4 marked sent");
+  await dialog.getByRole("button", { name: "Select next 5" }).click();
+  await expect(pick(2)).toBeChecked();
+  await expect(dialog).toContainText("Prepare batch (1/5)");
+  db.students.find(s => s.name === "Pupil 1")!.parent_phone = "9123456789";
+  await dialog.getByLabel("Refresh parent numbers").click();
+  await expect(pick(1)).toBeEnabled();
+  await expect(dialog).toContainText("4 chats opened · 3 marked sent");
+  expect(chats).toHaveLength(5);
+});
+
+test("parents: batch rechecks recipients and scores at handoff and retries individual failures", async ({ page }) => {
+  const db = readyDb();
+  addParentCopy(db, "Asha", "9876543210");
+  const ravi = addParentCopy(db, "Ravi", "9123456789");
+  addParentCopy(db, "Joy", "9876567890");
+  const { dialog, chats } = await openParents(page, db, true);
+  await page.route("**/sheets/sh-3/1.jpg?*", route => route.abort(), { times: 1 });
+  await dialog.getByRole("button", { name: "Select next 5" }).click();
+  await dialog.getByRole("button", { name: "Prepare batch (3/5)" }).click();
+  await expect(dialog).toContainText("PDF preparation failed");
+  db.students.find(s => s.name === "Asha")!.parent_phone = "9987654321";
+  await dialog.getByRole("button", { name: "WhatsApp Asha's parent" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Parent number changed");
+  Object.assign(ravi, checkedFields(2));
+  await dialog.getByRole("button", { name: "WhatsApp Ravi's parent" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("result changed");
+  await dialog.getByRole("button", { name: "WhatsApp Joy's parent" }).click();
+  const link = dialog.getByRole("link", { name: "Open WhatsApp" });
+  await expect(link).toHaveAttribute("href", /^https:\/\/wa.me\/919876567890\?text=/);
+  await expect(dialog).toContainText("0 chats opened");
+  await link.click();
+  await expect.poll(() => chats.length).toBe(1);
+  await expect(dialog).toContainText("1 chats opened · 0 marked sent");
+  expect(db.uploads).toHaveLength(3);
+});
+
+test("parents: cancellation stops the batch and the next batch skips opened chats even without storage", async ({ page }) => {
+  const db = readyDb();
+  for (const name of ["Asha", "Ravi", "Joy"]) addParentCopy(db, name, "9876543210");
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("a4ai:parent-chat:")) throw new DOMException("Full", "QuotaExceededError");
+      save.call(this, key, value);
+    };
+  });
+  const { dialog, chats } = await openParents(page, db);
+  const path = "**/storage/v1/object/page/**";
+  let release: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(path, async route => { await gate; await route.fallback(); }, { times: 1 });
+  const requested = page.waitForRequest(path);
+  await dialog.getByRole("button", { name: "Select next 5" }).click();
+  await dialog.getByRole("button", { name: "Prepare batch (3/5)" }).click();
+  await requested;
+  await dialog.getByRole("button", { name: "Cancel batch" }).click();
+  release!();
+  await dialog.getByRole("button", { name: "WhatsApp Asha's parent" }).click();
+  await expect(dialog).toContainText("Progress is temporary");
+  await dialog.getByLabel("Select Ravi").check();
+  await dialog.getByRole("button", { name: "Prepare batch (1/5)" }).click();
+  await dialog.getByRole("button", { name: "WhatsApp Ravi's parent" }).click();
+  await dialog.getByRole("button", { name: "Mark sent" }).click();
+  await expect.poll(() => chats.length).toBe(2);
+  expect(db.uploads).toHaveLength(2);
+  await dialog.getByRole("button", { name: "Prepare next 1" }).click();
+  await expect(dialog.getByRole("button", { name: "WhatsApp Joy's parent" })).toBeEnabled();
+  await expect(dialog.getByRole("listitem")).toHaveCount(1);
+  await expect(dialog).toContainText("2 chats opened · 1 marked sent");
+  expect(chats).toHaveLength(2);
+});
+
 test("parents: individual WhatsApp chats use only that student's marked PDF and saved result", async ({ page }) => {
   const db = readyDb();
   Object.assign(db.session, { report_level: "advanced" });

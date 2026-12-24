@@ -7,6 +7,8 @@ import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerA
 import { copyScore, hasCopyPages, LINK_DAYS, parentContacts, prepareParentCopy, type ParentContact, type PreparedCopy } from "./parentCopy";
 import { nameNeedsConfirm } from "./copyChecks";
 import { staleIssue } from "./keyReview";
+import { BATCH_SIZE, useParentBatch } from "./useParentBatch";
+import { useParentProgress, type ParentStatus } from "./useParentProgress";
 
 const PAGE_SIZE = 50;
 const supportsFiles = () => {
@@ -42,10 +44,9 @@ function reserveChat() {
 type Ready = { key: string; result: PreparedCopy };
 type Task = { controller: AbortController; chat?: ReturnType<typeof reserveChat>; timer: number };
 
-export default function ParentCopiesDialog({ session, sheets, teacherId, allowManual, opened, onClose, stale }: {
+export default function ParentCopiesDialog({ session, sheets, teacherId, allowManual, memory, onClose, stale }: {
   session: CheckSession; sheets: CheckSheet[]; teacherId: string; allowManual: boolean;
-  /** Session-local progress only. No phone, link or PDF is written to browser storage. */
-  opened: Set<string>; onClose: () => void;
+  memory: Map<string, ParentStatus>; onClose: () => void;
   /** CHECKER_KEY_CONFIRM: copies graded with an older answer key (sheet id → changed questions). Not sent until
    *  the teacher checks them again or chooses, per copy, to send the old result as it is. */
   stale?: Map<string, string[]>;
@@ -63,7 +64,8 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
   const [failure, setFailure] = useState<{ id: string; message: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const active = useRef<Task | null>(null);
-  const [progress, setProgress] = useState(() => new Set(opened));
+  const [selection, setSelection] = useState<string[]>([]);
+  const { batch, preparing, failed, start, leave } = useParentBatch(session, teacherId);
   const [sendOld, setSendOld] = useState<Set<string>>(() => new Set());
 
   const checked = useMemo(() => sheets.filter(s => isPublishable(s) && !!s.ai_result && !s.submission_id), [sheets]);
@@ -98,7 +100,7 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
     return () => clearTimeout(timer);
   }, [ready]);
 
-  const rows = useMemo(() => {
+  const roster = useMemo(() => {
     const paperMax = session.rubric ? countedTotal(session.rubric) : undefined;
     return checked.map(sheet => {
       const contact = sheet.student_id ? contacts?.get(sheet.student_id) : null;
@@ -112,23 +114,48 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
         : !hasCopyPages(sheet, teacherId) ? "Marked pages unavailable. Recheck this copy."
         : !typed && !contact ? "Student record unavailable."
         : !typed && !phone ? "Add a valid parent number in the student profile." : null;
-      const key = [fileMode ? "file" : "chat", sheet.id, sheet.checked_at, score?.total, score?.max, phone].join("/");
-      return { sheet, score, phone, contact, typed, issue, key, done: progress.has(key) };
+      const key = JSON.stringify([fileMode ? "file" : "chat", teacherId, session.id, session.title, sheet.id,
+        sheet.student_id, sheet.student_name, sheet.roll_no, sheet.checked_at, score?.total, score?.max, phone]);
+      return { sheet, score, phone, contact, typed, issue, key };
     });
-  }, [checked, contacts, manual, teacherId, allowManual, progress, session, fileMode, stale, sendOld]);
+  }, [checked, contacts, manual, teacherId, allowManual, session, fileMode, stale, sendOld]);
+  const { progress, record, temporary, loaded } = useParentProgress(roster, memory, fileMode);
+  const rows = roster.map(row => ({ ...row, done: progress.has(row.key), sent: progress.get(row.key) === "sent" }));
   const needle = query.trim().toLowerCase();
-  const visible = rows.filter(({ sheet, done }) => (!hideOpened || !done)
+  const filtered = rows.filter(({ sheet, done }) => (!hideOpened || !done)
     && (!needle || `${sheet.student_name} ${sheet.roll_no || ""}`.toLowerCase().includes(needle)));
+  const eligible = (r: (typeof rows)[number]) => !r.done && !r.issue && !!r.phone;
+  const upcoming = filtered.filter(eligible).slice(0, BATCH_SIZE);
+  const selected = rows.filter(r => eligible(r) && selection.includes(r.key));
+  const loadingProgress = rows.some(r => r.phone && !loaded(r.key));
+  const visible = batch ? rows.filter(r => batch.includes(r.key)) : filtered;
+  const next = batch && visible.find(r => eligible(r) && !failed.has(r.key));
+  const batchSent = batch ? visible.filter(r => r.sent).length : 0;
   const doneCount = rows.filter(r => r.done).length;
+  const sentCount = rows.filter(r => r.sent).length;
+
+  function resetBatch() {
+    leave();
+    setSelection([]);
+    setReady(null);
+    setFailure(null);
+  }
+
+  function prepareBatch(items: typeof rows) {
+    setReady(null);
+    setFailure(null);
+    setSelection([]);
+    void start(items);
+  }
 
   function markOpened(key: string) {
-    opened.add(key);
-    setProgress(new Set(opened));
+    if (memory.get(key) !== "sent") record(key, "opened");
+    setSelection(prev => prev.filter(k => k !== key));
     setReady(null);
   }
 
   async function prepare(sheet: CheckSheet, phone: string, key: string) {
-    if (active.current) return;
+    if (active.current || preparing) return;
     const controller = new AbortController();
     const chat = fileMode ? undefined : reserveChat();
     setBusy(sheet.id);
@@ -183,60 +210,106 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[300] bg-black/45" />
         <Dialog.Content className="fixed inset-x-0 bottom-0 z-[301] mx-auto flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white font-halenoir text-gray-900 shadow-xl sm:bottom-auto sm:top-1/2 sm:max-h-[86dvh] sm:-translate-y-1/2 sm:rounded-3xl">
-          <header className="space-y-3 border-b border-gray-200 px-4 py-4 sm:px-5">
+          <header className="max-h-[60dvh] shrink-0 space-y-2 overflow-y-auto border-b border-gray-200 px-4 py-3 sm:px-5">
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1">
                 <Dialog.Title className="text-lg font-extrabold">Send to parents</Dialog.Title>
                 <p className="truncate text-sm font-semibold text-gray-600">{session.title}</p>
               </div>
-              <button aria-label="Refresh parent numbers" disabled={!!busy} onClick={() => setRefresh(n => n + 1)} className="ck-icon-btn h-10 w-10"><RefreshCw size={16} /></button>
+              <button aria-label="Refresh parent numbers" disabled={!!busy} onClick={() => { resetBatch(); setRefresh(n => n + 1); }} className="ck-icon-btn h-10 w-10"><RefreshCw size={16} /></button>
               <Dialog.Close aria-label="Close" className="ck-icon-btn h-10 w-10"><X size={18} /></Dialog.Close>
             </div>
-            {filesSupported && (
+            {filesSupported && !batch && (
               <div className="flex gap-2">
                 {["WhatsApp link", "Share PDF file"].map((label, i) => (
                   <button key={label} disabled={!!busy} aria-pressed={fileMode === !!i}
-                    onClick={() => { setFileMode(!!i); setReady(null); setFailure(null); }}
+                    onClick={() => { setFileMode(!!i); resetBatch(); }}
                     className={`ck-btn min-h-10 flex-1 px-2 text-xs ${fileMode === !!i ? "ck-btn-primary" : "ck-btn-secondary"}`}>{label}</button>
                 ))}
               </div>
             )}
             <Dialog.Description className="text-xs leading-5 text-gray-600">
               {fileMode ? "Prepare one PDF, then tap Share PDF. Choose WhatsApp and verify the parent’s chat before sending."
-                : `WhatsApp opens with the score and checked PDF link. Confirm the chat and press Send there. Anyone with the link can open it for ${LINK_DAYS} days.`}
+                : `Check each chat and press Send in WhatsApp, then mark it sent here. Anyone with the PDF link can open it for ${LINK_DAYS} days.`}
             </Dialog.Description>
-            <label className="ck-input ck-search flex items-center gap-2 px-3">
+            {!batch && <label className="ck-input ck-search flex items-center gap-2 px-3">
               <Search size={16} className="shrink-0 text-gray-500" />
               <input type="search" value={query} onChange={e => { setQuery(e.target.value); setLimit(PAGE_SIZE); }}
                 aria-label="Find student" placeholder="Search name or roll no" className="min-h-11 w-full bg-transparent text-base outline-none sm:text-sm" />
-            </label>
+            </label>}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-gray-600">
-              <span aria-live="polite">{rows.length} checked · {doneCount} {fileMode ? "file shares" : "chats opened"}</span>
-              <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={hideOpened}
-                onChange={e => { setHideOpened(e.target.checked); setLimit(PAGE_SIZE); }} />{fileMode ? "Hide shared" : "Hide opened"}</label>
+              <span aria-live="polite">{rows.length} checked · {doneCount} {fileMode ? "file shares" : "chats opened"}
+                {!fileMode && <> · {sentCount} marked sent</>}</span>
+              {!batch && <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={hideOpened}
+                onChange={e => { setHideOpened(e.target.checked); setLimit(PAGE_SIZE); }} />{fileMode ? "Hide shared" : "Hide opened"}</label>}
             </div>
+            {!fileMode && contacts && <>
+              {batch ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                  <span role="status">{preparing ? `Preparing PDF ${batch.indexOf(preparing) + 1} of ${batch.length}…`
+                    : `Batch · ${batchSent}/${batch.length} marked sent`}</span>
+                  {batchSent === batch.length && upcoming.length > 0 &&
+                    <button className="ck-btn ck-btn-primary min-h-10 px-3" disabled={!!busy || loadingProgress}
+                      onClick={() => prepareBatch(upcoming)}>Prepare next {upcoming.length}</button>}
+                  <button className="ck-btn ck-btn-secondary min-h-10 px-3" disabled={!!busy} onClick={resetBatch}>
+                    {preparing ? "Cancel batch" : "Back to list"}
+                  </button>
+                </div>
+              ) : (
+                <div className="flex gap-2 text-xs">
+                  <button className="ck-btn ck-btn-secondary min-h-11 flex-1" disabled={!!busy || loadingProgress || (!selected.length && !upcoming.length)}
+                    onClick={() => setSelection(selected.length ? [] : upcoming.map(r => r.key))}>
+                    {selected.length ? "Clear selection" : `Select next ${BATCH_SIZE}`}
+                  </button>
+                  <button className="ck-btn ck-btn-primary min-h-11 flex-1" disabled={!!busy || loadingProgress || !selected.length}
+                    onClick={() => prepareBatch(selected)}>
+                    Prepare batch ({selected.length}/{BATCH_SIZE})
+                  </button>
+                </div>
+              )}
+              <p className={`text-xs ${temporary ? "text-amber-800" : "text-gray-500"}`}>
+                {temporary ? "Storage unavailable. Progress is temporary." : "Progress saved in this browser. No delivery receipts."}
+              </p>
+            </>}
           </header>
-          <div className="min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+          <div key={batch ? visible[0]?.sheet.id : "roster"} className="min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
             {loadError ? (
               <p role="alert" className="py-6 text-center text-sm">Couldn’t load parent numbers. <button className="font-bold underline" onClick={() => setRefresh(n => n + 1)}>Retry</button></p>
             ) : !contacts ? <p role="status" className="py-6 text-center text-sm">Loading parent numbers…</p>
+              : batch && visible.length !== batch.length ? <p role="alert" className="py-6 text-sm">The list changed. Go back and select the copies again.</p>
               : visible.length === 0 ? <p className="py-6 text-center text-sm">No students match this filter.</p>
               : <ul className="divide-y divide-gray-100" aria-label="Parents to message">
-                {visible.slice(0, limit).map(({ sheet: s, phone, issue, score, typed, key, done, contact }) => {
+                {visible.slice(0, limit).map(({ sheet: s, phone, issue, score, typed, key, done, sent, contact }) => {
                   const prepared = ready?.key === key ? ready.result : null;
-                  const working = busy === s.id;
+                  const working = busy === s.id || preparing === key;
+                  const picked = selected.some(r => r.key === key);
+                  const retry = failed.has(key) && !done && !prepared;
                   const action = "ck-btn min-h-11 shrink-0 px-3.5 text-xs sm:min-w-[135px]";
                   const label = `${s.student_name}'s parent`;
                   return (
                     <li key={s.id} className="py-3">
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center justify-between gap-2">
+                        {!fileMode && !batch && !issue && phone && !done && (
+                          <label className="flex min-h-11 w-7 items-center">
+                            <input type="checkbox" className="h-5 w-5 accent-emerald-700" aria-label={`Select ${s.student_name}`}
+                              checked={picked} disabled={!!busy || !loaded(key) || (!picked && selected.length >= BATCH_SIZE)}
+                              onChange={() => {
+                                const others = selected.filter(r => r.key !== key).map(r => r.key);
+                                setSelection(picked ? others : [...others, key]);
+                              }} />
+                          </label>
+                        )}
                         <div className="min-w-0 flex-1">
                           <p className="break-words text-sm font-bold">{s.student_name}</p>
                           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-gray-600">
                             {s.roll_no && <span>Roll {s.roll_no}</span>}
                             {score && <strong className="text-gray-900">{score.total}/{score.max} · {score.percent}%</strong>}
                             {phone && <span>{maskParentPhone(phone)}</span>}
-                            {done && <span className="inline-flex items-center gap-1 font-bold text-emerald-700"><Check size={13} />{fileMode ? "Shared" : "Opened"}</span>}
+                            {done && <span className={`inline-flex items-center gap-1 font-bold ${sent || fileMode ? "text-emerald-700" : "text-blue-700"}`}>
+                              <Check size={13} />{fileMode ? "Shared" : sent ? "Marked sent" : "Opened"}
+                            </span>}
+                            {sent && <button type="button" className="px-1 py-1 font-semibold underline" disabled={!!busy}
+                              onClick={() => record(key, "opened")}>Undo</button>}
                           </p>
                           {contact && contact.name !== s.student_name && <p className="mt-1 text-xs text-amber-800">Parent on file for {contact.name}</p>}
                         </div>
@@ -245,14 +318,24 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
                           : prepared?.kind === "file" ?
                             <button disabled={!!busy} className={`${action} ck-btn-success`} onClick={() => void shareFile(s.id, key, prepared)}>Share PDF</button>
                             : <button className={`${action} ${done ? "ck-btn-secondary" : "ck-btn-success"}`}
-                              disabled={!!busy || !phone} aria-label={`${fileMode ? "Prepare PDF for" : "WhatsApp"} ${label}`}
+                              disabled={!!busy || !!preparing || !phone || !loaded(key)} aria-label={`${fileMode ? "Prepare PDF for" : "WhatsApp"} ${label}`}
                               onClick={() => phone && void prepare(s, phone, key)}>
                               {working ? <><Loader2 size={15} className="animate-spin" />Preparing…</>
                                 : fileMode ? <><FileText size={15} />Prepare PDF</>
-                                : <><MessageCircle size={15} />{done ? "Reopen" : "WhatsApp"}</>}
+                                : <><MessageCircle size={15} />{done ? "Reopen" : retry ? "Retry" : next?.key === key ? "Open next" : "WhatsApp"}</>}
                             </button>)}
                       </div>
-                      {typed && !issue && <input type="tel" inputMode="tel" maxLength={20} autoComplete="off" disabled={!!busy}
+                      {retry && !working && <p className="mt-1 text-xs text-amber-800">PDF preparation failed. Retry this copy separately.</p>}
+                      {done && !sent && !fileMode && <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
+                        <button type="button" disabled={!!busy || !!preparing} className="ck-btn ck-btn-secondary min-h-10 px-3 text-xs"
+                          onClick={() => record(key, "sent")}>Mark sent</button>
+                        {next && <button type="button" disabled={!!busy || !!preparing}
+                          className="ck-btn ck-btn-primary min-h-10 max-w-full px-3 text-xs"
+                          onClick={() => { record(key, "sent"); void prepare(next.sheet, next.phone!, next.key); }}>
+                          <span className="truncate">Mark sent &amp; open {next.sheet.student_name}</span>
+                        </button>}
+                      </div>}
+                      {typed && !batch && !issue && <input type="tel" inputMode="tel" maxLength={20} autoComplete="off" disabled={!!busy}
                         className="ck-input mt-2" placeholder="Parent mobile (not saved)" aria-label={`Parent mobile for ${s.student_name}`}
                         value={manual[s.id] || ""} onChange={e => { setManual({ ...manual, [s.id]: e.target.value }); setReady(null); }} />}
                       {typed && manual[s.id] && !phone && <p className="mt-1 text-xs text-amber-800">Enter a 10-digit Indian mobile number.</p>}

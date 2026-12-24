@@ -39,6 +39,7 @@ import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import CheckLeaderboard from "./CheckLeaderboard";
 import StudentPicker from "./StudentPicker";
 import ParentCopiesDialog from "./ParentCopiesDialog";
+import type { ParentStatus } from "./useParentProgress";
 import CopyChecksPanel from "./CopyChecksPanel";
 import KeyReviewDialog from "./KeyReviewDialog";
 import { affectedOverrides, keyPin, needsKeyConfirm, shouldGate, showKeyButton, staleCopies } from "./keyReview";
@@ -135,7 +136,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const noClassAssigned = !scope.loading && inInstitute && scope.batches.length === 0;
   const [picking, setPicking] = useState(false);
   const [showParents, setShowParents] = useState(false);
-  const openedChats = useRef(new Set<string>());
+  const parentProgress = useRef(new Map<string, ParentStatus>());
   const { ask, dialog } = useConfirm();
   const { edit, dialog: editDialog } = useEditDialog();
   const [pickAll, setPickAll] = useState(false);
@@ -1242,7 +1243,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
       {showParents && !blind && user && isTest(session) && (
         <ParentCopiesDialog session={session} sheets={sheets} teacherId={user.id} allowManual={canAddByName}
-          opened={openedChats.current} onClose={() => setShowParents(false)} stale={stale} />
+          memory={parentProgress.current} onClose={() => setShowParents(false)} stale={stale} />
       )}
 
       {picking && (

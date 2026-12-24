@@ -803,6 +803,16 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   Six unrelated unit failures and 55 TypeScript errors also reproduce at b29ba9c4. Live logins, physical
   WebView and deployment remain unverified.
 
+- [x] Parent WhatsApp batches (24 Dec, test/WA). Check Answer Sheets → Send to parents → select up to
+  five or Select next 5 → Prepare batch. Private PDFs render one at a time. Each chat still gets a
+  fresh signed link and a result/recipient check on handoff. Press Send in WhatsApp, then Mark sent
+  or Mark sent & open the next student. Opened and manually marked sent persist on this browser only.
+  Browser storage holds a fingerprint and status per teacher, test, sheet, result and parent number.
+  Quick-add numbers must be retyped to restore their markers. Native file shares remain session-only.
+  No delivery receipts, new SQL or API credentials. Production build, 48 focused unit tests and
+  12 parent-sharing Chrome tests passed with mocked Supabase and WhatsApp. The same 55 TypeScript
+  errors reproduce at 6bc8b46c. Live WhatsApp and real-device checks remain unverified.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.
