@@ -1,10 +1,10 @@
-"""M2: SQL bench for contest mode (migration 67) on a throw-away local Postgres (pgserver; NEVER the live DB).
+"""M2: SQL bench for contest mode (migration 71) on a throw-away local Postgres (pgserver; NEVER the live DB).
 
     <agent venv>/Scripts/python supabase/tests/contest_sql_bench.py            (pgserver + psycopg are in %TEMP%/agent-venv)
     ... --quick                                                                (smaller data, for a smoke run)
 
 What it does
-  1. builds the pre-67 schema subset from 67_contest_mode_test.py (the same BASELINE: roles, auth / realtime stubs, contests,
+  1. builds the pre-71 schema subset from 71_contest_mode_test.py (the same BASELINE: roles, auth / realtime stubs, contests,
      contest_questions, contest_attempts with their live indexes and policies, contest_save_progress v1);
   2. loads 82 contests (50 questions each) and 3,000 attempts, then TIMES the migration itself: apply, apply again,
      rollback, apply (plus the same on 100,000 attempts to show how it grows);
@@ -32,10 +32,10 @@ from psycopg.types.json import Jsonb
 
 HERE = pathlib.Path(__file__).resolve().parent
 MIG = HERE.parent / "migrations"
-MAIN, ROLLBACK = "67_contest_mode.sql", "67_contest_mode_rollback.sql"
+MAIN, ROLLBACK = "71_contest_mode.sql", "71_contest_mode_rollback.sql"
 
 # the live-like baseline from the correctness test, without running that test (it runs its checks at import time)
-_src = (HERE / "67_contest_mode_test.py").read_text(encoding="utf-8")
+_src = (HERE / "71_contest_mode_test.py").read_text(encoding="utf-8")
 _v1 = _src.split('V1_BODY = """', 1)[1].split('"""', 1)[0]
 T = "11111111-1111-4111-8111-111111111111"
 BASELINE = (_src.split('return f"""', 1)[1].split('"""', 1)[0]
@@ -130,7 +130,7 @@ def load_pre(conn, n_attempts, n_all):
 
 
 def migration_timing(label, n_attempts):
-    """A fresh cluster with the pre-67 baseline and n_attempts attempts; times apply / apply again / rollback / re-apply."""
+    """A fresh cluster with the pre-71 baseline and n_attempts attempts; times apply / apply again / rollback / re-apply."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         srv = pgserver.get_server(tmp, cleanup_mode="delete")
         conn = psycopg.connect(srv.get_uri(), autocommit=True)
@@ -176,7 +176,7 @@ def main():
     rows = [migration_timing(f"{N} attempts, 82 contests", N)]
     if a.big:
         rows.append(migration_timing(f"{a.big} attempts, 82 contests", a.big))
-    print("## Migration 67 timing (ms; first apply on pre-67 data, apply again, rollback, re-apply, the unique-index build alone)\n")
+    print("## Migration 71 timing (ms; first apply on pre-71 data, apply again, rollback, re-apply, the unique-index build alone)\n")
     table(["data (contests / attempts / questions)", "rows", "apply 1st", "apply 2nd (no-op)", "rollback", "re-apply", "unique index only"], rows)
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

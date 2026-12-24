@@ -1,4 +1,4 @@
--- 67_contest_mode.sql — schema for Contest mode (2-3k students at once): per-contest switches, one active device per
+-- 71_contest_mode.sql — schema for Contest mode (2-3k students at once): per-contest switches, one active device per
 -- student, a proctor event log, an encryption key per contest, atomic counters, live-proctor realtime access.
 -- (The plan called this 66; 66 was taken on main by 66_roll_no_per_class.)
 --
@@ -17,7 +17,7 @@
 -- Everything is called by the backend with the service_role key; the browser never calls these functions.
 -- The unique index is guarded: if a student already has two in_progress attempts in one contest the script stops
 -- with a message and changes NOTHING (it never deletes rows). Fix the rows, then run it again.
--- Re-runnable. Rollback: 67_contest_mode_rollback.sql (renames the two new tables, never drops data).
+-- Re-runnable. Rollback: 71_contest_mode_rollback.sql (renames the two new tables, never drops data).
 -- After it: notify pgrst, 'reload schema';  (done at the end of this file too).
 
 begin;
@@ -32,7 +32,7 @@ begin
      group by contest_id, student_id
     having count(*) > 1) d;
   if v_n > 0 then
-    raise exception '67: % (contest, student) pair(s) have more than one in_progress attempt; the one-active-attempt unique index cannot be built. Nothing was changed. List them with: select contest_id, student_id, count(*) from public.contest_attempts where status = ''in_progress'' and student_id is not null group by 1, 2 having count(*) > 1;', v_n;
+    raise exception '71: % (contest, student) pair(s) have more than one in_progress attempt; the one-active-attempt unique index cannot be built. Nothing was changed. List them with: select contest_id, student_id, count(*) from public.contest_attempts where status = ''in_progress'' and student_id is not null group by 1, 2 having count(*) > 1;', v_n;
   end if;
 end $$;
 
@@ -175,7 +175,7 @@ grant execute on function public.contest_proctor_counts(uuid) to service_role;
 do $$
 begin
   if to_regclass('realtime.messages') is null then
-    raise notice '67: realtime.messages not found; the realtime policy was skipped';
+    raise notice '71: realtime.messages not found; the realtime policy was skipped';
     return;
   end if;
   execute 'drop policy if exists contest_proctor_teacher_receive on realtime.messages';
