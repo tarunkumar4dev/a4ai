@@ -25,7 +25,8 @@ import {
   requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPages, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
-  countedTotal,
+  countedTotal, keyConfirmStage, keyVersions, recheckForKey, uploadAnswerKey,
+  type KeyStage, type KeyVersion, type Rubric,
 } from "./copyCheckerApi";
 import { addSheetPages, createSheetPageList } from "./addSheetPages";
 import { BLOCK_REASON, blockReasons, exportSessionResults, graceOf, isChecked } from "./checkerExport";
@@ -39,6 +40,8 @@ import CheckLeaderboard from "./CheckLeaderboard";
 import StudentPicker from "./StudentPicker";
 import ParentCopiesDialog from "./ParentCopiesDialog";
 import CopyChecksPanel from "./CopyChecksPanel";
+import KeyReviewDialog from "./KeyReviewDialog";
+import { affectedOverrides, keyPin, needsKeyConfirm, shouldGate, showKeyButton, staleCopies } from "./keyReview";
 import { isTest } from "./parentCopy";
 import CheckSteps, { currentStep } from "./CheckSteps";
 import { useConfirm } from "./useConfirm";
@@ -156,6 +159,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const [newName, setNewName] = useState("");
   const [newRoll, setNewRoll] = useState("");
   const [rubricBusy, setRubricBusy] = useState(false);
+  /** Phase 3 (CHECKER_KEY_CONFIRM): rollout step for this teacher, the key's versions, and the review screen. */
+  const [keyStage, setKeyStage] = useState<KeyStage>("off");
+  const [versions, setVersions] = useState<KeyVersion[]>([]);
+  const [keyDialog, setKeyDialog] = useState<null | { mode: "gate" | "review"; ids: string[] }>(null);
+  const [recheckBusy, setRecheckBusy] = useState(false);
 
   // Phone / browser Back closes the open copy / student picker instead of leaving the check.
   useBackToClose(!!openId, () => setOpenId(null), "ck-copy");
@@ -194,6 +202,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   }, [sessionId, readJobs]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { let live = true; void keyConfirmStage().then(s => { if (live) setKeyStage(s); }); return () => { live = false; }; }, []);
+  /** the key's versions: read again whenever the session's key version changes (an edit, a new key photo) */
+  const keyVersionNo = session?.rubric?.key_pin?.version ?? 0;
+  useEffect(() => {
+    if (keyStage === "off") return;
+    let live = true;
+    void keyVersions(sessionId).then(v => { if (live) setVersions(v); });
+    return () => { live = false; };
+  }, [keyStage, sessionId, keyVersionNo]);
 
   /** Re-reads what the server may have changed: the scheme while it is not ready, and the copies being checked. */
   const sheetsRef = useRef<CheckSheet[]>([]);
@@ -279,6 +296,58 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       toast.error(humanError(e));
     }
   }, [refresh]);
+
+  /** "Check N uploaded": with a generated, undecided answer key the teacher is asked once first (2+ copies only —
+   *  a single copy is never held up). */
+  const startChecks = useCallback((ids: string[]) => {
+    if (shouldGate(keyStage, sessionRef.current, ids.length)) setKeyDialog({ mode: "gate", ids });
+    else void enqueue(ids);
+  }, [keyStage, enqueue]);
+
+  /** Copies graded with an older answer key, and the questions that changed since (teacher view only). */
+  const stale = useMemo(() => staleCopies(session, sheets, versions, keyStage), [session, sheets, versions, keyStage]);
+
+  async function recheckStale() {
+    if (!session || !stale.size) return;
+    const ids = [...stale.keys()];
+    const withOverrides = sheets.filter(s => stale.has(s.id) && affectedOverrides(s, stale.get(s.id)!).length);
+    let keepOverrides = false;
+    if (withOverrides.length) {
+      const qs = [...new Set(withOverrides.flatMap(s => affectedOverrides(s, stale.get(s.id)!).map(q => `Q${q.q_no}`)))];
+      keepOverrides = await ask({
+        title: "Keep the marks you changed?",
+        description: `You changed the marks of ${qs.join(", ")} on ${withOverrides.length} cop${withOverrides.length === 1 ? "y" : "ies"}, `
+          + "and the answer key for those questions has changed. Keep your marks, or use the new check? "
+          + "Your changes on every other question always stay.",
+        confirmLabel: "Keep my marks",
+      });
+    }
+    const keep: Record<string, string[]> = {};
+    if (keepOverrides) for (const s of withOverrides) keep[s.id] = affectedOverrides(s, stale.get(s.id)!).map(q => String(q.q_no));
+    setRecheckBusy(true);
+    try {
+      const { queued } = await recheckForKey(session.id, ids, keep);
+      toast.success(`${queued} cop${queued === 1 ? "y is" : "ies are"} being checked again with the new answer key.`);
+      const now = new Date().toISOString();
+      setSheets(prev => prev.map(s => stale.has(s.id) ? { ...s, status: "checking", updated_at: now } : s));
+      void refresh();
+    } catch (e) {
+      toast.error(humanError(e, "Could not check the copies again"));
+    } finally {
+      setRecheckBusy(false);
+    }
+  }
+
+  function keyDecided(rubric: Rubric) {
+    setSession(s => s && { ...s, rubric });
+  }
+
+  async function keyPhoto(files: File[]) {
+    if (!user) return;
+    await uploadAnswerKey(user.id, sessionId, files);
+    setSession(s => s && { ...s, rubric_status: "building", rubric_error: null });
+    await load();
+  }
 
   /** "This paper is out of N marks": saved on the scheme, which is rebuilt to add up to N. */
   const [totalFix, setTotalFix] = useState("");
@@ -671,7 +740,26 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   ];
 
   const rubricWarnings = rubricReady && (!!session.rubric!.marks_mismatch || session.rubric!.questions.some(q => q.scheme_source === "estimated"));
-  const schemeNeedsAttention = !rubricReady || rubricWarnings;
+  const keyButton = showKeyButton(keyStage, session);
+  const keyUndecided = keyButton && needsKeyConfirm(session);
+  const schemeNeedsAttention = !rubricReady || rubricWarnings || keyUndecided;
+  const pinStatus = keyPin(session.rubric).status;
+  /** "Review answer key" (rollout steps 2–4): the teacher's one-time confirm / correction of a generated key. */
+  const keyPanel = keyButton ? (
+    <div className={`mt-2.5 rounded-xl border p-3 ${keyUndecided ? "border-amber-300 bg-amber-50/70" : "border-gray-200"}`}>
+      <p className={`flex items-start gap-1.5 text-xs font-semibold leading-5 ${keyUndecided ? "text-amber-900" : "text-gray-700"}`}>
+        <KeyRound size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+        {keyUndecided ? "Answer key generated — please confirm. Every copy is marked against it."
+          : pinStatus === "skipped" ? "Checking with the generated answer key as it is."
+          : pinStatus === "edited" ? "Answer key confirmed with your changes."
+          : pinStatus === "confirmed" ? "Answer key confirmed." : "Answer key generated from the question paper."}
+      </p>
+      <button onClick={() => setKeyDialog({ mode: "review", ids: [] })}
+        className={`ck-btn ${keyUndecided ? "ck-btn-primary" : "ck-btn-secondary"} mt-2 min-h-[42px] w-full px-3 text-[13px]`}>
+        Review answer key
+      </button>
+    </div>
+  ) : null;
 
   /** One line on the marking scheme, top of the side column: a green tick once it is ready. */
   const schemeStatus = session.rubric_status === "failed" && !rubricBusy ? (
@@ -714,6 +802,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           <h3 id="ck-scheme-title" className="ck-eyebrow">Marking scheme</h3>
           <span className="ck-chip ck-chip--green">{countedTotal(session.rubric!)} marks</span>
         </div>
+        {keyPanel}
         {session.rubric!.marks_mismatch && <p className="mt-2.5 flex items-start gap-1.5 text-xs leading-5 text-amber-800"><AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" /> {session.rubric!.marks_mismatch}</p>}
         {session.source === "upload" && (!session.rubric!.stated_max_marks || session.rubric!.marks_mismatch) && (
           <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
@@ -823,6 +912,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     <div className="ck-view space-y-4 pb-40 sm:space-y-5 sm:pb-32 lg:pb-12">
       {dialog}
       {editDialog}
+      {keyDialog && session && (
+        <KeyReviewDialog session={session} mode={keyDialog.mode} pendingCount={keyDialog.ids.length}
+          onClose={() => setKeyDialog(null)} onDecided={keyDecided} onUploadKey={keyPhoto}
+          onStart={() => void enqueue(keyDialog.ids)} />
+      )}
       {/* Header: breadcrumb */}
       <div className="flex items-center gap-2.5 sm:gap-3">
         <button onClick={onBack} className="ck-icon-btn h-10 w-10" aria-label="Back to your checks"><ArrowLeft size={17} /></button>
@@ -1003,9 +1097,22 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           {/* Status + main actions (actions: desktop only — phones use the bottom bar and "⋯") */}
           <div className="order-3 space-y-3">
             <div className="px-1">{schemeStatus}</div>
+            {stale.size > 0 && (
+              <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5">
+                <p className="flex items-start gap-2 text-[13px] font-semibold leading-5 text-amber-900">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>The answer key changed after {stale.size} cop{stale.size === 1 ? "y was" : "ies were"} checked
+                    (changed: Q{[...new Set([...stale.values()].flat())].join(", Q")}). Their marks are from the old key.</span>
+                </p>
+                <button disabled={recheckBusy} onClick={() => void recheckStale()}
+                  className={`ck-btn ck-btn-primary mt-2.5 min-h-[44px] w-full px-3 text-[13px] ${recheckBusy ? "ck-btn--busy" : ""}`}>
+                  <RotateCw size={14} className={recheckBusy ? "animate-spin" : ""} aria-hidden="true" /> Re-check affected copies
+                </button>
+              </div>
+            )}
             <div className="hidden flex-col gap-2 lg:flex">
               {counts.uploaded > 0 ? (
-                <button onClick={() => enqueue(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
+                <button onClick={() => startChecks(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
                   className="ck-btn ck-btn-primary min-h-[50px] w-full px-4 text-[15px]">
                   <ScanSearch size={17} aria-hidden="true" /> Check {counts.uploaded} uploaded
                 </button>
@@ -1101,7 +1208,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             )}
             <div className="flex gap-2">
               {counts.uploaded > 0 && (
-                <button onClick={() => enqueue(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
+                <button onClick={() => startChecks(sheets.filter(s => s.status === "uploaded").map(s => s.id))}
                   className="ck-btn ck-btn-primary min-h-[52px] flex-1 whitespace-nowrap px-3 text-sm sm:min-w-[220px] sm:px-5">
                   <ScanSearch size={16} aria-hidden="true" /> Check {counts.uploaded} uploaded
                 </button>
@@ -1135,7 +1242,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
       {showParents && !blind && user && isTest(session) && (
         <ParentCopiesDialog session={session} sheets={sheets} teacherId={user.id} allowManual={canAddByName}
-          opened={openedChats.current} onClose={() => setShowParents(false)} />
+          opened={openedChats.current} onClose={() => setShowParents(false)} stale={stale} />
       )}
 
       {picking && (

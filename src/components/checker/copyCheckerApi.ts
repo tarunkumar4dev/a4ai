@@ -22,14 +22,45 @@ export type SolutionsStatus = "none" | "building" | "ready" | "failed";
  *  teacher's change, or a question given to the class. It is kept on the row but never drawn on a report. */
 export type AdviceStatus = "none" | "building" | "ready" | "failed" | "stale";
 
-export interface RubricPoint { id: string; text: string; expected: string; marks: number }
-export interface RubricQuestion {
+export interface RubricPoint {
+  id: string; text: string; expected: string; marks: number;
+  /** the point that gives marks for a numerical's final answer */
+  final_value?: string;
+}
+
+/** Phase 3 (CHECKER_KEY_CONFIRM): how far a generated answer can be trusted. Teacher-facing only. */
+export type KeyProvenance = "teacher_key" | "generated_agreed" | "generated_tiebreak" | "generated_disputed"
+  | "teacher_edited" | "generated_unverified";
+export interface KeyCheck {
+  status: "ok" | "check" | "teacher_check";
+  reasons?: string[];
+  /** the competing values: draft (the scheme's first version), a / b (two independent workings), c (tie-break) */
+  values?: Record<string, string | null>;
+  chosen?: string | null;
+  method?: string;
+  coverage?: number;
+  changed?: { from: string | null; to: string };
+  edited?: { from: string | null; to: string };
+}
+interface KeyLeafFields {
+  answer_type?: string; correct_option?: string; model_answer?: string;
+  provenance?: KeyProvenance; key_check?: KeyCheck;
+  split_basis?: "teacher_key" | "cbse_convention" | "estimate";
+}
+export interface RubricSubpart extends KeyLeafFields { sub_id: string; text: string; marks: number; points: RubricPoint[] }
+export interface RubricQuestion extends KeyLeafFields {
   q_no: string; question_text: string; marks: number; answer_type?: string;
   scheme_source?: "key" | "estimated" | "adjusted"; or_group?: string | null;
   /** mcq: the key's option letter ("b") */
   correct_option?: string;
   points: RubricPoint[];
-  subparts: { sub_id: string; text: string; marks: number; points: RubricPoint[] }[];
+  subparts: RubricSubpart[];
+}
+/** The key the class is graded against: version, and the teacher's decision on it. */
+export interface KeyPin {
+  version: number; hash: string | null;
+  status: "teacher_key" | "generated" | "confirmed" | "skipped" | "edited" | "legacy";
+  source?: string | null; confirmed_at?: string | null;
 }
 export interface Rubric {
   questions: RubricQuestion[];
@@ -40,6 +71,8 @@ export interface Rubric {
   document_type?: "test" | "assignment" | string;
   /** the paper's total as the teacher typed it; the scheme is built to add up to it */
   teacher_total?: number;
+  key_pin?: KeyPin;
+  answers_from?: "saved_test";
 }
 
 /** Saves the paper's real total on the scheme; a rebuild (requestRubric force) then makes the marks add up to it. */
@@ -210,6 +243,51 @@ export const confirmSheetName = (sheetId: string) =>
 export const applyLeniency = (sessionId: string, subId: string, undo = false) =>
   post(`/sessions/${sessionId}/leniency`, { sub_id: subId, undo }) as
     Promise<{ copies_changed: number; were_approved: number; undone: boolean }>;
+
+// ── The answer key (Phase 3, CHECKER_KEY_CONFIRM; migration 67) ──
+/** off: nothing new. generator: keys are checked and versioned, no new screen. button: "Review answer key" in the
+ *  check. gate: also asked once before 2+ copies are checked with a generated key. Read from the server (one row,
+ *  changed without a deploy); any error, or migration 67 not applied, is "off". */
+export type KeyStage = "off" | "generator" | "button" | "gate";
+export async function keyConfirmStage(): Promise<KeyStage> {
+  const { data, error } = await supabase.rpc("checker_key_confirm_stage");
+  if (error) return "off";
+  return (["off", "generator", "button", "gate"] as const).includes(data as KeyStage) ? data as KeyStage : "off";
+}
+
+export interface KeyVersion {
+  version: number; status: KeyPin["status"]; source: string; changed_questions: string[];
+  created_at: string; confirmed_at: string | null;
+}
+/** Every answer-key version of this check (owner-only). [] when it cannot be read. */
+export async function keyVersions(sessionId: string): Promise<KeyVersion[]> {
+  const { data, error } = await supabase.from("check_key_versions")
+    .select("version,status,source,changed_questions,created_at,confirmed_at")
+    .eq("session_id", sessionId).order("version");
+  return error ? [] : (data as KeyVersion[]);
+}
+
+export interface KeyEdit { id: string; final_value?: string; final_index?: number; option?: string; points?: { id: string; marks: number }[] }
+/** Confirm the generated key, start with it as it is (still pinned for the whole class), or correct it. */
+export const saveAnswerKey = (sessionId: string, action: "confirm" | "skip" | "edit", baseVersion: number, edits: KeyEdit[] = []) =>
+  post(`/sessions/${sessionId}/key`, { action, base_version: baseVersion, edits }) as
+    Promise<{ full_rubric: Rubric; key_pin: KeyPin; changed_questions: string[] }>;
+
+/** "Upload answer key photo instead": the teacher's key goes in the check's folder and the scheme is built again
+ *  from it by the usual key path (a new key version, provenance teacher_key). Copies sent meanwhile wait for it. */
+export async function uploadAnswerKey(userId: string, sessionId: string, files: File[]): Promise<void> {
+  const results = await uploadPages(userId, sessionId, files.map(file => ({ file, folder: "key" })));
+  const failed = results.find(r => !r.ok);
+  if (failed && !failed.ok) throw failed.error;
+  const paths = results.map(r => (r.ok ? r.path : "")).filter(Boolean);
+  const { error } = await supabase.from("check_sessions").update({ key_paths: paths }).eq("id", sessionId);
+  if (error) throw new Error(humanError(error));
+  await requestRubric(sessionId, true);
+}
+
+/** Check again the copies graded with an older key. keep: per copy, the changed questions whose override stays. */
+export const recheckForKey = (sessionId: string, sheetIds: string[], keep: Record<string, string[]>) =>
+  post(`/sessions/${sessionId}/key/recheck`, { sheet_ids: sheetIds, keep }) as Promise<{ queued: number }>;
 
 /** Old direct calls: the browser waits for the result. Used only while the server has no migration 46. */
 const buildRubric = (sessionId: string, force = false) =>
