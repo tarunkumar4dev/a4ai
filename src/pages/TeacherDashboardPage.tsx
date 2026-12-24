@@ -16,6 +16,7 @@ import { isAssignmentDocument } from "@/lib/documentContract";
 import { effectiveHomeRoute, PROCTOR_UI_ENABLED, feesEnabledFor } from "@/config/features";
 import { getTeacherSidebarNavItems } from "@/lib/teacherNav";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
+import AddEmailPrompt from "@/components/auth/AddEmailPrompt";
 
 // Each tab is its own chunk: opening the dashboard downloads only what the
 // first screen needs; a tab's code is fetched the first time it is opened.
@@ -958,6 +959,9 @@ export default function TeacherDashboardPage() {
         {/* ===== MAIN CONTENT ===== */}
         <main className="flex-1 h-full overflow-y-auto relative z-10 scroll-smooth pb-24 sm:pb-32">
           <div className="p-4 sm:p-6 lg:p-10 max-w-[1400px] mx-auto relative">
+
+            {/* WhatsApp-only sign-in: ask for an email (LOGIN_EMAIL_FALLBACK) */}
+            <AddEmailPrompt />
 
             {/* HEADER */}
             <header

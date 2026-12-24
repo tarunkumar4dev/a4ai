@@ -19,6 +19,10 @@ import { fetchOtpQuota, formatResetIn, type OtpQuota } from "@/lib/otpQuota";
 import { RiskEngine } from "@/lib/security/riskEngine";
 import { WAF } from "@/lib/security/waf";
 import { SmartCaptcha } from "@/components/security/SmartCaptcha";
+import {
+  classifyWhatsAppFailure, emailOffer, emailOnFileForPhone, loadEmailFallbackFlag, requestEmailCode, verifyEmailCode,
+  withTimeout, friendlyEmailOtpError, WHATSAPP_SEND_TIMEOUT_MS, type EmailOffer,
+} from "@/lib/loginFallback";
 
 // Format 10-digit Indian number to +91XXXXXXXXXX (shared normaliser; sendOtp validates first)
 const formatPhoneForIndia = (phone: string): string => normalizeIndianPhone(phone) || phone.trim();
@@ -41,7 +45,9 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const [remember, setRemember] = useState(true);
-  const [loginMethod, setLoginMethod] = useState<"email" | "phone">("email"); // Google + email first; mobile OTP only for older phone accounts
+  // Google + email first; mobile OTP only for older phone accounts. "emailCode" = a sign-in code by email
+  // (LOGIN_EMAIL_FALLBACK): the way in when WhatsApp can't deliver the OTP.
+  const [loginMethod, setLoginMethod] = useState<"email" | "phone" | "emailCode">("email");
   const [formValues, setFormValues] = useState({ email: "", password: "", phone: "" });
   const [otp, setOtp] = useState<string[]>(emptyOtp);
   const [otpSent, setOtpSent] = useState(false);
@@ -60,11 +66,28 @@ export default function LoginPage() {
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [lockoutSec, setLockoutSec] = useState(0);
 
+  // LOGIN_EMAIL_FALLBACK (migration 69): the switch, whether the typed number's account has an email, and what
+  // to say after a failed WhatsApp send.
+  const [emailFallback, setEmailFallback] = useState(false);
+  const [emailOnFile, setEmailOnFile] = useState<boolean | null>(null);
+  const [waFailure, setWaFailure] = useState<EmailOffer | null>(null);
+
   // Phones start on WhatsApp. Once only — a resize listener flipped Email back to WhatsApp
   // whenever the Android keyboard opened (that's a resize).
   useEffect(() => {
     const mobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
     if (mobileUA || window.innerWidth < 768) setLoginMethod("phone");
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    void loadEmailFallbackFlag(supabase).then(on => {
+      if (!live) return;
+      setEmailFallback(on);
+      // LoginModal's "Sign in with email instead" lands here with ?method=email-code
+      if (on && new URLSearchParams(window.location.search).get("method") === "email-code") setLoginMethod("emailCode");
+    });
+    return () => { live = false; };
   }, []);
 
   // Redirect if already logged in
@@ -100,7 +123,7 @@ export default function LoginPage() {
 
   // Check lockout and OTP cooldown when user inputs change
   useEffect(() => {
-    const identifier = loginMethod === "email" ? formValues.email.trim() : formValues.phone.trim();
+    const identifier = loginMethod === "phone" ? formValues.phone.trim() : formValues.email.trim();
     if (identifier) {
       const status = RiskEngine.getLockoutStatus(identifier);
       if (status.isLocked) {
@@ -112,6 +135,13 @@ export default function LoginPage() {
     }
     if (loginMethod === "phone" && formValues.phone) {
       const remainingCooldown = RateLimiter.getOtpCooldownSeconds(formValues.phone);
+      if (remainingCooldown > 0) {
+        setTimer(remainingCooldown);
+        setOtpSent(true);
+      }
+    }
+    if (loginMethod === "emailCode" && formValues.email) {
+      const remainingCooldown = RateLimiter.getEmailOtpCooldownSeconds(formValues.email);
       if (remainingCooldown > 0) {
         setTimer(remainingCooldown);
         setOtpSent(true);
@@ -140,6 +170,18 @@ export default function LoginPage() {
     return () => clearTimeout(t);
   }, [loginMethod, phoneDigits, refreshQuota]);
 
+  // Does this number's account have an email? Decides whether "Get code on email instead" is shown.
+  useEffect(() => {
+    setEmailOnFile(null);
+    setWaFailure(null);
+    if (!emailFallback || loginMethod !== "phone" || phoneDigits.length !== 10) return;
+    let live = true;
+    const t = setTimeout(() => {
+      void emailOnFileForPhone(supabase, phoneDigits).then(v => { if (live) setEmailOnFile(v); });
+    }, 350);
+    return () => { live = false; clearTimeout(t); };
+  }, [emailFallback, loginMethod, phoneDigits]);
+
   const resetOtp = () => {
     setOtp(emptyOtp());
     setOtpSent(false);
@@ -147,11 +189,12 @@ export default function LoginPage() {
     autoSubmittedFor.current = "";
   };
 
-  const switchMethod = (method: "email" | "phone") => {
+  const switchMethod = (method: "email" | "phone" | "emailCode") => {
     if (method === loginMethod) return;
     setLoginMethod(method);
     resetOtp();
     setFormError("");
+    setWaFailure(null);
   };
 
   const onChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -215,13 +258,17 @@ export default function LoginPage() {
 
     setIsLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithOtp({
+      const send = supabase.auth.signInWithOtp({
         phone: formatPhoneForIndia(phoneRaw),
         // Login only — an unknown number must not silently become a new (role-less) account.
         // Supabase answers "Signups not allowed for otp" → friendlyOtpError says "Sign up first".
         options: { shouldCreateUser: false },
       });
+      // With the email fallback on, a send that hangs (dead network, Meta down) fails after 15 s so the email
+      // option can be offered; without it the page waits as before.
+      const { error } = emailFallback ? await withTimeout(send, WHATSAPP_SEND_TIMEOUT_MS) : await send;
       if (error) throw error;
+      setWaFailure(null);
 
       // Record successful OTP dispatch in rate limiter
       RateLimiter.recordOtpSent(phoneRaw);
@@ -239,7 +286,53 @@ export default function LoginPage() {
       // Server cooldown ("…after 45 seconds") → show it on the Resend countdown.
       const wait = Number(err.message?.match(/(\d+) seconds?\b/i)?.[1]);
       if (wait > 0 && wait <= 600) setTimer(wait);
+      // WhatsApp could not deliver: offer the email code right away (when the account has, or may have, an email)
+      const offer = emailOffer(classifyWhatsAppFailure(err.message), emailOnFile, emailFallback);
+      setWaFailure(offer === "none" ? null : offer);
       toast({ title: "Could not send OTP", description: friendlyOtpError(err.message), variant: "destructive" });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  /** "Send code to email": the same front-door checks as the WhatsApp send, then requestEmailCode (server limit +
+   *  Supabase email OTP). */
+  const sendEmailCode = async () => {
+    const email = formValues.email.trim();
+    if (!email) {
+      toast({ title: "Error", description: "Enter your email", variant: "destructive" });
+      return;
+    }
+    const wafCheck = WAF.inspectPayload({ email, honeypot });
+    if (!wafCheck.isSafe) {
+      toast({ title: "Something in the form isn't allowed", description: "Remove unusual characters and try again.", variant: "destructive" });
+      return;
+    }
+    const lockoutStatus = RiskEngine.getLockoutStatus(email);
+    if (lockoutStatus.isLocked) {
+      setLockoutSec(lockoutStatus.remainingSec);
+      toast({ title: "Too many tries", description: `Please try again in ${RiskEngine.formatTime(lockoutStatus.remainingSec)}.`, variant: "destructive" });
+      return;
+    }
+    if (requiresCaptcha && !captchaToken) {
+      toast({ title: "One quick check", description: "Complete the check below, then continue.", variant: "destructive" });
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const res = await requestEmailCode(supabase, email, authRedirectUrl());
+      if (!res.ok) {
+        RiskEngine.recordFailure(email);
+        if (res.retryAfterSec && res.retryAfterSec <= 600) setTimer(res.retryAfterSec);
+        toast({ title: "Could not send the code", description: res.message, variant: "destructive" });
+        return;
+      }
+      setOtp(emptyOtp());
+      autoSubmittedFor.current = "";
+      setOtpSent(true);
+      setTimer(OTP_RESEND_AFTER_SEC);
+      setFormError("");
+      toast({ title: "Code sent", description: "Check your email (and spam) for a 6-digit code. You can also tap the link in it." });
     } finally {
       setIsLoading(false);
     }
@@ -301,8 +394,12 @@ export default function LoginPage() {
       await sendOtp();
       return;
     }
+    if (loginMethod === "emailCode" && !otpSent) {
+      await sendEmailCode();
+      return;
+    }
 
-    const identifier = loginMethod === "email" ? formValues.email.trim() : formValues.phone.trim();
+    const identifier = loginMethod === "phone" ? formValues.phone.trim() : formValues.email.trim();
     if (!identifier) {
       toast({ title: "Error", description: `Please enter your ${loginMethod}`, variant: "destructive" });
       return;
@@ -404,11 +501,13 @@ export default function LoginPage() {
           setIsLoading(false);
           return;
         }
-        const { data, error } = await supabase.auth.verifyOtp({
-          phone: formatPhoneForIndia(formValues.phone),
-          token: otpToken,
-          type: "sms",
-        });
+        const { data, error } = loginMethod === "emailCode"
+          ? await verifyEmailCode(supabase, formValues.email, otpToken)
+          : await supabase.auth.verifyOtp({
+            phone: formatPhoneForIndia(formValues.phone),
+            token: otpToken,
+            type: "sms",
+          });
         if (error) throw error;
 
         // Reset risk and rate limits on success
@@ -419,6 +518,7 @@ export default function LoginPage() {
     } catch (error: unknown) {
       const err = error as Error;
       if (loginMethod === "phone") err.message = friendlyOtpError(err.message);
+      if (loginMethod === "emailCode") err.message = friendlyEmailOtpError(err.message);
       setFormError(wrongPassword ? "Wrong email or password. Try again." : err.message);
       if (wrongPassword) setShakeSignal((n) => n + 1);
 
@@ -504,8 +604,8 @@ export default function LoginPage() {
                 variant="outline"
                 onClick={() => switchMethod("email")}
                 disabled={isLoading}
-                aria-pressed={loginMethod === "email"}
-                className={`${METHOD_BTN} ${loginMethod === "email" ? "border-[#111111] bg-[#F7F8FA] ring-1 ring-[#111111]" : "border-[#E5E7EB] hover:bg-[#F7F8FA]"}`}
+                aria-pressed={loginMethod === "email" || loginMethod === "emailCode"}
+                className={`${METHOD_BTN} ${loginMethod === "email" || loginMethod === "emailCode" ? "border-[#111111] bg-[#F7F8FA] ring-1 ring-[#111111]" : "border-[#E5E7EB] hover:bg-[#F7F8FA]"}`}
               >
                 <Mail className="w-5 h-5 shrink-0 text-[#374151]" />
                 Email
@@ -555,6 +655,63 @@ export default function LoginPage() {
                       </button>
                     </div>
                   </div>
+                  {emailFallback && (
+                    <button type="button" onClick={() => switchMethod("emailCode")}
+                      className="ml-1 text-[12px] font-bold text-slate-600 underline underline-offset-2 hover:text-slate-900">
+                      Email me a sign-in code instead
+                    </button>
+                  )}
+                </div>
+              ) : loginMethod === "emailCode" ? (
+                /* ── Sign-in code by email (LOGIN_EMAIL_FALLBACK) ── */
+                <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
+                  <div className="space-y-1">
+                    <Label htmlFor="login-code-email" className="text-[12px] font-semibold text-[#374151] ml-1">Email on your a4ai account</Label>
+                    <Input id="login-code-email" type="email" name="email" autoComplete="username" inputMode="email"
+                      value={formValues.email}
+                      onChange={(e) => { if (otpSent) resetOtp(); onChange(e); }}
+                      aria-invalid={Boolean(formError) || undefined} aria-describedby="login-error"
+                      className="h-12 rounded-xl bg-white border-[#E5E7EB] text-[#1B1B1B] focus-visible:ring-[#F95D6A]" placeholder="name@company.com" />
+                    <p className="text-[11px] text-slate-500 mt-1 ml-1 flex items-center gap-1">
+                      <Mail className="w-3 h-3" />
+                      {otpSent ? "Code sent. Check your inbox and spam. Edit the email to send to another one."
+                        : "We'll email you a 6-digit sign-in code."}
+                    </p>
+                  </div>
+                  {otpSent && (
+                    <div className="space-y-3 pt-1">
+                      <Label className="text-[12px] font-semibold text-[#374151] ml-1">Enter the 6-digit code</Label>
+                      <OtpBoxes
+                        value={otp}
+                        autoFocus
+                        invalid={Boolean(formError)}
+                        disabled={isLoading}
+                        onChange={(next) => {
+                          setOtp(next);
+                          if (formError) setFormError("");
+                          const code = next.join("");
+                          if (code.length === 6 && autoSubmittedFor.current !== code) {
+                            autoSubmittedFor.current = code;
+                            submitLogin(code);
+                          }
+                        }}
+                      />
+                      <div className="text-center text-[13px] text-slate-600 min-h-[1.5rem]" aria-live="polite">
+                        {timer > 0 ? (
+                          <span>Resend code in <span className="font-bold tabular-nums text-[#111111]">{Math.floor(timer / 60)}:{String(timer % 60).padStart(2, "0")}</span></span>
+                        ) : (
+                          <span>Didn&apos;t get it?{" "}
+                            <button type="button" onClick={sendEmailCode} disabled={isLoading || lockoutSec > 0}
+                              className="font-bold text-[#111111] underline underline-offset-2 disabled:opacity-50">Resend code</button>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  <button type="button" onClick={() => switchMethod("phone")}
+                    className="ml-1 text-[12px] font-bold text-[#128C4A] underline underline-offset-2 hover:text-[#0B6B37]">
+                    Use WhatsApp instead
+                  </button>
                 </div>
               ) : (
                 /* ── WhatsApp OTP Form (one send button: the big one below) ── */
@@ -589,7 +746,30 @@ export default function LoginPage() {
                         ? `OTP will be sent on WhatsApp · ${otpLeftLabel}`
                         : "OTP will be sent on WhatsApp"}
                     </p>
+                    {emailFallback && !waFailure && phoneDigits.length === 10 && emailOnFile !== false && (
+                      <button type="button" onClick={() => switchMethod("emailCode")}
+                        className="ml-1 mt-1 text-[12px] font-bold text-slate-600 underline underline-offset-2 hover:text-slate-900">
+                        Get code on email instead
+                      </button>
+                    )}
                   </div>
+
+                  {waFailure === "offer" && (
+                    <div role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-[13px] text-amber-900">
+                      <p className="font-semibold">WhatsApp couldn&apos;t send the code.</p>
+                      <p className="mt-0.5">Get a sign-in code on the email of your account instead.</p>
+                      <Button type="button" onClick={() => switchMethod("emailCode")}
+                        className="mt-2.5 h-11 w-full rounded-xl bg-[#111111] font-bold text-white hover:bg-[#222222]">
+                        <Mail className="w-4 h-4 mr-2" /> Get code on email instead
+                      </Button>
+                    </div>
+                  )}
+                  {waFailure === "no_email" && (
+                    <div role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-[13px] text-amber-900">
+                      <p className="font-semibold">WhatsApp couldn&apos;t send the code.</p>
+                      <p className="mt-0.5">This account has no email to send a code to. Sign in with Google or your email and password, or try again later. After you sign in, add an email so this can&apos;t lock you out.</p>
+                    </div>
+                  )}
 
                   {otpSent && (
                     <div className="space-y-3 pt-1">
@@ -694,7 +874,7 @@ export default function LoginPage() {
                 } ${lockoutSec > 0 || (requiresCaptcha && !captchaToken) ? "opacity-60 cursor-not-allowed" : ""}`}
               >
                 {isLoading
-                  ? loginMethod === "phone" && !otpSent ? "Sending..." : "Verifying..."
+                  ? (loginMethod === "phone" || loginMethod === "emailCode") && !otpSent ? "Sending..." : "Verifying..."
                   : lockoutSec > 0
                   ? `Locked (${RiskEngine.formatTime(lockoutSec)})`
                   : requiresCaptcha && !captchaToken
@@ -703,6 +883,10 @@ export default function LoginPage() {
                   ? "Send OTP on WhatsApp"
                   : loginMethod === "phone" && otpSent
                   ? "Verify OTP"
+                  : loginMethod === "emailCode" && !otpSent
+                  ? "Send code to email"
+                  : loginMethod === "emailCode"
+                  ? "Verify code"
                   : "Sign In"}
               </Button>
 

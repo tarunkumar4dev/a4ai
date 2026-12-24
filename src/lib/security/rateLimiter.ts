@@ -133,25 +133,28 @@ export class RateLimiter {
   // 2. Max OTP_MAX_PER_DAY requests per rolling 24 hours per number
   // ───────────────────────────────────────────────────────────────────────────
 
-  /** Sends for this number in the last 24 h (oldest first). */
-  private static otpSendsToday(phone: string): number[] {
-    const cleanPhone = phone.replace(/\D/g, "");
-    if (!cleanPhone) return [];
+  /** Sends for this limiter key in the last 24 h (oldest first). */
+  private static sendsFor(key: string): number[] {
     const now = Date.now();
-    return getStoredRecord(`otp_${cleanPhone}`).timestamps.filter((t) => now - t < ONE_DAY_MS);
+    return getStoredRecord(key).timestamps.filter((t) => now - t < ONE_DAY_MS);
   }
 
-  static checkOtpLimit(phone: string): {
-    allowed: boolean;
-    reason?: string;
-    retryAfterSec: number;
-    remainingToday: number;
-  } {
-    if (!phone.replace(/\D/g, "")) {
-      return { allowed: false, reason: "Invalid phone number", retryAfterSec: 0, remainingToday: 0 };
-    }
+  private static phoneKey(phone: string): string | null {
+    const cleanPhone = phone.replace(/\D/g, "");
+    return cleanPhone ? `otp_${cleanPhone}` : null;
+  }
 
-    const sends = RateLimiter.otpSendsToday(phone);
+  /** Email login codes (LOGIN_EMAIL_FALLBACK): the same numbers as WhatsApp, counted per address. */
+  private static emailKey(email: string): string | null {
+    const e = email.trim().toLowerCase();
+    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) ? `otp_email_${e}` : null;
+  }
+
+  private static checkCodeLimit(key: string | null, what: string, other: string, unit = "codes"): {
+    allowed: boolean; reason?: string; retryAfterSec: number; remainingToday: number;
+  } {
+    if (!key) return { allowed: false, reason: `Invalid ${what}`, retryAfterSec: 0, remainingToday: 0 };
+    const sends = RateLimiter.sendsFor(key);
     const now = Date.now();
     const remainingToday = Math.max(0, OTP_MAX_PER_DAY - sends.length);
 
@@ -159,14 +162,14 @@ export class RateLimiter {
     if (sends.length >= OTP_MAX_PER_DAY) {
       return {
         allowed: false,
-        reason: `You can get at most ${OTP_MAX_PER_DAY} OTPs in 24 hours on this number. Try again later or sign in with Google or Email.`,
+        reason: `You can get at most ${OTP_MAX_PER_DAY} ${unit} in 24 hours on this ${what}. Try again later or ${other}.`,
         retryAfterSec: Math.ceil((sends[0] + ONE_DAY_MS - now) / 1000),
         remainingToday: 0,
       };
     }
 
     // 2. Cooldown between sends
-    const cooldown = RateLimiter.getOtpCooldownSeconds(phone);
+    const cooldown = RateLimiter.cooldownFor(key);
     if (cooldown > 0) {
       return {
         allowed: false,
@@ -179,18 +182,8 @@ export class RateLimiter {
     return { allowed: true, retryAfterSec: 0, remainingToday };
   }
 
-  /** OTPs this number can still get in the current 24 h window. */
-  static getOtpRemainingToday(phone: string): number {
-    return Math.max(0, OTP_MAX_PER_DAY - RateLimiter.otpSendsToday(phone).length);
-  }
-
-  /**
-   * Records an OTP send event and updates cooldowns
-   */
-  static recordOtpSent(phone: string): void {
-    const cleanPhone = phone.replace(/\D/g, "");
-    if (!cleanPhone) return;
-    const key = `otp_${cleanPhone}`;
+  private static recordFor(key: string | null): void {
+    if (!key) return;
     const record = getStoredRecord(key);
     const now = Date.now();
     record.timestamps = [...record.timestamps.filter((t) => now - t < ONE_DAY_MS), now];
@@ -198,14 +191,61 @@ export class RateLimiter {
     saveStoredRecord(key, record);
   }
 
+  private static cooldownFor(key: string | null): number {
+    if (!key) return 0;
+    const lastSent = RateLimiter.sendsFor(key).pop();
+    if (!lastSent) return 0;
+    const diff = Date.now() - lastSent;
+    return diff < OTP_RESEND_AFTER_SEC * 1000 ? Math.ceil((OTP_RESEND_AFTER_SEC * 1000 - diff) / 1000) : 0;
+  }
+
+  static checkOtpLimit(phone: string): {
+    allowed: boolean;
+    reason?: string;
+    retryAfterSec: number;
+    remainingToday: number;
+  } {
+    const r = RateLimiter.checkCodeLimit(RateLimiter.phoneKey(phone), "number", "sign in with Google or Email", "OTPs");
+    if (!r.allowed && r.reason === "Invalid number") return { ...r, reason: "Invalid phone number" };
+    return r;
+  }
+
+  /** OTPs this number can still get in the current 24 h window. */
+  static getOtpRemainingToday(phone: string): number {
+    const key = RateLimiter.phoneKey(phone);
+    return key ? Math.max(0, OTP_MAX_PER_DAY - RateLimiter.sendsFor(key).length) : OTP_MAX_PER_DAY;
+  }
+
+  /**
+   * Records an OTP send event and updates cooldowns
+   */
+  static recordOtpSent(phone: string): void {
+    RateLimiter.recordFor(RateLimiter.phoneKey(phone));
+  }
+
   /**
    * Returns remaining cooldown in seconds (or 0 if ready)
    */
   static getOtpCooldownSeconds(phone: string): number {
-    const lastSent = RateLimiter.otpSendsToday(phone).pop();
-    if (!lastSent) return 0;
-    const diff = Date.now() - lastSent;
-    return diff < OTP_RESEND_AFTER_SEC * 1000 ? Math.ceil((OTP_RESEND_AFTER_SEC * 1000 - diff) / 1000) : 0;
+    return RateLimiter.cooldownFor(RateLimiter.phoneKey(phone));
+  }
+
+  /** Email sign-in codes: same quota and cooldown as the WhatsApp OTP, per address. */
+  static checkEmailOtpLimit(email: string) {
+    return RateLimiter.checkCodeLimit(RateLimiter.emailKey(email), "email", "sign in with Google or your password");
+  }
+
+  static recordEmailOtpSent(email: string): void {
+    RateLimiter.recordFor(RateLimiter.emailKey(email));
+  }
+
+  static getEmailOtpCooldownSeconds(email: string): number {
+    return RateLimiter.cooldownFor(RateLimiter.emailKey(email));
+  }
+
+  static getEmailOtpRemainingToday(email: string): number {
+    const key = RateLimiter.emailKey(email);
+    return key ? Math.max(0, OTP_MAX_PER_DAY - RateLimiter.sendsFor(key).length) : OTP_MAX_PER_DAY;
   }
 }
 

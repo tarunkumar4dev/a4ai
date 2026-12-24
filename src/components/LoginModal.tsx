@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { X, Phone, Download, Share2, Save } from "lucide-react";
 import { normalizeIndianPhone, INVALID_PHONE_MESSAGE, OTP_SENT_MESSAGE, friendlyOtpError, rememberRedirectAfterLogin } from "@/lib/authHelpers";
 import OtpHelp from "@/components/auth/OtpHelp";
+import { classifyWhatsAppFailure, emailOffer, loadEmailFallbackFlag } from "@/lib/loginFallback";
 
 // Shared normaliser (same as Login/Signup pages); handleSendOTP validates first
 const formatPhoneForIndia = (phone: string): string => normalizeIndianPhone(phone) || phone.trim();
@@ -28,6 +29,16 @@ export default function LoginModal({ isOpen, onClose, action = "download", onLog
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  // LOGIN_EMAIL_FALLBACK: when WhatsApp can't send, point to the sign-in page's email code (the page comes back here)
+  const [emailFallback, setEmailFallback] = useState(false);
+  const [offerEmail, setOfferEmail] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let live = true;
+    void loadEmailFallbackFlag(supabase).then(on => { if (live) setEmailFallback(on); });
+    return () => { live = false; };
+  }, [isOpen]);
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval>;
@@ -68,6 +79,7 @@ export default function LoginModal({ isOpen, onClose, action = "download", onLog
         phone: formatPhoneForIndia(phone),
       });
       if (otpError) throw otpError;
+      setOfferEmail(false);
       setOtp(["", "", "", "", "", ""]); // a resend invalidates the previous code
       setOtpSent(true);
       setOtpSentAt(Date.now());
@@ -75,6 +87,8 @@ export default function LoginModal({ isOpen, onClose, action = "download", onLog
       setSuccess(OTP_SENT_MESSAGE);
     } catch (err: any) {
       setError(friendlyOtpError(err.message));
+      // the modal has no email box: the sign-in page does, and sends the teacher back here afterwards
+      setOfferEmail(emailOffer(classifyWhatsAppFailure(err.message), null, emailFallback) === "offer");
     } finally {
       setIsLoading(false);
     }
@@ -193,6 +207,12 @@ export default function LoginModal({ isOpen, onClose, action = "download", onLog
           {error && (
             <div className="bg-red-50 text-red-600 text-sm font-semibold px-4 py-3 rounded-2xl border border-red-100">
               {error}
+              {offerEmail && (
+                <a href="/login?method=email-code" onClick={() => rememberRedirectAfterLogin()}
+                  className="mt-2 block font-bold text-gray-900 underline underline-offset-2">
+                  Get a sign-in code on email instead
+                </a>
+              )}
             </div>
           )}
           {success && (
