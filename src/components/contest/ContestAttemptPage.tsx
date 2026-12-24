@@ -24,15 +24,18 @@ import {
 } from "lucide-react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import { contestApi, ContestApiError, type LeaderboardResponse, type SubmitResponse } from "@/lib/contestApi";
+import { contestApi, ContestApiError, isSessionReplaced, type LeaderboardResponse, type SubmitResponse } from "@/lib/contestApi";
+import { applyOrder } from "@/lib/contestOrder";
+import { installLockdown } from "@/lib/contestLockdown";
+import { createProctorReporter, type ProctorEvent, type ProctorReporter } from "@/lib/contestProctorEvents";
 import ContestResultCard from "@/components/contest/results/ContestResultCard";
 import { badgesFor, leaderboardHref, rankRows } from "@/lib/leaderboard";
 import { setContestActive } from "@/lib/contestGuard";
 import { CONTEST_FONT_STACK, CONTEST_NAVY, useContestFont } from "@/lib/contestFont";
 import { supabase } from "@/lib/supabaseClient";
 import {
-  answersFor, clearLocal, clientDeadline, createAwayTracker, createProgressSync, loadLocal, mergeProgress, saveLocal,
-  secondsLeft, submitWithRetry, type AttemptProgress, type SyncState, type WarningEntry, type WarningType,
+  answersFor, clearLocal, clientDeadline, createAwayTracker, createProgressSync, deadlineSubmitDelayMs, loadLocal, mergeProgress,
+  saveLocal, secondsLeft, submitWithRetry, syncTiming, type AttemptProgress, type SyncState, type WarningEntry, type WarningType,
 } from "@/lib/contestProgress";
 
 // ==================== MATH TEXT (LaTeX renderer) ====================
@@ -91,7 +94,8 @@ interface ContestQuestion {
   id: string;
   questionNumber: number;
   questionText: string;
-  options: { label: string; text: string }[];   // A, B, C, D
+  /** label = the original option label (what the server grades); letter = what this student sees (A, B, C...) */
+  options: { label: string; text: string; letter?: string }[];
   marks: number;
   difficulty: "Easy" | "Medium" | "Hard";
   type: "MCQ" | "Short" | "Long";
@@ -135,6 +139,15 @@ interface ContestConfig {
   retryOf?: string | null;
   /** answer_mode teacher_release: no score / answers until the teacher publishes */
   resultsByTeacher?: boolean;
+  // ── contest mode (all optional: off for ordinary contests) ──
+  contestMode?: boolean;
+  /** camera face check (alerts only); needs the camera */
+  faceCheck?: boolean;
+  /** this device's session; sent with progress, submit and proctor events */
+  sessionToken?: string | null;
+  saveEveryS?: number | null;
+  questionOrder?: string[] | null;
+  optionOrder?: Record<string, string[]> | null;
 }
 
 interface StudentAnswer {
@@ -433,7 +446,7 @@ const QuestionCard = ({
 
       {/* question text: 17px phone / 18px desktop × text size, 1.6, 500, #111 */}
       <div className="[--q-base:17px] md:[--q-base:18px]">
-        <p style={{ fontSize: `calc(var(--q-base) * ${scale})`, lineHeight: 1.6, fontWeight: 500, color: "#111" }}>
+        <p className="select-none" style={{ fontSize: `calc(var(--q-base) * ${scale})`, lineHeight: 1.6, fontWeight: 500, color: "#111" }}>
           <MathText text={question.questionText} />
         </p>
       </div>
@@ -455,7 +468,7 @@ const QuestionCard = ({
                 <span className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${isSelected ? "border-[#1F3A68]" : "border-gray-500"}`} aria-hidden>
                   {isSelected && <span className="w-2.5 h-2.5 rounded-full" style={{ background: NAVY }} />}
                 </span>
-                <span className="font-bold text-gray-900 w-5 shrink-0">{optionLetters[idx]}</span>
+                <span className="font-bold text-gray-900 w-5 shrink-0">{opt.letter ?? optionLetters[idx]}</span>
                 <span className="flex-1" style={{ fontSize: `${16 * scale}px`, lineHeight: 1.5, color: "#111" }}>
                   <MathText text={opt.text} />
                 </span>
@@ -530,7 +543,14 @@ export const ContestAttemptPage = ({
 }: {
   config: ContestConfig;
 }) => {
-  const { questions } = config;
+  // this student's order (contest mode); the order of an ordinary contest is kept. Option.label stays the original
+  // label (the answer we send), option.letter is only what is shown.
+  const questions = useMemo(
+    () => applyOrder(config.questions, config.questionOrder, config.optionOrder),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const contestMode = !!config.contestMode;
 
   const maxWarnings = config.maxWarnings > 0 ? config.maxWarnings : MAX_WARNINGS;
   const durationSec = config.durationMinutes * 60;
@@ -567,6 +587,10 @@ export const ContestAttemptPage = ({
   const [showMobileNav, setShowMobileNav] = useState(false);
   const [submitResult, setSubmitResult] = useState<any>(null);
   const [showAnswersView, setShowAnswersView] = useState(false);
+  /** contest mode: another device took this attempt over (409 SESSION_REPLACED) */
+  const [replaced, setReplaced] = useState(false);
+  /** contest mode: the deadline passed, the auto-submit is waiting out its 0-20 s random delay */
+  const [timeUp, setTimeUp] = useState(false);
   const questionTimerRef = useRef<number>(0);
   const isSubmitting = submitPhase === "submitting";
 
@@ -589,6 +613,12 @@ export const ContestAttemptPage = ({
     setTimeout(() => { unloadingRef.current = false; }, 3000);   // the student cancelled "Leave page?"
   };
   const progressUnsupported = useRef(false);   // old backend: no PUT progress → local copy only
+  const reporterRef = useRef<ProctorReporter | null>(null);   // contest mode: proctor events → /events
+  const replacedRef = useRef(false);
+  const timeUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** one proctor event (warning or alert) to the server; no-op outside contest mode */
+  const proctor = (type: ProctorEvent["type"], detail?: ProctorEvent["detail"]) =>
+    reporterRef.current?.report({ type, at: Date.now(), ...(detail !== undefined ? { detail } : {}) });
 
   const currentQuestion = questions[currentIndex];
   const currentAnswer = answers[currentIndex];
@@ -609,6 +639,8 @@ export const ContestAttemptPage = ({
     if (submittedRef.current) return;
     submittedRef.current = true;
     syncRef.current?.stop();
+    reporterRef.current?.stop();
+    if (timeUpTimerRef.current) clearTimeout(timeUpTimerRef.current);
     clearLocal(config.attemptId);
     camStreamRef.current?.getTracks().forEach((t) => t.stop());
     setSubmitResult(result && (result.score !== undefined || result.questions_with_answers || result.results_pending !== undefined) ? result : null);
@@ -617,8 +649,27 @@ export const ContestAttemptPage = ({
     setShowWarning(false);
     setShowSubmitModal(false);
     setSubmitPhase("idle");
+    setTimeUp(false);
     setIsSubmitted(true);
   };
+
+  // ── Another device opened this attempt: stop the timer, camera, face check and every sync from here ──
+  const handleReplaced = () => {
+    if (replacedRef.current || submittedRef.current) return;
+    replacedRef.current = true;
+    syncRef.current?.stop();
+    reporterRef.current?.stop();
+    if (timeUpTimerRef.current) clearTimeout(timeUpTimerRef.current);
+    camStreamRef.current?.getTracks().forEach((t) => t.stop());
+    setCamStream(null);   // the face check follows the stream
+    setShowWarning(false);
+    setShowSubmitModal(false);
+    setSubmitPhase("idle");
+    setTimeUp(false);
+    setReplaced(true);
+  };
+  const handleReplacedRef = useRef(handleReplaced);
+  handleReplacedRef.current = handleReplaced;
 
   // ── Save time spent on the current question (synchronous, so submit sends it) ──
   const saveQuestionTime = useCallback(() => {
@@ -633,9 +684,9 @@ export const ContestAttemptPage = ({
 
   // ── Submit: retried with backoff; the attempt stays open until the server answers ──
   const isAlreadySubmitted = (e: unknown) =>
-    e instanceof ContestApiError && (e.code === "ALREADY_SUBMITTED" || e.status === 409 || /already submitted/i.test(e.message));
+    e instanceof ContestApiError && !isSessionReplaced(e) && (e.code === "ALREADY_SUBMITTED" || e.status === 409 || /already submitted/i.test(e.message));
   const handleSubmit = async () => {
-    if (submittedRef.current || submittingRef.current) return;
+    if (submittedRef.current || submittingRef.current || replacedRef.current) return;
     submittingRef.current = true;
     saveQuestionTime();
     setShowSubmitModal(false);
@@ -650,16 +701,18 @@ export const ContestAttemptPage = ({
       warning_count: p.warning_count,
       warning_log: p.warning_log,
       time_taken_seconds: Math.min(durationSec, Math.max(0, durationSec - secondsLeft(deadline))),
+      ...(config.sessionToken ? { session_token: config.sessionToken } : {}),
     };
     try {
       const result = await submitWithRetry(() => contestApi.submitAttempt(config.contestId, config.attemptId, payload), {
         // a retry can't fix these; 401 is retried (the session refreshes itself)
-        isFinal: (e) => isAlreadySubmitted(e) || (e instanceof ContestApiError && [400, 403, 404, 410, 422].includes(e.status)),
+        isFinal: (e) => isAlreadySubmitted(e) || isSessionReplaced(e) || (e instanceof ContestApiError && [400, 403, 404, 410, 422].includes(e.status)),
         onRetry: (n) => setSubmitTry(n),
       });
       finishSubmitted(result);
     } catch (e: any) {
-      if (isAlreadySubmitted(e)) finishSubmitted(e.body?.result ?? e.body ?? null);
+      if (isSessionReplaced(e)) handleReplaced();
+      else if (isAlreadySubmitted(e)) finishSubmitted(e.body?.result ?? e.body ?? null);
       else {
         console.error("Submit failed:", e);
         setSubmitError(e instanceof ContestApiError && e.status !== 401 ? e.message : null);
@@ -674,7 +727,7 @@ export const ContestAttemptPage = ({
 
   // ── Warnings (one per away episode / camera loss) ──
   const addWarning = (type: WarningType, reason: string, detail?: string) => {
-    if (submittedRef.current || submittingRef.current) return;
+    if (submittedRef.current || submittingRef.current || replacedRef.current) return;
     const n = warningCountRef.current + 1;
     warningCountRef.current = n;
     warningLogRef.current = [...warningLogRef.current, { type, at: new Date().toISOString(), ...(detail ? { detail } : {}) }];
@@ -682,6 +735,7 @@ export const ContestAttemptPage = ({
     setWarningReason(reason);
     persistLocal();
     syncRef.current?.changed();
+    if (type !== "device_switch") proctor(type, detail);   // device_switch is raised by the server
     if (n >= maxWarnings) submitRef.current();   // auto-submit with the LATEST answers
     else setShowWarning(true);
   };
@@ -699,15 +753,20 @@ export const ContestAttemptPage = ({
   }, [answers, currentIndex, warningCount]);
 
   useEffect(() => {
+    // contest mode: changes wait 10 s, the periodic save follows the server's save_every_s
+    const timing = syncTiming(contestMode, config.saveEveryS);
     const sync = createProgressSync({
       snapshot,
-      intervalMs: AUTOSAVE_INTERVAL,
+      debounceMs: timing.debounceMs,
+      intervalMs: contestMode ? timing.intervalMs : AUTOSAVE_INTERVAL,
       send: async (p, keepalive) => {
         if (progressUnsupported.current) return null;
         try {
-          return await contestApi.saveProgress(config.contestId, config.attemptId, p, keepalive);
+          return await contestApi.saveProgress(config.contestId, config.attemptId,
+            config.sessionToken ? { ...p, session_token: config.sessionToken } : p, keepalive);
         } catch (e) {
           if (e instanceof ContestApiError && (e.status === 404 || e.status === 405)) { progressUnsupported.current = true; return null; }
+          if (isSessionReplaced(e)) { handleReplacedRef.current(); return null; }
           if (isAlreadySubmitted(e)) return { finalized: true };
           throw e;
         }
@@ -761,7 +820,7 @@ export const ContestAttemptPage = ({
 
   // ── While attempting: no reloads, no pull-to-refresh, confirm before leaving ──
   useEffect(() => {
-    if (isSubmitted) return;
+    if (isSubmitted || replaced) return;
     setContestActive(true);
     const html = document.documentElement, body = document.body;
     const prev = [html.style.overscrollBehaviorY, body.style.overscrollBehaviorY];
@@ -782,7 +841,7 @@ export const ContestAttemptPage = ({
       window.removeEventListener("beforeunload", onBeforeUnload);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSubmitted]);
+  }, [isSubmitted, replaced]);
 
   // a failed submit tries again as soon as the network is back
   useEffect(() => {
@@ -864,36 +923,44 @@ export const ContestAttemptPage = ({
     return () => { clearInterval(t); video.srcObject = null; };
   }, [snapshotsOn, camStream, isSubmitted, config.contestId, config.attemptId]);
 
-  // ── Anti-cheat: Right-click + copy disabled ──
+  // ── Contest mode: every warning and alert goes to the teacher's log (5 s batches, alerts at once) ──
   useEffect(() => {
-    const handleContextMenu = (e: MouseEvent) => {
-      e.preventDefault();
-    };
-
-    const handleCopy = (e: ClipboardEvent) => {
-      e.preventDefault();
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Block Ctrl+C, Ctrl+V, Ctrl+U, F12
-      if (
-        (e.ctrlKey && ["c", "v", "u"].includes(e.key.toLowerCase())) ||
-        e.key === "F12"
-      ) {
-        e.preventDefault();
-      }
-    };
-
-    document.addEventListener("contextmenu", handleContextMenu);
-    document.addEventListener("copy", handleCopy);
-    document.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      document.removeEventListener("contextmenu", handleContextMenu);
-      document.removeEventListener("copy", handleCopy);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
+    if (!config.sessionToken) return;
+    const r = createProctorReporter({
+      contestId: config.contestId,
+      attemptId: config.attemptId,
+      sessionToken: config.sessionToken,
+      onReplaced: () => handleReplacedRef.current(),
+    });
+    reporterRef.current = r;
+    return () => { r.stop(); if (reporterRef.current === r) reporterRef.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ── Anti-cheat: right-click, copy / cut / paste, drag, select, Ctrl+A/C/V/X/P/S/U, F12 (blocked tries are reported) ──
+  useEffect(() => installLockdown(document, { onBlocked: (kind) => proctor(kind) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []);
+
+  // ── Face check (contest mode, alerts only: never a warning). The detector loads only now. Stopped when the
+  //    stream changes, on submit, on a device switch and on unmount. ──
+  useEffect(() => {
+    if (!config.faceCheck || !camStream || isSubmitted || replaced) return;
+    let stopped = false;
+    let watch: { stop(): void } | null = null;
+    import("@/lib/faceWatch").then(({ startFaceCheck }) => {
+      if (stopped) return;
+      watch = startFaceCheck(camStream, (e) => {
+        const detail: Record<string, unknown> = {};
+        if (e.durationMs !== undefined) detail.durationMs = e.durationMs;
+        if (e.faces !== undefined) detail.faces = e.faces;
+        if (e.reason !== undefined) detail.reason = e.reason;
+        proctor(e.type, Object.keys(detail).length ? detail : undefined);
+      });
+    }).catch(() => { if (!stopped) proctor("face_check_unavailable", { reason: "load" }); });
+    return () => { stopped = true; watch?.stop(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camStream, config.faceCheck, isSubmitted, replaced]);
 
   // ── Track time per question ──
   useEffect(() => {
@@ -954,9 +1021,17 @@ export const ContestAttemptPage = ({
     [currentIndex]
   );
 
+  // time is up: contest mode waits 0-20 s (random, inside the server's 120 s grace) so thousands of submits don't
+  // arrive together; the screen is blocked meanwhile
   const handleTimeUp = useCallback(() => {
-    submitRef.current();
+    if (replacedRef.current) return;
+    const wait = deadlineSubmitDelayMs(contestMode);
+    if (wait <= 0) { submitRef.current(); return; }
+    setTimeUp(true);
+    timeUpTimerRef.current = setTimeout(() => submitRef.current(), wait);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => () => { if (timeUpTimerRef.current) clearTimeout(timeUpTimerRef.current); }, []);
 
   // ── Exam look: font, text size (remembered), keyboard ──
   useContestFont();
@@ -1014,6 +1089,21 @@ export const ContestAttemptPage = ({
   );
 
   // ════════════════════════════════════════════════════════════════════
+  // OPENED ON ANOTHER DEVICE (contest mode)
+  // ════════════════════════════════════════════════════════════════════
+  if (replaced && !isSubmitted) {
+    return (
+      <div className="min-h-screen bg-[#F4F6FA] flex items-center justify-center p-6" style={{ fontFamily: CONTEST_FONT_STACK }} data-testid="session-replaced">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-7 max-w-sm w-full text-center space-y-3" role="alert">
+          <MonitorSmartphone size={40} className="mx-auto text-amber-600" aria-hidden />
+          <h1 className="text-lg font-bold text-gray-900">This test is open on another device</h1>
+          <p className="text-sm text-gray-700">You opened this test somewhere else, so it has stopped here. Carry on with the other device. Your answers saved so far are kept.</p>
+        </div>
+      </div>
+    );
+  }
+
+  // ════════════════════════════════════════════════════════════════════
   // SUBMITTED STATE
   // ════════════════════════════════════════════════════════════════════
   if (isSubmitted) {
@@ -1045,7 +1135,7 @@ export const ContestAttemptPage = ({
           {/* Questions list */}
           <div className="max-w-4xl mx-auto p-4 md:p-8 space-y-6 pb-20">
             {questionsWithAnswers.map((q: any, idx: number) => {
-              const studentAnswer = answers[idx];
+              const studentAnswer = answers.find((a) => a.questionId === q.id) ?? answers[idx];
               const studentSelected = studentAnswer?.selectedOption || null;
               const isCorrect = studentSelected && studentSelected.toUpperCase() === (q.correct_answer || "").toUpperCase();
               const opts = q.options || [];
@@ -1161,7 +1251,7 @@ export const ContestAttemptPage = ({
     if (correct == null && questionsWithAnswers.length) {
       correct = 0; wrong = 0;
       questionsWithAnswers.forEach((q: any, idx: number) => {
-        const sel = answers[idx]?.selectedOption;
+        const sel = (answers.find((a) => a.questionId === q.id) ?? answers[idx])?.selectedOption;
         if (!sel) return;
         if (sel.toUpperCase() === String(q.correct_answer || "").trim().charAt(0).toUpperCase()) correct!++; else wrong!++;
       });
@@ -1372,6 +1462,15 @@ export const ContestAttemptPage = ({
           totalCount={questions.length}
           flaggedCount={flaggedCount}
         />
+      )}
+
+      {timeUp && !isSubmitting && submitPhase === "idle" && (
+        <div className="fixed inset-0 z-[190] flex items-center justify-center bg-white/95" role="status" data-testid="time-up">
+          <div className="text-center px-6">
+            <Loader2 size={40} className="animate-spin text-gray-500 mx-auto mb-4" />
+            <p className="text-sm font-bold text-gray-800">Time is up. Submitting your answers… don't close this page</p>
+          </div>
+        </div>
       )}
 
       {isSubmitting && (

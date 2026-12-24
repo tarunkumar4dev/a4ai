@@ -5,10 +5,11 @@
 // Only contests owned by the logged-in account are listed (contests.teacher_id = this user).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowLeft, CalendarClock, Check, Copy, Download, EyeOff, Link2, Loader2, Megaphone, Trophy, Users } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, Copy, Download, EyeOff, Link2, Loader2, Megaphone, Radio, Trophy, Users } from "lucide-react";
 import { toast } from "sonner";
 import { contestApi, ContestApiError, formatIst, type LeaderboardResponse, type MyContest } from "@/lib/contestApi";
 import { CONTEST_FONT_STACK, CONTEST_NAVY, useContestFont } from "@/lib/contestFont";
+import ProctorLivePanel from "@/components/contest/ProctorLivePanel";
 import { avatarColour, displayName, initials, leaderboardHref, mmss, percentOf, rankRows, resultsCsv, scoreTone } from "@/lib/leaderboard";
 
 const MODE_LABEL: Record<string, string> = {
@@ -123,6 +124,8 @@ export default function MyContestsPage() {
   const [contests, setContests] = useState<MyContest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(params.get("open"));
+  /** contest-mode contest whose live proctor view is open (mounted = channel open) */
+  const [live, setLive] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [published, setPublished] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState<string | null>(null);
@@ -212,6 +215,7 @@ export default function MyContestsPage() {
                       <span className="inline-flex items-center gap-1"><Users size={12} /> {attempts} attempt{attempts === 1 ? "" : "s"}</span>
                       {c.scheduled_at && <span className="inline-flex items-center gap-1"><CalendarClock size={12} /> Opens {formatIst(c.scheduled_at)}</span>}
                       <span className="font-mono">{c.short_code}</span>
+                      {c.contest_mode && <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-900 font-bold">Contest mode</span>}
                     </p>
                   </div>
                   {released && (
@@ -224,6 +228,11 @@ export default function MyContestsPage() {
                   <button onClick={() => setOpen(open === c.contest_id ? null : c.contest_id)} aria-expanded={open === c.contest_id} className={btn}>
                     <Trophy size={15} /> {open === c.contest_id ? "Close results" : "Results"}
                   </button>
+                  {c.contest_mode && (
+                    <button onClick={() => setLive(live === c.contest_id ? null : c.contest_id)} aria-expanded={live === c.contest_id} className={btn}>
+                      <Radio size={15} /> {live === c.contest_id ? "Close live view" : "Live view"}
+                    </button>
+                  )}
                   <Link to={leaderboardHref(c.short_code, c.contest_id)} className={btn}><Users size={15} /> Open leaderboard</Link>
                   <button onClick={() => copy(`lb-${c.contest_id}`, lbLink)} className={btn}>
                     {copied === `lb-${c.contest_id}` ? <Check size={15} /> : <Link2 size={15} />} Copy leaderboard link
@@ -245,6 +254,12 @@ export default function MyContestsPage() {
                   )}
                 </div>
               </div>
+              {c.contest_mode && live === c.contest_id && (
+                <div className="px-4 pb-4">
+                  {/* the realtime policy compares the topic as text: always the lowercase uuid */}
+                  <ProctorLivePanel contestId={c.contest_id.toLowerCase()} onClose={() => setLive(null)} />
+                </div>
+              )}
               {open === c.contest_id && <Results contest={c} />}
             </article>
           );

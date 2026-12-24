@@ -1,0 +1,528 @@
+// Contest mode (large proctored class) end to end, Supabase and the FastAPI contest endpoints mocked in the browser
+// (page.route) — no live DB, no backend.
+// Checks: this student's question / option order is shown and the answer goes back with its ORIGINAL label; a paste in a
+// text answer is blocked and reported to /events; 409 SESSION_REPLACED (on progress or on events) shows the "open on
+// another device" screen and stops every sync; the encrypted bundle is opened with the /start key, and a bundle that
+// cannot be opened falls back to /start without bundle_version; contest-mode save timing (10 s debounce, session_token);
+// face check (lazy model, alerts only); the teacher's live view; and the ordinary contest flow stays as it was.
+import { createCipheriv, randomBytes } from "node:crypto";
+import { test, expect, type Page, type Route } from "@playwright/test";
+
+// a fake camera for the face-check test (a launch option: it must be set for the whole file)
+test.use({ launchOptions: { ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}),
+  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
+test.use({ viewport: { width: 1366, height: 900 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 });
+
+const MOCK = "http://mock.supabase.local";
+const CODE = "cm0de001";
+const CID = "3F2A9C10-7B1D-4E55-9A0C-5D6E7F8A9B01";   // uppercase on purpose: the live-view topic must use the lowercase uuid
+const AID = "att-1";
+const TOKEN = "tok-1";
+
+const cors = (req?: string | null) => ({
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": req || "*",
+  "access-control-allow-methods": "*",
+  "access-control-expose-headers": "content-range, retry-after",
+});
+const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const exp = Math.floor(Date.now() / 1000) + 3600;
+
+function sessionFor(role: "student" | "teacher", id: string, name: string) {
+  const jwt = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: id, role: "authenticated", aud: "authenticated", exp })}.sig`;
+  const user = { id, aud: "authenticated", role: "authenticated", email: `${name.toLowerCase().replace(/\s+/g, ".")}@example.com`,
+    user_metadata: { full_name: name, role }, app_metadata: { provider: "email" }, created_at: "2026-10-01T00:00:00Z" };
+  return { user, session: { access_token: jwt, refresh_token: "r1", token_type: "bearer", expires_in: 3600, expires_at: exp, user } };
+}
+
+/** Supabase in the browser: only enough for the login gate and the profile reads. */
+async function installSupabase(page: Page, role: "student" | "teacher" = "student") {
+  const { session } = sessionFor(role, role === "student" ? "stu-1" : "tch-1", role === "student" ? "Asha Verma" : "Ravi Kumar");
+  await page.addInitScript(([s]) => { localStorage.setItem("a4ai.auth.token", s); }, [JSON.stringify(session)]);
+  await page.route(`${MOCK}/**`, async (route: Route) => {
+    const req = route.request();
+    const json = (body: unknown) => route.fulfill({ status: 200, headers: { ...cors(), "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors() });
+    const url = new URL(req.url());
+    if (url.pathname.startsWith("/auth/")) return json({});
+    const table = url.pathname.replace("/rest/v1/", "");
+    const one = (req.headers()["accept"] || "").includes("vnd.pgrst.object");
+    if (table === "rpc/get_my_access") return json([{ institute_id: null, institute_name: null, primary_role: "none", home_route: "/dashboard", hod_department_ids: [], proctor_section_ids: [], teaching_batch_ids: [] }]);
+    if (table.startsWith("rpc/")) return json(null);
+    return json(one ? {} : []);
+  });
+  // everything else on the internet (fonts, analytics ...) is closed; localhost (app + mocked backend) stays open
+  await page.route((u) => !["localhost", "mock.supabase.local"].includes(u.hostname), (r) => r.abort());
+}
+
+// ── the contest ──
+const opts = (...texts: string[]) => texts.map((text, i) => ({ label: "ABCD"[i], text }));
+const QUESTIONS = [
+  { id: "q1", question_number: 1, question_text: "First question about motion", question_type: "MCQ", options: opts("alpha one", "bravo one", "charlie one", "delta one"), marks: 1, difficulty: "Easy" },
+  { id: "q2", question_number: 2, question_text: "Second question about light", question_type: "MCQ", options: opts("alpha two", "bravo two", "charlie two", "delta two"), marks: 1, difficulty: "Medium" },
+  { id: "q3", question_number: 3, question_text: "Third question: explain refraction", question_type: "Short", options: [], marks: 1, difficulty: "Hard" },
+];
+
+const INFO = {
+  contest_id: CID, title: "Contest mode test", subject: "Physics", class_grade: "10", board: "CBSE", duration_minutes: 30,
+  total_questions: 3, total_marks: 3, enable_camera: false, enable_tab_detection: true, allow_back_navigation: true, max_warnings: 5, status: "active",
+  contest_mode: true, face_check: false, single_device: true, bundle_version: null,
+};
+
+const startBody = (over: Record<string, unknown> = {}) => {
+  const now = Date.now();
+  return {
+    contest_id: CID, attempt_id: AID, title: "Contest mode test", subject: "Physics", class_grade: "10", duration_minutes: 30,
+    enable_camera: false, enable_tab_detection: true, allow_back_navigation: true, max_warnings: 5,
+    answer_mode: "after_test", show_explanation: false, questions: QUESTIONS,
+    started_at: new Date(now).toISOString(), deadline_at: new Date(now + 30 * 60_000).toISOString(), server_now: new Date(now).toISOString(), progress: null,
+    contest_mode: true, face_check: false, question_order: null, option_order: null, bundle_key: null, session_token: TOKEN, save_every_s: 30,
+    ...over,
+  };
+};
+/** the old (non-contest) /start: none of the contest-mode fields */
+const oldStartBody = () => {
+  const b: Record<string, unknown> = startBody();
+  for (const k of ["contest_mode", "face_check", "question_order", "option_order", "bundle_key", "session_token", "save_every_s"]) delete b[k];
+  return b;
+};
+
+/** AES-256-GCM like the server: 12-byte IV, 16-byte tag appended to the ciphertext */
+function seal(version: string, questions: unknown[]) {
+  const key = randomBytes(32), iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", key, iv);
+  const ct = Buffer.concat([c.update(JSON.stringify({ v: version, questions }), "utf8"), c.final(), c.getAuthTag()]);
+  return { bundle: { v: version, alg: "AES-256-GCM", iv: iv.toString("base64"), ct: ct.toString("base64") }, key: key.toString("base64") };
+}
+
+type Call = { method: string; path: string; query: string; body: any; at: number };
+type Reply = { status: number; body: unknown };
+
+class Backend {
+  calls: Call[] = [];
+  info: Record<string, unknown> = INFO;
+  /** (parsed request body, number of /start calls so far including this one) → reply */
+  start: (body: any, n: number) => Reply = () => ({ status: 200, body: startBody() });
+  progress: Reply = { status: 200, body: { ok: true } };
+  events: Reply = { status: 200, body: { ok: true } };
+  submit: Reply = { status: 200, body: { attempt_id: AID, status: "submitted", score: 1, total_marks: 3, percentage: 33, answered_count: 1, total_questions: 3 } };
+  bundle: unknown = null;
+  myContests: unknown[] = [];
+
+  of(path: RegExp) { return this.calls.filter((c) => path.test(`${c.method} ${c.path}`)); }
+  get starts() { return this.of(/^POST .*\/start$/); }
+  get progresses() { return this.of(/^PUT .*\/progress$/); }
+  get eventCalls() { return this.of(/^POST .*\/events$/); }
+  get submits() { return this.of(/^POST .*\/submit$/); }
+  get bundles() { return this.of(/^GET .*\/bundle$/); }
+  /** every proctor event sent so far, flattened */
+  get eventList(): { type: string; at: number; detail?: unknown }[] { return this.eventCalls.flatMap((c) => c.body?.events ?? []); }
+
+  async install(page: Page) {
+    await page.route(/\/api\/v1\/contests\//, async (route: Route) => {
+      const req = route.request();
+      const allow = req.headers()["access-control-request-headers"];
+      if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors(allow) });
+      const url = new URL(req.url());
+      const path = url.pathname.split("/api/v1/contests/")[1] ?? "";
+      let body: any = null;
+      try { body = req.postData() ? JSON.parse(req.postData()!) : null; } catch { body = null; }
+      this.calls.push({ method: req.method(), path, query: url.search, body, at: Date.now() });
+      const send = (r: Reply) => route.fulfill({ status: r.status, headers: { ...cors(allow), "content-type": "application/json" }, body: JSON.stringify(r.body) });
+      if (/^[^/]+\/info$/.test(path)) return send({ status: 200, body: this.info });
+      if (/^[^/]+\/bundle$/.test(path)) return this.bundle ? send({ status: 200, body: this.bundle }) : send({ status: 404, body: { detail: "no bundle" } });
+      if (/\/start$/.test(path)) return send(this.start(body, this.starts.length));
+      if (/\/progress$/.test(path)) return send(this.progress);
+      if (/\/events$/.test(path)) return send(this.events);
+      if (/\/submit$/.test(path)) return send(this.submit);
+      if (/\/leaderboard$/.test(path)) return send({ status: 200, body: { contest_id: CID, title: "Contest mode test", total_attempts: 0, attempts: [] } });
+      if (/\/proctor$/.test(path)) return send({ status: 200, body: { attempts: [], events: [] } });
+      if (path === "my") return send({ status: 200, body: { contests: this.myContests } });
+      return send({ status: 404, body: { detail: "unmocked " + path } });
+    });
+  }
+}
+
+async function open(page: Page, backend: Backend, role: "student" | "teacher" = "student") {
+  await installSupabase(page, role);
+  await backend.install(page);
+}
+async function startTest(page: Page) {
+  await page.goto(`/contest/${CODE}`);
+  await page.getByRole("button", { name: /^(Start|Continue) test$/ }).click();
+  await expect(page.getByTestId("timer")).toBeVisible();
+}
+const answerOf = (call: Call, qid: string) => call.body.answers.find((a: any) => a.questionId === qid);
+async function submitNow(page: Page) {
+  await page.getByRole("button", { name: "Submit", exact: true }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Submit" }).click();
+}
+
+test.describe("contest mode", () => {
+  test("shows this student's order; the answer goes back with its ORIGINAL label", async ({ page }) => {
+    const be = new Backend();
+    be.start = () => ({ status: 200, body: startBody({
+      question_order: ["q2", "q3", "q1"],
+      option_order: { q2: ["D", "C", "B", "A"], q1: ["B", "A", "D", "C"] },
+    }) });
+    await open(page, be);
+    await startTest(page);
+
+    // the lobby told the student what contest mode means
+    // (checked before start in the next test); here: the first question is q2, numbered 1
+    await expect(page.getByText("Q. 1", { exact: true })).toBeVisible();
+    await expect(page.getByText("Second question about light")).toBeVisible();
+    const radios = page.getByRole("radio");
+    // displayed A is the ORIGINAL D
+    await expect(radios.nth(0)).toContainText("A");
+    await expect(radios.nth(0)).toContainText("delta two");
+    await expect(radios.nth(3)).toContainText("D");
+    await expect(radios.nth(3)).toContainText("alpha two");
+    await radios.nth(0).click();
+    await expect(radios.nth(0)).toHaveAttribute("aria-checked", "true");
+
+    // the palette follows the display order: 2nd is q3 (text answer), 3rd is q1
+    await page.getByRole("button", { name: /^Question 3,/ }).click();
+    await expect(page.getByText("First question about motion")).toBeVisible();
+    await expect(page.getByRole("radio").nth(0)).toContainText("bravo one");   // q1: original B first
+    await page.getByRole("radio").nth(1).click();                              // displayed B = original A
+
+    await submitNow(page);
+    await expect.poll(() => be.submits.length).toBe(1);
+    const sent = be.submits[0];
+    expect(sent.body.session_token).toBe(TOKEN);
+    expect(answerOf(sent, "q2").selected).toBe("D");   // not "A"
+    expect(answerOf(sent, "q1").selected).toBe("A");   // not "B"
+    expect(answerOf(sent, "q3").selected).toBeNull();
+  });
+
+  test("lobby: contest-mode rules; the prefetched-bundle request is made once the contest is open", async ({ page }) => {
+    const be = new Backend();
+    be.info = { ...INFO, face_check: true, single_device: true, bundle_version: "v1" };
+    be.bundle = seal("v1", QUESTIONS).bundle;
+    await open(page, be);
+    await page.clock.install();
+    await page.goto(`/contest/${CODE}`);
+    await expect(page.getByText("This is a proctored contest.")).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(page.getByText(/different order from your classmates/)).toBeVisible();
+    await expect(page.getByText(/Copy, paste, right-click and printing are blocked/)).toBeVisible();
+    await expect(page.getByText(/face stays in view/)).toBeVisible();
+    await expect(page.getByText(/Use one device only/)).toBeVisible();
+    expect(be.bundles).toHaveLength(0);                 // waits 0-30 s first
+    await page.clock.fastForward(31_000);
+    await expect.poll(() => be.bundles.length).toBe(1);
+    expect(be.bundles[0].query).toBe("?v=v1");
+    await expect(page.locator("body")).not.toContainText(/\bAI\b/);
+  });
+
+  test("a text answer cannot be pasted; the try is blocked and reported to /events", async ({ page }) => {
+    const be = new Backend();
+    await open(page, be);
+    await startTest(page);
+    await page.getByRole("button", { name: /^Question 3,/ }).click();
+    const box = page.getByLabel("Your answer");
+    await box.click();
+    await page.keyboard.press("Control+V");
+    await expect(box).toHaveValue("");
+    // a real paste event (right-click menu, mobile keyboard) is stopped as well
+    const stopped = await box.evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "copied from elsewhere");
+      const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(stopped).toBe(true);
+    // typing still works
+    await box.fill("light bends when it changes medium");
+    await expect(box).toHaveValue("light bends when it changes medium");
+
+    // not an alert type: goes out in the 5 s batch
+    await expect.poll(() => be.eventList.some((e) => e.type === "paste_blocked"), { timeout: 15_000 }).toBe(true);
+    const call = be.eventCalls.find((c) => c.body.events.some((e: any) => e.type === "paste_blocked"))!;
+    expect(call.body.session_token).toBe(TOKEN);
+    expect(call.path).toBe(`${CID}/attempts/${AID}/events`);
+    expect(typeof call.body.events[0].at).toBe("number");
+    // a blocked paste is a record for the teacher, not a tab-switch warning
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 0/5");
+  });
+
+  test("leaving the tab is counted AND reported (tab_hidden goes out at once)", async ({ page }) => {
+    const be = new Backend();
+    await open(page, be);
+    await startTest(page);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 1/5");
+    await expect.poll(() => be.eventList.some((e) => e.type === "tab_hidden"), { timeout: 8_000 }).toBe(true);
+  });
+
+  test("contest mode saves 10 s after a change, with the session token (not 2 s)", async ({ page }) => {
+    const be = new Backend();
+    await open(page, be);
+    await startTest(page);
+    const t0 = Date.now();
+    await page.getByRole("radio").nth(3).click();   // identity order: D
+    await page.waitForTimeout(6000);
+    expect(be.progresses, "nothing is sent 6 s after a change in contest mode").toHaveLength(0);
+    await expect.poll(() => be.progresses.length, { timeout: 12_000 }).toBeGreaterThan(0);
+    expect(be.progresses[0].at - t0).toBeGreaterThanOrEqual(8000);
+    const p = be.progresses[0].body;
+    expect(p.session_token).toBe(TOKEN);
+    expect(p.answers.find((a: any) => a.questionId === "q1").selected).toBe("D");
+  });
+
+  test("409 SESSION_REPLACED on a save: 'open on another device' screen; timer, sync and events all stop", async ({ page }) => {
+    const be = new Backend();
+    be.start = () => ({ status: 200, body: startBody({ save_every_s: 5 }) });
+    be.progress = { status: 409, body: { code: "SESSION_REPLACED", detail: "This attempt was opened on another device." } };
+    await open(page, be);
+    await startTest(page);
+    await page.getByRole("radio").nth(0).click();
+    await expect(page.getByText("This test is open on another device")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("timer")).toHaveCount(0);
+    await expect(page.getByRole("radio")).toHaveCount(0);
+    const before = { progress: be.progresses.length, events: be.eventCalls.length, submits: be.submits.length, all: be.calls.length };
+    await page.waitForTimeout(12_000);   // would be two more 5 s saves
+    expect(be.progresses.length).toBe(before.progress);
+    expect(be.eventCalls.length).toBe(before.events);
+    expect(be.submits.length).toBe(0);
+    expect(be.calls.length).toBe(before.all);
+  });
+
+  test("409 SESSION_REPLACED on a proctor event shows the same screen", async ({ page }) => {
+    const be = new Backend();
+    be.events = { status: 409, body: { code: "SESSION_REPLACED" } };
+    await open(page, be);
+    await startTest(page);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(page.getByText("This test is open on another device")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("timer")).toHaveCount(0);
+  });
+
+  test("409 SESSION_REPLACED on submit is not mistaken for 'already submitted'", async ({ page }) => {
+    const be = new Backend();
+    be.submit = { status: 409, body: { code: "SESSION_REPLACED" } };
+    await open(page, be);
+    await startTest(page);
+    await submitNow(page);
+    await expect(page.getByText("This test is open on another device")).toBeVisible();
+    expect(be.submits).toHaveLength(1);   // no retries
+  });
+
+  test("bundle: prefetched, opened with the key from /start; /start carried bundle_version and returned no questions", async ({ page }) => {
+    const be = new Backend();
+    const { bundle, key } = seal("v1", QUESTIONS);
+    be.info = { ...INFO, bundle_version: "v1" };
+    be.bundle = bundle;
+    be.start = () => ({ status: 200, body: startBody({ questions: [], bundle_key: key, question_order: ["q3", "q2", "q1"] }) });
+    await open(page, be);
+    await page.clock.install();
+    await page.goto(`/contest/${CODE}`);
+    await expect(page.getByRole("button", { name: "Start test" })).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.clock.fastForward(31_000);
+    await expect.poll(() => be.bundles.length).toBe(1);
+    await page.waitForTimeout(500);       // the answer is read
+    await page.clock.resume();
+    await page.getByRole("button", { name: "Start test" }).click();
+    await expect(page.getByTestId("timer")).toBeVisible();
+    expect(be.starts).toHaveLength(1);
+    expect(be.starts[0].body.bundle_version).toBe("v1");
+    // decrypted: the questions are on screen, in the server's order (q3 first: a text answer)
+    await expect(page.getByText("Third question: explain refraction")).toBeVisible();
+    await expect(page.getByLabel("Your answer")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Question \d,/ })).toHaveCount(3);   // all three decrypted
+  });
+
+  test("bundle that cannot be opened: falls back to /start without bundle_version and shows the full questions", async ({ page }) => {
+    const be = new Backend();
+    const { bundle } = seal("v1", QUESTIONS);
+    const wrongKey = randomBytes(32).toString("base64");
+    be.info = { ...INFO, bundle_version: "v1" };
+    be.bundle = bundle;
+    be.start = (body) => body.bundle_version
+      ? { status: 200, body: startBody({ questions: [], bundle_key: wrongKey }) }
+      : { status: 200, body: startBody() };
+    await open(page, be);
+    await page.clock.install();
+    await page.goto(`/contest/${CODE}`);
+    await expect(page.getByRole("button", { name: "Start test" })).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.clock.fastForward(31_000);
+    await expect.poll(() => be.bundles.length).toBe(1);
+    await page.waitForTimeout(500);
+    await page.clock.resume();
+    await page.getByRole("button", { name: "Start test" }).click();
+    await expect(page.getByTestId("timer")).toBeVisible();
+    expect(be.starts).toHaveLength(2);
+    expect(be.starts[0].body.bundle_version).toBe("v1");
+    expect(be.starts[1].body.bundle_version).toBeUndefined();
+    await expect(page.getByText("First question about motion")).toBeVisible();
+    await expect(page.getByRole("radio")).toHaveCount(4);
+  });
+
+  test("/start without a login: the LOGIN_REQUIRED message", async ({ page }) => {
+    const be = new Backend();
+    be.start = () => ({ status: 401, body: { code: "LOGIN_REQUIRED", detail: "Login required" } });
+    await open(page, be);
+    await page.goto(`/contest/${CODE}`);
+    await page.getByRole("button", { name: "Start test" }).click();
+    await expect(page.getByText(/needs you to be logged in/)).toBeVisible();
+    await expect(page.getByTestId("timer")).toHaveCount(0);
+  });
+
+  test("not started yet (contest mode): ONE check at the opening time, no 15 s polling", async ({ page }) => {
+    test.setTimeout(60_000);
+    const be = new Backend();
+    let open_ = false;
+    const infoCalls = () => be.of(/^GET .*\/info$/).length;
+    await installSupabase(page);
+    await be.install(page);
+    // /info answers 403 CONTEST_NOT_STARTED (opens in 6 s on the server clock) until that moment, then 200
+    await page.route(/\/api\/v1\/contests\/[^/]+\/info$/, async (route) => {
+      const allow = route.request().headers()["access-control-request-headers"];
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors(allow) });
+      be.calls.push({ method: "GET", path: `${CODE}/info`, query: "", body: null, at: Date.now() });
+      const now = Date.now();
+      if (!open_ && now < t0 + 6000) {
+        return route.fulfill({ status: 403, headers: { ...cors(allow), "content-type": "application/json" },
+          body: JSON.stringify({ code: "CONTEST_NOT_STARTED", detail: "Not yet", contest_mode: true, scheduled_at: new Date(t0 + 6000).toISOString(), server_now: new Date(now).toISOString() }) });
+      }
+      open_ = true;
+      return route.fulfill({ status: 200, headers: { ...cors(allow), "content-type": "application/json" }, body: JSON.stringify(INFO) });
+    });
+    const t0 = Date.now();
+    await page.goto(`/contest/${CODE}`);
+    await expect(page.getByText(/Opens in/)).toBeVisible();
+    expect(infoCalls()).toBe(1);
+    // the one re-check lands 6-9.5 s after the first look; it opens the lobby by itself
+    await expect(page.getByRole("button", { name: "Start test" })).toBeVisible({ timeout: 20_000 });
+    expect(infoCalls()).toBe(2);
+    const gap = be.of(/^GET .*\/info$/)[1].at - be.of(/^GET .*\/info$/)[0].at;
+    expect(gap).toBeGreaterThanOrEqual(5000);
+  });
+
+  test("time is up: the submit waits a random 0-20 s, the screen is blocked meanwhile", async ({ page }) => {
+    test.setTimeout(60_000);
+    const be = new Backend();
+    be.start = () => {
+      const now = Date.now();
+      return { status: 200, body: startBody({ deadline_at: new Date(now + 3000).toISOString(), server_now: new Date(now).toISOString() }) };
+    };
+    await open(page, be);
+    // jitter = floor(random * 20001): pin it to 4 s for the test
+    await page.addInitScript(() => { Math.random = () => 0.2; });
+    await page.goto(`/contest/${CODE}`);
+    await page.getByRole("button", { name: "Start test" }).click();
+    await expect(page.getByTestId("time-up")).toBeVisible({ timeout: 10_000 });
+    const shown = Date.now();
+    expect(be.submits).toHaveLength(0);
+    await expect.poll(() => be.submits.length, { timeout: 15_000 }).toBe(1);
+    expect(Date.now() - shown).toBeGreaterThanOrEqual(2500);   // ~4 s of jitter, not instant
+  });
+
+  test.describe("face check", () => {
+    test.use({ permissions: ["camera"] });
+
+    test("face_check on: the model loads only now, events are alerts and never a warning", async ({ page }) => {
+      test.setTimeout(80_000);
+      const be = new Backend();
+      be.info = { ...INFO, enable_camera: true, face_check: true };
+      be.start = () => ({ status: 200, body: startBody({ enable_camera: true, face_check: true }) });
+      const modelRequests: string[] = [];
+      page.on("request", (r) => { if (/\/models\/face\/|faceWatch|faceDetector/.test(r.url())) modelRequests.push(r.url()); });
+      await open(page, be);
+      await page.goto(`/contest/${CODE}`);
+      expect(modelRequests).toHaveLength(0);              // the lobby never loads the face code
+      await page.getByRole("button", { name: "Turn on camera" }).click();
+      await expect(page.getByText("Camera is working")).toBeVisible();
+      await page.getByRole("button", { name: "Start test" }).click();
+      await expect(page.getByTestId("timer")).toBeVisible();
+      await expect.poll(() => modelRequests.some((u) => /faceWatch/.test(u))).toBe(true);
+      // the fake camera shows no face: face_away after ~5 s (or face_check_unavailable if the model cannot run here)
+      await expect.poll(() => be.eventList.some((e) => /^(face_away|face_check_unavailable|multiple_faces)$/.test(e.type)), { timeout: 45_000 }).toBe(true);
+      await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 0/5");
+    });
+  });
+});
+
+test.describe("ordinary contest (contest mode off): unchanged", () => {
+  test("original order and letters, no session token, 2 s save, no proctor events, no bundle, no face code", async ({ page }) => {
+    const be = new Backend();
+    be.info = { contest_id: CID, title: "Ordinary", subject: "Physics", class_grade: "10", board: "CBSE", duration_minutes: 30, total_questions: 3, total_marks: 3,
+      enable_camera: false, enable_tab_detection: true, allow_back_navigation: true, max_warnings: 5, status: "active" };
+    be.start = () => ({ status: 200, body: oldStartBody() });
+    const heavy: string[] = [];
+    page.on("request", (r) => { if (/\/models\/face\/|faceWatch|faceDetector|blazeface|tfjs/.test(r.url())) heavy.push(r.url()); });
+    await open(page, be);
+    await page.goto(`/contest/${CODE}`);
+    await expect(page.getByText(/This is a proctored contest/)).toHaveCount(0);
+    await expect(page.getByText(/Stay on this page/)).toBeVisible();
+    await page.getByRole("button", { name: "Start test" }).click();
+    await expect(page.getByTestId("timer")).toBeVisible();
+    expect(be.starts[0].body.bundle_version).toBeUndefined();
+
+    await expect(page.getByText("Q. 1", { exact: true })).toBeVisible();
+    await expect(page.getByText("First question about motion")).toBeVisible();
+    const radios = page.getByRole("radio");
+    await expect(radios.nth(0)).toContainText("alpha one");
+    await expect(radios.nth(3)).toContainText("delta one");
+    await radios.nth(2).click();
+    // saved 2 s after the change, without a session token
+    await expect.poll(() => be.progresses.some((c) => answerOf(c, "q1").selected === "C"), { timeout: 8000 }).toBe(true);
+    for (const c of be.progresses) expect("session_token" in c.body).toBe(false);
+
+    // a blocked copy / paste is still blocked, but nobody is told
+    await page.getByRole("button", { name: /^Question 3,/ }).click();
+    const box = page.getByLabel("Your answer");
+    await box.click();
+    await page.keyboard.press("Control+V");
+    await expect(box).toHaveValue("");
+
+    await submitNow(page);
+    await expect.poll(() => be.submits.length).toBe(1);
+    expect("session_token" in be.submits[0].body).toBe(false);
+    expect(answerOf(be.submits[0], "q1").selected).toBe("C");
+    await page.waitForTimeout(6500);   // longer than the 5 s event batch
+    expect(be.eventCalls).toHaveLength(0);
+    expect(be.bundles).toHaveLength(0);
+    expect(heavy).toEqual([]);
+  });
+});
+
+test.describe("teacher: live view", () => {
+  test("Live view only for contest-mode contests; opens the panel with the lowercase uuid", async ({ page }) => {
+    test.setTimeout(60_000);
+    const be = new Backend();
+    const mk = (id: string, code: string, title: string, mode: boolean) => ({
+      contest_id: id, title, subject: "Physics", class_grade: "10", short_code: code, share_link: `/contest/${code}`, total_questions: 3, total_marks: 3,
+      total_attempts: 0, duration_minutes: 30, answer_mode: "after_test", status: "active", created_at: "2026-12-01T10:00:00Z", contest_mode: mode,
+    });
+    be.myContests = [mk(CID, CODE, "Proctored class test", true), mk("aaaaaaaa-0000-4000-8000-000000000002", "plain002", "Ordinary quiz", false)];
+    await open(page, be, "teacher");
+    await page.goto("/contests/mine");
+    const proctored = page.getByTestId(`contest-${CODE}`);
+    const plain = page.getByTestId("contest-plain002");
+    await expect(proctored).toBeVisible();
+    await expect(proctored.getByText("Contest mode")).toBeVisible();
+    await expect(plain).toBeVisible();
+    await expect(plain.getByRole("button", { name: "Live view" })).toHaveCount(0);
+    await expect(page.getByTestId("proctor-live-panel")).toHaveCount(0);
+    await proctored.getByRole("button", { name: "Live view" }).click();
+    await expect(page.getByTestId("proctor-live-panel")).toBeVisible();
+    // the panel reads the server (the realtime channel is not available in this test)
+    await expect.poll(() => be.of(/\/proctor$/).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    expect(be.of(/\/proctor$/)[0].path).toBe(`${CID.toLowerCase()}/proctor`);
+    await page.getByRole("button", { name: "Close live view" }).first().click();
+    await expect(page.getByTestId("proctor-live-panel")).toHaveCount(0);
+    // teacher-facing text never says "AI"
+    await expect(proctored).not.toContainText(/\bAI\b/);
+  });
+});

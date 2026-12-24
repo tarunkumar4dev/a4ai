@@ -6,7 +6,7 @@
 //   • submit:      retried with backoff; never reported as done unless the server said so
 // Pure parts are unit-tested in contestProgress.test.ts.
 
-export type WarningType = "tab_hidden" | "window_blur" | "camera_lost" | "fullscreen_exit";
+export type WarningType = "tab_hidden" | "window_blur" | "camera_lost" | "fullscreen_exit" | "device_switch";
 export interface WarningEntry { type: WarningType; at: string; detail?: string }
 
 export interface ProgressAnswer {
@@ -131,6 +131,22 @@ export function createAwayTracker(onEpisode: (type: WarningType) => void, now: (
 // ─────────────────────────── server sync ───────────────────────────
 
 export type SyncState = "saved" | "saving" | "offline";
+
+/**
+ * Save timing. Normal contests: 2 s after a change, every 15 s. Contest mode (thousands of students): changes wait
+ * 10 s, and the periodic save runs every save_every_s seconds from the server (kept between 5 and 120 s).
+ */
+export function syncTiming(contestMode: boolean, saveEveryS?: number | null): { debounceMs: number; intervalMs: number } {
+  const every = Number(saveEveryS);
+  const intervalMs = contestMode && isFinite(every) && every > 0 ? Math.min(120, Math.max(5, every)) * 1000 : 15000;
+  return { debounceMs: contestMode ? 10000 : 2000, intervalMs };
+}
+
+/** Contest mode: auto-submit at the deadline waits 0-20 s (random) so thousands of submits don't land in the same second. */
+export const DEADLINE_JITTER_MAX_MS = 20000;
+export function deadlineSubmitDelayMs(contestMode: boolean, rand: () => number = Math.random): number {
+  return contestMode ? Math.floor(Math.min(0.999999, Math.max(0, rand())) * (DEADLINE_JITTER_MAX_MS + 1)) : 0;
+}
 
 /**
  * Sends the latest progress: 2 s after a change, every 15 s, and flush(keepalive) when the page hides.
