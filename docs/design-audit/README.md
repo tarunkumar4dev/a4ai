@@ -351,3 +351,52 @@ Notes:
 11. Help bubble header colour → `#111111` (was the per-session theme orange).
 12. Copy: sentence case on Home; "📄 PDF / 🔑 Key" → "Paper / Answer key"; notifications reworded without
     exclamation marks; "Logout" → "Log out".
+
+## 12. Part 2 — checkpoint: Steps 0, 1, 1A, 1B on the shell and Home (24 Dec 2026)
+
+Overrides §11 where they disagree: **(5)** the colour picker and the invite modal are back (no feature is removed);
+**(3)** coral is no longer decoration only — the accent tokens (`docs/design-system.md` → "Accent and colour picker")
+put it in the Home hero, the active nav item, group tints and the key figure, and the picker swaps all of them.
+
+- **Step 0.** `origin/main` hasn't moved (f1f4bee) → no merge. Dry-run merge with `feat/student-engine-settings-practice`
+  (6 commits ahead of main, local = origin): conflicts in `Navbar.tsx` and `TeacherDashboardPage.tsx` come from this
+  branch (that branch adds `useUserProfile` + `UserAvatar` to both; the teacher page change is ~10 lines in the old
+  profile menu, which no longer exists here — re-apply it to the new account menu when merging). The other 4 conflicts
+  (`checker/CheckSessionView.tsx`, `checker/__tests__/reportLanguage.test.ts`, `checker/advancedReportExport.ts`,
+  `checker/markedCopyExport.ts`) are between that branch and main already. Checklist of teacher screens:
+  [teacher-checklist.md](teacher-checklist.md). Baseline numbers: §13.
+- **Step 1.** shadcn's theme variables now equal the tokens in light and dark (`src/index.css`; `ds.test.ts` checks
+  each pair): every shadcn button/ring that was purple is black. Capture of all 36 surfaces vs the pilot: institute
+  and student-profile screens differ only by the Ask a4ai pill (purple → black) and the phone mic; the agent,
+  My tests, analytics and old analytics screens lose their purple; student, pricing, landing: unchanged (landing
+  phone = carousel timing). Floating mic: purple jewel, halo, glow and ripples removed; ink circle with an accent ring;
+  listening / thinking / speaking / voice unavailable / mic blocked each have their own icon **and** a text label
+  (`FloatingMic.states.test.ts`); docked bottom-right on teacher routes (was centred over page buttons), lifted above
+  the generator/checker bottom bars, z-45 so it sits under every modal, menu and drawer; 56 px. Launcher pill and
+  help bubble: z-45 (they were above shadcn dialogs). Unused purple keyframes deleted.
+- **Step 1A.** Ledger: [feature-ledger.md](feature-ledger.md) — 52 controls on main, all still there; the picker
+  (10 colours, saved per user, before first paint, reset, on Home and in the account menu, keyboard radio group)
+  really works now; invite modal kept without a button (it never had a backend — what it needs is in the ledger);
+  every old Home tool is one click away; the bell + panel stay, the invented items and dot go.
+- **Step 1B.** Accent tokens + 10 palettes × light/dark (contrast-tested), group tints (Teach = accent, Students
+  blue, Tools amber) on sidebar icons, Home tiles, page headers and empty states; Home hero = the pricing page's coral
+  panel (mirrored so ink text sits on its light end); the key figure in the accent; the help bubble in `--accent-solid`.
+
+Screenshots: [landing · pricing · Home](compare/part2-landing-pricing-home-desktop.png),
+[Home on phones](compare/part2-home-phone.png), [three picker colours](compare/part2-home-three-colours.png),
+[dark mode](compare/part2-home-dark.png), [picker](compare/part2-picker.png).
+
+## 13. Part 2 numbers: Step 0 baseline (pilot, 04bd007) vs this checkpoint
+
+| Check | Baseline | Checkpoint |
+|---|---|---|
+| `npm run build` | passes | passes |
+| Type errors | 53 | 53 (none new) |
+| Vitest | 1287 passed, 5 failed | 1336 passed (+49: palettes, shadcn = tokens, picker storage, mic states), the same 5 failed |
+| e2e (pilot run: 170 tests) | 140 passed, 17 failed | 178 tests (+8 feature-ledger): 145 passed, 20 failed in the full run. Same failures as main, except check-copies "several pages upload" (timing flake, passes alone) and student "streak calendar" (fails on main too when run alone). The 4 ledger tests that failed in the full run were faults in the new spec (fixed); the ledger spec now passes 8/8 on its own. |
+| Teacher dashboard sent, Home (gzip, production build, same mocked page) | JS 333.0 KB · CSS 50.1 KB | JS 335.8 KB (+0.9 %) · CSS 51.5 KB (+2.7 %, the 10 accent palettes) |
+| Teacher dashboard sent, every tab opened | JS 811.1 KB · CSS 58.1 KB | JS 814.0 KB (+0.4 %) · CSS 59.4 KB (+2.3 %) |
+
+Measured with a Playwright script that loads `/dashboard` on a mocked account, then opens every sidebar tab, and adds
+up the `/assets/*.js|css` the browser fetched (gzip -9). e2e on Node 24 runs with
+`NODE_OPTIONS=--experimental-transform-types`.

@@ -3,6 +3,8 @@
 // Docs: docs/design-system.md. Tokens: src/styles/tokens.css.
 export { AppShell, Sidebar, TopBar, AppMain, AppContent, topBarIconButton } from "./AppShell";
 export type { AppShellProps, ShellNavItem, SidebarProps, TopBarProps } from "./AppShell";
+export { GROUP_ICON, GROUP_TINT } from "./groups";
+export type { NavGroup } from "./groups";
 export { Button, buttonClass } from "./Button";
 export type { ButtonProps, ButtonVariant, ButtonSize } from "./Button";
 export { Card, CardHeader } from "./Card";
@@ -20,6 +22,7 @@ export { Modal } from "./Modal";
 export type { ModalProps, ModalSize } from "./Modal";
 export {
   Menu, MenuTrigger, MenuContent, MenuItem, MenuCheckboxItem, MenuRadioGroup, MenuRadioItem, MenuGroup, MenuLabel, MenuSeparator,
+  MenuSub, MenuSubTrigger, MenuSubContent,
   Popover, PopoverTrigger, PopoverContent,
 } from "./Menu";
 export { Field, Input, Select, Textarea } from "./Field";
@@ -29,4 +32,4 @@ export type { BadgeProps, BadgeTone } from "./Badge";
 export { EmptyState } from "./EmptyState";
 export type { EmptyStateProps } from "./EmptyState";
 export { Skeleton, SkeletonList } from "./Skeleton";
-export { portalHost, LAYER_Z } from "./portal";
+export { portalHost, LAYER_Z, MENU_Z } from "./portal";

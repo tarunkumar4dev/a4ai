@@ -16,6 +16,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LAYER_Z, portalHost } from "./portal";
+import { GROUP_ICON, type NavGroup } from "./groups";
 
 /* ───────────────────────── Root ───────────────────────── */
 
@@ -23,20 +24,23 @@ export interface AppShellProps {
   children: ReactNode;
   /** Dashboard dark mode: puts .dark on the root, which switches the tokens (tokens.css) */
   dark?: boolean;
+  /** Colour picker key (src/lib/teacherAccent.ts) → data-accent; omitted / "coral" = the default coral */
+  accent?: string;
   className?: string;
   style?: CSSProperties;
 }
 
-export function AppShell({ children, dark = false, className, style }: AppShellProps) {
+export function AppShell({ children, dark = false, accent, className, style }: AppShellProps) {
   return (
     <div
       data-app-shell=""
+      data-accent={accent && accent !== "coral" ? accent : undefined}
       className={cn("dashboard-root flex h-[100dvh] w-full overflow-hidden bg-canvas font-ui text-ink antialiased", dark && "dark", className)}
       style={style}
     >
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-[300] focus:rounded-ds-md focus:bg-cta focus:px-4 focus:py-2 focus:text-ds-base focus:font-semibold focus:text-cta-fg focus:outline-none focus:ring-2 focus:ring-coral"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-[300] focus:rounded-ds-md focus:bg-cta focus:px-4 focus:py-2 focus:text-ds-base focus:font-semibold focus:text-cta-fg focus:outline-none focus:ring-2 focus:ring-brand"
       >
         Skip to main content
       </a>
@@ -52,7 +56,9 @@ export interface ShellNavItem {
   label: string;
   icon: LucideIcon;
   badge?: string;
+  group?: NavGroup;
 }
+
 
 export interface SidebarProps {
   items: ShellNavItem[];
@@ -196,15 +202,15 @@ function SidebarBody({
                     "relative flex h-10 w-full items-center gap-3 rounded-ds-sm px-3 text-left text-ds-base [@media(pointer:coarse)]:h-11",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus",
                     active
-                      ? "bg-coral-subtle font-semibold text-ink before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-coral"
+                      ? "bg-brand-soft font-semibold text-brand-strong before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-brand"
                       : "font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink",
                     collapsed && "justify-center px-0",
                   )}
                 >
-                  <Icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-coral-strong" : "text-current")} aria-hidden="true" />
+                  <Icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-brand-strong" : item.group ? GROUP_ICON[item.group] : "text-current")} aria-hidden="true" />
                   <span className={cn("min-w-0 flex-1 truncate", collapsed && "sr-only")}>{item.label}</span>
                   {item.badge && !collapsed && (
-                    <span className="rounded-ds-full bg-coral-subtle px-1.5 py-0.5 text-ds-xs font-semibold text-ink">{item.badge}</span>
+                    <span className="rounded-ds-full bg-brand-soft px-1.5 py-0.5 text-ds-xs font-semibold text-brand-strong">{item.badge}</span>
                   )}
                 </button>
               </li>

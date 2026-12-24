@@ -5,7 +5,8 @@ import * as DM from "@radix-ui/react-dropdown-menu";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { LAYER_Z, portalHost } from "./portal";
+import { MENU_Z, portalHost } from "./portal";
+import { ChevronRight } from "lucide-react";
 
 const PANEL = "min-w-[14rem] rounded-ds-md border border-line bg-surface-raised p-1 text-ink shadow-ds-lg font-ui";
 const ITEM =
@@ -21,7 +22,7 @@ export const MenuContent = forwardRef<ElementRef<typeof DM.Content>, ComponentPr
   function MenuContent({ className, sideOffset = 8, align = "end", ...rest }, ref) {
     return (
       <DM.Portal container={portalHost()}>
-        <DM.Content ref={ref} sideOffset={sideOffset} align={align} className={cn(PANEL, LAYER_Z, className)} {...rest} />
+        <DM.Content ref={ref} sideOffset={sideOffset} align={align} className={cn(PANEL, MENU_Z, className)} {...rest} />
       </DM.Portal>
     );
   },
@@ -63,6 +64,30 @@ export function MenuLabel({ children, className }: { children: ReactNode; classN
   return <DM.Label className={cn("px-2.5 pb-1 pt-2 text-ds-xs font-semibold text-ink-muted", className)}>{children}</DM.Label>;
 }
 
+/* ── Submenu (e.g. Colour ▸) ── */
+export const MenuSub = DM.Sub;
+
+export const MenuSubTrigger = forwardRef<ElementRef<typeof DM.SubTrigger>, ComponentPropsWithoutRef<typeof DM.SubTrigger>>(
+  function MenuSubTrigger({ className, children, ...rest }, ref) {
+    return (
+      <DM.SubTrigger ref={ref} className={cn(ITEM, "data-[state=open]:bg-surface-hover", className)} {...rest}>
+        {children}
+        <ChevronRight className="ml-auto" aria-hidden="true" />
+      </DM.SubTrigger>
+    );
+  },
+);
+
+export const MenuSubContent = forwardRef<ElementRef<typeof DM.SubContent>, ComponentPropsWithoutRef<typeof DM.SubContent>>(
+  function MenuSubContent({ className, ...rest }, ref) {
+    return (
+      <DM.Portal container={portalHost()}>
+        <DM.SubContent ref={ref} sideOffset={6} collisionPadding={8} className={cn(PANEL, MENU_Z, className)} {...rest} />
+      </DM.Portal>
+    );
+  },
+);
+
 export function MenuSeparator() {
   return <DM.Separator className="my-1 h-px bg-line-subtle" />;
 }
@@ -79,7 +104,7 @@ export const PopoverContent = forwardRef<ElementRef<typeof PopoverPrimitive.Cont
           ref={ref}
           sideOffset={sideOffset}
           align={align}
-          className={cn(PANEL, "w-[min(20rem,calc(100vw-2rem))] p-2 focus-visible:outline-none", LAYER_Z, className)}
+          className={cn(PANEL, "w-[min(20rem,calc(100vw-2rem))] p-2 focus-visible:outline-none", MENU_Z, className)}
           {...rest}
         />
       </PopoverPrimitive.Portal>

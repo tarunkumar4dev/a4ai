@@ -18,15 +18,17 @@ export interface StatTileProps {
   value: ReactNode | null | undefined;
   hint?: ReactNode;
   trend?: StatTrend;
+  /** the one figure that matters most on the screen: shown in the accent */
+  emphasis?: boolean;
   className?: string;
 }
 
-export function StatTile({ label, value, hint, trend, className }: StatTileProps) {
+export function StatTile({ label, value, hint, trend, emphasis = false, className }: StatTileProps) {
   const good = trend && trend.direction !== "flat" && (trend.direction === "up") === (trend.upIsGood ?? true);
   const TrendIcon = trend?.direction === "up" ? ArrowUpRight : trend?.direction === "down" ? ArrowDownRight : Minus;
   return (
     <div className={cn("min-w-0", className)}>
-      <p className="text-ds-2xl font-bold tracking-ds-tight text-ink tabular-nums">{value ?? "—"}</p>
+      <p className={cn("text-ds-2xl font-bold tracking-ds-tight tabular-nums", emphasis ? "text-brand-strong" : "text-ink")}>{value ?? "—"}</p>
       <p className="mt-0.5 text-ds-sm text-ink-secondary">{label}</p>
       {trend && (
         <p

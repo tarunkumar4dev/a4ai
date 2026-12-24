@@ -7,10 +7,11 @@ import { extendTailwindMerge } from "tailwind-merge"
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
-      "font-size": [{ text: ["ds-xs", "ds-sm", "ds-base", "ds-md", "ds-lg", "ds-xl", "ds-2xl", "ds-3xl"] }],
+      "font-size": [{ text: ["ds-xs", "ds-sm", "ds-base", "ds-md", "ds-lg", "ds-xl", "ds-2xl", "ds-3xl", "ds-4xl"] }],
       rounded: [{ rounded: ["ds-sm", "ds-md", "ds-lg", "ds-full"] }],
       shadow: [{ shadow: ["ds-sm", "ds-md", "ds-lg"] }],
       tracking: [{ tracking: ["ds-tight"] }],
+      "bg-image": [{ bg: ["brand-hero"] }], // the Home hero gradient, not a background colour
     },
   },
 })

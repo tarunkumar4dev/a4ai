@@ -124,6 +124,27 @@ export default {
           "info-subtle": "var(--color-info-subtle)",
         },
         focus: "var(--color-focus)",
+        // Teacher dashboard accent = the colour picker (tokens.css ACCENT block; coral by default). Landing and pricing
+        // keep `coral` (fixed brand). on = text on a brand fill.
+        brand: {
+          DEFAULT: "var(--accent-base)",
+          strong: "var(--accent-strong)",
+          soft: "var(--accent-soft)",
+          on: "var(--on-accent)",
+          "on-hero": "var(--on-accent-hero)",
+          solid: "var(--accent-solid)", // carries white small text (help bubble, chat bubbles)
+        },
+        // dashboard groups: Teach = brand, Students = blue, Tools = amber (sidebar icon, tile, page header)
+        students: {
+          DEFAULT: "var(--students-base)",
+          strong: "var(--students-strong)",
+          soft: "var(--students-soft)",
+        },
+        tools: {
+          DEFAULT: "var(--tools-base)",
+          strong: "var(--tools-strong)",
+          soft: "var(--tools-soft)",
+        },
         // older names for the same landing colours, kept pointing at the tokens
         a4ai: {
           coral: "var(--color-accent)",
@@ -208,6 +229,7 @@ export default {
         "ds-xl": ["var(--text-xl)", { lineHeight: "var(--leading-xl)" }],
         "ds-2xl": ["var(--text-2xl)", { lineHeight: "var(--leading-2xl)" }],
         "ds-3xl": ["var(--text-3xl)", { lineHeight: "var(--leading-3xl)" }],
+        "ds-4xl": ["var(--text-4xl)", { lineHeight: "var(--leading-4xl)" }],
       },
       letterSpacing: {
         "ds-tight": "var(--tracking-tight)",
@@ -333,6 +355,8 @@ export default {
         'gradient-subject': 'linear-gradient(135deg, rgba(56, 189, 248, 0.9), rgba(37, 99, 235, 0.9))',
         'gradient-accent': 'linear-gradient(135deg, #8b5cf6 0%, #d946ef 100%)',
         'gradient-success': 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+        // dashboard hero: the pricing page's coral panel (mirrored), swapped by the colour picker
+        'brand-hero': 'var(--accent-hero)',
       },
 
       perspective: {

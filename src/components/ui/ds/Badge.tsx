@@ -1,5 +1,5 @@
-// Small status label. Colours come only from the status tokens; "accent" uses ink text on peach because coral
-// text on peach is below AA.
+// Small status label. Colours come only from the status tokens; "accent" = the dashboard accent (colour picker),
+// its -strong text passes AA on its -soft tint for every picker colour.
 import type { HTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
@@ -11,7 +11,7 @@ const TONES: Record<BadgeTone, string> = {
   warning: "bg-status-warning-subtle text-status-warning",
   danger: "bg-status-danger-subtle text-status-danger",
   info: "bg-status-info-subtle text-status-info",
-  accent: "bg-coral-subtle text-ink",
+  accent: "bg-brand-soft text-brand-strong",
 };
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {

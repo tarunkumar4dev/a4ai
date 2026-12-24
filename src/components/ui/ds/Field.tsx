@@ -15,7 +15,8 @@ import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const CONTROL =
-  "w-full rounded-ds-md border border-line bg-surface px-3 text-ds-base text-ink placeholder:text-ink-muted " +
+  // 16 px text on touch screens so iOS doesn't zoom into the field on focus
+  "w-full rounded-ds-md border border-line bg-surface px-3 text-ds-base text-ink placeholder:text-ink-muted [@media(pointer:coarse)]:text-ds-lg " +
   "hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1 focus-visible:ring-offset-surface " +
   "disabled:cursor-not-allowed disabled:bg-canvas disabled:text-ink-muted " +
   "aria-[invalid=true]:border-status-danger";

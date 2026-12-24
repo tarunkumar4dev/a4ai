@@ -1,14 +1,17 @@
-// Teacher dashboard home (/dashboard, tab "dashboard"). What a teacher comes here to do comes first: create a
-// test paper, check answer sheets, attendance & marks, class analytics. Then recent work and their classes.
-// Same data and actions as before (docs/design-audit/README.md §6); only numbers the product really has.
+// Teacher dashboard home (/dashboard, tab "dashboard"). One coral hero (greeting + the main action: create a test
+// paper, colour picker), then the other frequent tasks as tiles tinted by group (Teach = accent, Students = blue),
+// recent work, the teacher's classes, this month's numbers and every tool of the old Home grid ("More tools").
+// Same data and actions as before (docs/design-audit/README.md §6, feature-ledger.md); only real numbers.
 import { lazy, Suspense } from "react";
 import {
-  CalendarCheck, ChevronRight, Download, FilePlus2, FileUp, KeyRound, LayoutGrid, Layers, LineChart, ScanLine,
-  Search, Trophy, UserPlus, Video, type LucideIcon,
+  CalendarCheck, ChevronRight, Download, FilePlus2, FileText, FileUp, KeyRound, LayoutGrid, Layers, LineChart,
+  Palette, ScanLine, Search, Trophy, UserPlus, Users, Video, type LucideIcon,
 } from "lucide-react";
 import {
-  ActionTile, Badge, Button, Card, CardHeader, EmptyState, PageHeader, Skeleton, StatTile,
+  ActionTile, Badge, Button, Card, CardHeader, EmptyState, Popover, PopoverContent, PopoverTrigger, Skeleton, StatTile,
 } from "@/components/ui/ds";
+import { AccentPicker } from "@/components/teacher/AccentPicker";
+import { accentName, type AccentKey } from "@/lib/teacherAccent";
 
 const InstituteTeacherPanel = lazy(() => import("@/components/institute/InstituteTeacherPanel"));
 
@@ -47,6 +50,10 @@ export interface TeacherHomeProps {
   userId?: string;
   userEmail?: string;
   onSelectBatch: (batchId: string) => void;
+  accent: AccentKey;
+  onAccentChange: (key: AccentKey) => void;
+  /** false when the browser won't store the colour */
+  accentSaved: boolean;
 }
 
 const formatDate = (d: string) =>
@@ -70,18 +77,38 @@ export default function TeacherHome(p: TeacherHomeProps) {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={p.greetingTitle} description={p.greetingLine} />
+      {/* Hero: the one strong accent area of the screen (the pricing page's coral panel, mirrored so the text sits on
+          its light end: ink on coral ≥ 4.5:1; other picker colours pick their own text colour, tokens.css) */}
+      <section aria-labelledby="home-hello" className="rounded-ds-lg bg-brand-hero p-5 text-brand-on-hero sm:p-8">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h1 id="home-hello" className="font-halenoir text-ds-3xl font-bold tracking-ds-tight sm:text-ds-4xl">{p.greetingTitle}</h1>
+            <p className="mt-2 max-w-xl text-ds-md font-medium">{p.greetingLine}</p>
+          </div>
+          <Popover>
+            <PopoverTrigger
+              className="inline-flex h-9 shrink-0 items-center gap-2 rounded-ds-full bg-surface px-3 text-ds-sm font-semibold text-ink shadow-ds-sm hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 [@media(pointer:coarse)]:h-10"
+              aria-label={`Dashboard colour: ${accentName(p.accent)}. Change`}
+              data-testid="home-accent-picker"
+            >
+              <Palette className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Colour</span>
+            </PopoverTrigger>
+            <PopoverContent className="w-[min(22rem,calc(100vw-2rem))] p-3" aria-label="Dashboard colour">
+              <p className="mb-2 text-ds-sm font-semibold text-ink">Dashboard colour</p>
+              <AccentPicker value={p.accent} onChange={p.onAccentChange} saved={p.accentSaved} />
+            </PopoverContent>
+          </Popover>
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-2">
+          <Button onClick={() => p.onNavigate("/dashboard/test-generator")} data-testid="home-create-test">
+            <FilePlus2 aria-hidden="true" /> Create a test paper
+          </Button>
+        </div>
+      </section>
 
       <section aria-label="Start a task">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <ActionTile
-            primary
-            icon={FilePlus2}
-            title="Create a test paper"
-            description="Pick chapters and marks, get the paper with its answer key."
-            onClick={() => p.onNavigate("/dashboard/test-generator")}
-            testId="home-create-test"
-          />
           <ActionTile
             icon={ScanLine}
             title="Check answer sheets"
@@ -97,6 +124,15 @@ export default function TeacherHome(p: TeacherHomeProps) {
             testId="home-attendance"
           />
           <ActionTile
+            tone="students"
+            icon={Users}
+            title="Your students"
+            description="Your batches, students and their details."
+            onClick={() => p.onOpenTab("students")}
+            testId="home-students"
+          />
+          <ActionTile
+            tone="students"
             icon={LineChart}
             title="Class analytics"
             description="Attendance and marks for each of your classes."
@@ -126,6 +162,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
               </div>
             ) : recent.length === 0 ? (
               <EmptyState
+                icon={FileText}
                 title="No tests yet."
                 description="Your papers appear here after you create them."
                 action={<Button size="sm" onClick={() => p.onNavigate("/dashboard/test-generator")}>Create a test paper</Button>}
@@ -193,7 +230,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
           <Card as="section" aria-labelledby="home-month">
             <CardHeader id="home-month" title="This month" />
             <div className="mt-4 grid grid-cols-2 gap-4">
-              <StatTile label="Tests created" value={p.testsLoading ? null : p.monthCount} />
+              <StatTile emphasis label="Tests created" value={p.testsLoading ? null : p.monthCount} />
               <StatTile label={`Left on ${p.plan.planName}`} value={left} hint={`${p.plan.used} of ${p.plan.limit} used`} />
             </div>
           </Card>
@@ -208,7 +245,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
                     onClick={onClick}
                     className="flex h-11 w-full items-center gap-3 rounded-ds-sm px-2 text-left text-ds-base text-ink hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   >
-                    <Icon className="h-4 w-4 shrink-0 text-ink-secondary" aria-hidden="true" />
+                    <Icon className="h-4 w-4 shrink-0 text-tools-strong" aria-hidden="true" />
                     <span className="flex-1">{label}</span>
                     <ChevronRight className="h-4 w-4 text-ink-faint" aria-hidden="true" />
                   </button>

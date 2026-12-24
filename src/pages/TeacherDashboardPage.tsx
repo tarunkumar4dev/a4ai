@@ -1,6 +1,6 @@
 // TeacherDashboardPage.tsx — teacher dashboard (/dashboard): design-system shell (AppShell, Sidebar, TopBar) + tabs.
 // Home = src/components/teacher/home/TeacherHome.tsx. Tokens: src/styles/tokens.css, docs/design-system.md.
-import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import StaticSarthi from "@/components/chat/StaticSarthi";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
@@ -19,15 +19,17 @@ import { getTeacherSidebarNavItems } from "@/lib/teacherNav";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
 import {
   Bell, CalendarCheck, CalendarDays, Check, ChevronDown, ChevronRight, ExternalLink, FilePlus2, FileText, FileUp,
-  FolderOpen, History, IndianRupee, LayoutGrid, LifeBuoy, LineChart, LogOut, MessagesSquare, Moon, ScanLine, Search,
+  FolderOpen, History, IndianRupee, LayoutGrid, LifeBuoy, LineChart, LogOut, MessagesSquare, Moon, Palette, RotateCcw, ScanLine, Search,
   Shapes, Star, Trophy, UserRound, Users, Video, X, type LucideIcon,
 } from "lucide-react";
 import {
   AppContent, AppMain, AppShell, Button, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuLabel, MenuRadioGroup,
-  MenuRadioItem, MenuSeparator, MenuTrigger, Popover, PopoverContent, PopoverTrigger, Sidebar, TopBar, topBarIconButton,
-  type ShellNavItem,
+  MenuRadioItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, Popover, PopoverContent,
+  PopoverTrigger, Sidebar, TopBar, topBarIconButton, type NavGroup, type ShellNavItem,
 } from "@/components/ui/ds";
 import TeacherHome from "@/components/teacher/home/TeacherHome";
+import InviteStudentModal from "@/components/teacher/home/InviteStudentModal";
+import { ACCENTS, accentName, applyAccentToDocument, readAccent, saveAccent, type AccentKey } from "@/lib/teacherAccent";
 
 // Each tab is its own chunk: opening the dashboard downloads only what the
 // first screen needs; a tab's code is fetched the first time it is opened.
@@ -50,99 +52,63 @@ const TabFallback = () => (
 
 /* ------------------- STYLES ------------------- */
 const customStyles = `
-
-  /* root look comes from AppShell + tokens (bg-canvas, font-ui, text-ink); this only keeps the font smoothing */
+  /* Root look comes from AppShell + tokens (bg-canvas, font-ui, text-ink). The classes below are still used by
+     tabs that aren't converted yet (glass-panel, glass-overlay, inset-pill, stat-number, join-code, animate-pop…);
+     all values are tokens, so dark mode and the colour picker reach them. */
   .dashboard-root { -webkit-font-smoothing: antialiased; }
 
+  /* Entrance animations end on transform: none — a lasting transform (even translateY(0)) would make this
+     element the containing block of any position: fixed child (the Fees-modal bug). lite.css zeroes them anyway. */
   @keyframes fadeInUp {
     from { opacity: 0; transform: translateY(16px); }
-    to   { opacity: 1; transform: translateY(0); }
+    to   { opacity: 1; transform: none; }
   }
   @keyframes scaleIn {
     from { opacity: 0; transform: scale(0.96); }
-    to   { opacity: 1; transform: scale(1); }
-  }
-  @keyframes shimmer {
-    0%   { background-position: -200% 0; }
-    100% { background-position: 200% 0; }
-  }
-  @keyframes bounceBadge {
-    0%, 100% { transform: translateY(0); }
-    50%        { transform: translateY(-3px); }
+    to   { opacity: 1; transform: none; }
   }
   @keyframes dropIn {
     from { opacity: 0; transform: translateY(-10px) scale(0.97); }
-    to   { opacity: 1; transform: translateY(0)  scale(1); }
+    to   { opacity: 1; transform: none; }
   }
-  @keyframes pulseRed {
-    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
-    50% { transform: scale(1.05); box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
-  }
-
-
-
-  .animate-entrance { animation: fadeInUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards; opacity: 0; }
-  .animate-pop      { animation: scaleIn  0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .animate-drop     { animation: dropIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  .animate-mic-pulse { animation: pulseRed 1.5s infinite; }
-
-
-  .search-dropdown { animation: dropIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .animate-entrance { animation: fadeInUp 0.55s var(--ease-standard) forwards; opacity: 0; }
+  .animate-pop      { animation: scaleIn  0.28s var(--ease-standard) forwards; }
+  .animate-drop     { animation: dropIn 0.22s var(--ease-standard) forwards; }
+  .search-dropdown  { animation: dropIn 0.22s var(--ease-standard) forwards; }
 
   ::-webkit-scrollbar        { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track  { background: transparent; }
-  ::-webkit-scrollbar-thumb  { background: rgba(0, 0, 0, 0.2); border-radius: 10px; }
-  .dark ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); }
+  ::-webkit-scrollbar-thumb  { background: var(--color-border-strong); border-radius: var(--radius-full); }
 
-  /* Cards: solid surface, hairline border, soft shadow (same family as the landing cards). */
+  /* Cards: the landing card — surface, hairline border, no lift */
   .glass-panel {
-    background: #FFFFFF;
-    border: 1px solid #E5E7EB;
-    box-shadow: 0 1px 2px rgba(17, 17, 17, 0.04), 0 8px 24px -12px rgba(17, 17, 17, 0.08);
-  }
-  .dark .glass-panel {
-    background: #121212;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    box-shadow: none;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-sm);
   }
   .glass-overlay {
-    background: #FFFFFF;
-    border: 1px solid #E5E7EB;
-    box-shadow: 0 24px 48px -16px rgba(17, 17, 17, 0.18);
+    background: var(--color-surface-raised);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-lg);
   }
-  .dark .glass-overlay {
-    background: #0C0C0C;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 24px 48px -16px rgba(0, 0, 0, 0.8);
-  }
+  /* was a neumorphic inset pill; now a flat chip (audit §4) */
   .inset-pill {
-    background: rgba(255, 255, 255, 0.9);
-    box-shadow: inset 4px 4px 10px rgba(0, 0, 0, 0.02),
-                inset -4px -4px 10px rgba(255, 255, 255, 0.9);
-    border: 1px solid rgba(0, 0, 0, 0.05);
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
   }
-  .dark .inset-pill {
-    background: rgba(24, 24, 24, 0.9);
-    box-shadow: inset 4px 4px 10px rgba(0, 0, 0, 0.5),
-                inset -4px -4px 10px rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.05);
-  }
-
 
   @keyframes typingDot {
-    0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
-    30%           { transform: translateY(-3px); opacity: 1; }
+    0%, 60%, 100% { opacity: 0.4; }
+    30%           { opacity: 1; }
   }
   .typing-dot { animation: typingDot 1s infinite; }
 
-  /* ── Stat numbers ── */
   .stat-number {
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
+    letter-spacing: var(--tracking-tight);
   }
-
   .join-code {
-    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-family: var(--font-mono);
     letter-spacing: .2em;
   }
 
@@ -316,7 +282,7 @@ function SearchBar({
           onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
           onFocus={() => setOpen(true)}
           onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); setOpen(false); } }}
-          className="h-full min-w-0 flex-1 bg-transparent px-2 text-ds-base text-ink outline-none placeholder:text-ink-muted [&::-webkit-search-cancel-button]:hidden"
+          className="h-full min-w-0 flex-1 bg-transparent px-2 text-ds-base text-ink outline-none placeholder:text-ink-muted [@media(pointer:coarse)]:text-ds-lg [&::-webkit-search-cancel-button]:hidden"
         />
         {query && (
           <button
@@ -423,7 +389,7 @@ function SidebarFooter({ collapsed, plan, onUpgrade }: { collapsed: boolean; pla
           aria-valuemax={plan.limit}
           aria-valuenow={Math.min(plan.used, plan.limit)}
         >
-          <div className="h-full rounded-ds-full bg-coral" style={{ width: `${plan.percent}%` }} />
+          <div className="h-full rounded-ds-full bg-brand" style={{ width: `${plan.percent}%` }} />
         </div>
         <p className="mt-1.5 text-ds-xs text-ink-muted">{plan.used} of {plan.limit} tests used</p>
         {plan.showExpiry && plan.expires && (
@@ -574,6 +540,24 @@ export default function TeacherDashboardPage() {
   const [selectedBatchForStudents, setSelectedBatchForStudents] = useState<string | null>(null);
   const [downloadingRecentId, setDownloadingRecentId] = useState<string | null>(null);
 
+  // Invite student (from origin/main, where nothing opened it). Kept, with no entry point: there is no backend that
+  // sends a student invite (see docs/design-audit/feature-ledger.md). Do not add a button until one exists.
+  const [showInviteModal, setShowInviteModal] = useState(false);
+
+  // Colour picker (restored): per user on this device, applied before first paint by index.html; coral = default.
+  const [accent, setAccentState] = useState<AccentKey>(() => readAccent(user?.id));
+  const [accentSaved, setAccentSaved] = useState(true);
+  useEffect(() => { setAccentState(readAccent(user?.id)); }, [user?.id]);
+  // layout effect: set / removed in the same commit as the dashboard mounts / unmounts (before paint)
+  useLayoutEffect(() => {
+    applyAccentToDocument(accent);
+    return () => applyAccentToDocument(null); // leaving the dashboard (log out → login page) = brand coral again
+  }, [accent]);
+  const setAccent = (key: AccentKey) => {
+    setAccentState(key);
+    setAccentSaved(saveAccent(user?.id, key));
+  };
+
 
   // Keyed on the id (the user object changes on every session refresh). Newest 50 only.
   const userId = user?.id;
@@ -673,7 +657,15 @@ export default function TeacherDashboardPage() {
     hasAgentAccess: Boolean(access && access.primary_role !== "none"),
     hasFees: !!access && access.primary_role !== "none" && feesEnabledFor(access.institute_id),
   }).map((item) => ({ ...item, label: t(item.label), Icon: NAV_ICON_BY_ID[item.id] || LayoutGrid }));
-  const shellItems: ShellNavItem[] = finalNavItems.map((i) => ({ id: i.id, label: i.label, icon: i.Icon, badge: (i as { badge?: string }).badge }));
+  // Teach = accent, Students = blue, Tools = amber (sidebar icon, Home tile and page header share the group colour)
+  const NAV_GROUP: Record<string, NavGroup> = {
+    dashboard: "teach", tests: "teach", attendance: "teach", assignments: "teach", calendar: "teach",
+    students: "students", analytics: "students", fees: "students", section: "students",
+    modules: "tools", "ai-tools": "tools", agent: "tools",
+  };
+  const shellItems: ShellNavItem[] = finalNavItems.map((i) => ({
+    id: i.id, label: i.label, icon: i.Icon, badge: (i as { badge?: string }).badge, group: NAV_GROUP[i.id] ?? "teach",
+  }));
 
   // Sidebar: the dashboard item also resets the URL (drops ?tab=…), as before
   const selectTab = (id: string) => {
@@ -704,23 +696,15 @@ export default function TeacherDashboardPage() {
           <Bell className="h-4 w-4" aria-hidden="true" />
         </PopoverTrigger>
         <PopoverContent>
-          <p className="px-2 pb-2 pt-1 text-ds-base font-semibold text-ink">Notifications</p>
-          <ul className="space-y-1">
-            <li className="flex gap-3 rounded-ds-sm px-2 py-2">
-              <Check className="mt-0.5 h-4 w-4 shrink-0 text-status-success" aria-hidden="true" />
-              <div className="min-w-0">
-                <p className="text-ds-base font-medium text-ink">Welcome to a4ai</p>
-                <p className="text-ds-sm text-ink-secondary">Start by creating a test paper.</p>
-              </div>
-            </li>
-            <li className="flex gap-3 rounded-ds-sm px-2 py-2">
-              <Video className="mt-0.5 h-4 w-4 shrink-0 text-ink-secondary" aria-hidden="true" />
-              <div className="min-w-0">
-                <p className="text-ds-base font-medium text-ink">Community quiz is here</p>
-                <p className="text-ds-sm text-ink-secondary">Turn any YouTube video into a class quiz.</p>
-              </div>
-            </li>
-          </ul>
+          <p className="px-2 pb-1 pt-1 text-ds-base font-semibold text-ink">Notifications</p>
+          {/* The two items that were here were hard-coded (not real notifications); nothing feeds this panel yet. */}
+          <div className="flex flex-col items-center px-2 py-6 text-center">
+            <span className="mb-2 grid h-10 w-10 place-items-center rounded-ds-full bg-brand-soft text-brand-strong" aria-hidden="true">
+              <Bell className="h-4 w-4" />
+            </span>
+            <p className="text-ds-base font-medium text-ink">No notifications yet</p>
+            <p className="mt-0.5 text-ds-sm text-ink-secondary">Updates about your classes will show here.</p>
+          </div>
         </PopoverContent>
       </Popover>
 
@@ -757,6 +741,25 @@ export default function TeacherDashboardPage() {
           <MenuCheckboxItem checked={isDarkMode} onCheckedChange={(v) => setIsDarkMode(!!v)}>
             <Moon aria-hidden="true" /> Dark mode
           </MenuCheckboxItem>
+          <MenuSub>
+            <MenuSubTrigger data-testid="menu-accent">
+              <Palette aria-hidden="true" /> Colour: {accentName(accent)}
+            </MenuSubTrigger>
+            <MenuSubContent className="w-56">
+              <MenuRadioGroup value={accent} onValueChange={(v) => setAccent(v as AccentKey)}>
+                {ACCENTS.map((a) => (
+                  <MenuRadioItem key={a.key} value={a.key}>
+                    <span data-accent={a.key} className="h-4 w-4 shrink-0 rounded-ds-full bg-brand ring-1 ring-inset ring-line" aria-hidden="true" />
+                    {a.name}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+              <MenuSeparator />
+              <MenuItem disabled={accent === "coral"} onSelect={() => setAccent("coral")}>
+                <RotateCcw aria-hidden="true" /> Reset to default
+              </MenuItem>
+            </MenuSubContent>
+          </MenuSub>
           <MenuLabel>Text size</MenuLabel>
           <MenuRadioGroup value={fontSize} onValueChange={(v) => setFontSize(v as typeof fontSize)}>
             {FONT_SIZE_OPTIONS.map((opt) => (
@@ -773,7 +776,7 @@ export default function TeacherDashboardPage() {
   );
 
   return (
-    <AppShell dark={isDarkMode}>
+    <AppShell dark={isDarkMode} accent={accent}>
       <style dangerouslySetInnerHTML={{ __html: customStyles }} />
 
       <Sidebar
@@ -824,6 +827,9 @@ export default function TeacherDashboardPage() {
                 userId={user?.id}
                 userEmail={user?.email}
                 onSelectBatch={(batchId) => { setSelectedBatchForStudents(batchId); setActiveTab("students"); }}
+                accent={accent}
+                onAccentChange={setAccent}
+                accentSaved={accentSaved}
               />
             )}
 
@@ -1070,7 +1076,10 @@ export default function TeacherDashboardPage() {
       </AppMain>
 
       {/* ===== AI SARTHI (static quick help — no AI call, no animation) ===== */}
-      <StaticSarthi variant="teacher" onTab={setActiveTab} accent="#111111" />
+      <StaticSarthi variant="teacher" onTab={setActiveTab} accent="var(--accent-solid)" />
+
+      {/* not reachable from the UI — see showInviteModal above */}
+      <InviteStudentModal open={showInviteModal} onOpenChange={setShowInviteModal} />
     </AppShell>
   );
 }

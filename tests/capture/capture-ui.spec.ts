@@ -148,6 +148,10 @@ interface Surface {
   act?: (page: Page) => Promise<void>;
   /** default both; e.g. ["mobile"] for the phone menu */
   viewports?: ("desktop" | "mobile")[];
+  /** localStorage set before the app starts (e.g. a saved dashboard colour) */
+  storage?: Record<string, string>;
+  /** phone width for the "mobile" shot (default 390) */
+  phoneWidth?: number;
 }
 
 /** Logs where a dialog sits, so "positioned correctly" is a number, not a feeling */
@@ -224,6 +228,32 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // Home in three picker colours (saved for this teacher before load → also proves no coral flash on first paint)
+  ...(["teal", "darkPurple", "darkYellow"] as const).map((key) => ({
+    name: `check-teacher-accent-${key}`, role: "teacher" as Role, path: "/dashboard",
+    storage: { "a4ai_teacher_accent:user-t1": key },
+  })),
+  {
+    name: "check-teacher-accent-dark-teal", role: "teacher", path: "/dashboard",
+    storage: { "a4ai_teacher_accent:user-t1": "teal" },
+    act: async (page) => {
+      await page.getByRole("button", { name: /account menu/i }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Dark mode" }).click();
+      await page.waitForTimeout(300);
+    },
+  },
+  // 360 px phone, scrolled to the end of Home: the floating mic / help bubble must not cover the last controls
+  {
+    name: "check-teacher-home-360-end", role: "teacher", path: "/dashboard", viewports: ["mobile"], phoneWidth: 360,
+    act: async (page) => {
+      await page.evaluate(() => { const m = document.querySelector("main"); if (m) m.scrollTop = m.scrollHeight; });
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    name: "check-teacher-picker-open", role: "teacher", path: "/dashboard",
+    act: async (page) => { await page.getByTestId("home-accent-picker").click(); await page.waitForTimeout(300); },
+  },
   {
     name: "check-teacher-focus", role: "teacher", path: "/dashboard", viewports: ["desktop"],
     act: async (page) => { for (let i = 0; i < 4; i++) await page.keyboard.press("Tab"); await page.waitForTimeout(200); },
@@ -253,7 +283,8 @@ for (const s of SURFACES) {
   if (ONLY.length && !ONLY.includes(s.name)) continue;
   test(`capture ${s.name}`, async ({ page }) => {
     const vps = s.viewports ?? ["desktop", "mobile"];
-    const size = { desktop: { width: 1440, height: 900 }, mobile: { width: 390, height: 844 } };
+    const size = { desktop: { width: 1440, height: 900 }, mobile: { width: s.phoneWidth ?? 390, height: s.phoneWidth === 360 ? 740 : 844 } };
+    if (s.storage) await page.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, s.storage);
     await page.setViewportSize(size[vps[0]]);
     if (REDUCED) await page.emulateMedia({ reducedMotion: "reduce" });
     await install(page, s.role);

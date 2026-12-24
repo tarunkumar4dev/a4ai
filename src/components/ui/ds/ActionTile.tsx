@@ -1,9 +1,10 @@
 // A big tap target that starts a task (the home screen's "start here" row). One tile per row may be primary
-// (black, like the landing CTA); the rest are white cards with a neutral icon chip.
+// (black, like the landing CTA); the rest are white cards whose icon sits on the soft tint of the task's group.
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { GROUP_TINT, type NavGroup } from "./groups";
 
 export interface ActionTileProps {
   title: string;
@@ -12,11 +13,13 @@ export interface ActionTileProps {
   icon: LucideIcon;
   onClick: () => void;
   primary?: boolean;
+  /** group of the task (icon tint): teach = accent, students = blue, tools = amber */
+  tone?: NavGroup;
   testId?: string;
   className?: string;
 }
 
-export function ActionTile({ title, description, icon: Icon, onClick, primary = false, testId, className }: ActionTileProps) {
+export function ActionTile({ title, description, icon: Icon, onClick, primary = false, tone = "teach", testId, className }: ActionTileProps) {
   return (
     <button
       type="button"
@@ -35,7 +38,7 @@ export function ActionTile({ title, description, icon: Icon, onClick, primary = 
         <span
           className={cn(
             "grid h-9 w-9 place-items-center rounded-ds-md",
-            primary ? "bg-cta-hover text-cta-fg" : "border border-line bg-canvas text-ink",
+            primary ? "bg-cta-hover text-cta-fg" : GROUP_TINT[tone],
           )}
           aria-hidden="true"
         >
