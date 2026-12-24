@@ -15,9 +15,25 @@ export const ALERT_EVENT_TYPES: readonly ProctorEventType[] = ["face_away", "mul
 
 export interface ProctorEvent {
   type: ProctorEventType;
-  /** epoch milliseconds on the student's device */
+  /** epoch milliseconds on the student's device (sent to the server as an ISO string) */
   at: number;
   detail?: Record<string, unknown> | string;
+}
+
+/** the server keeps at most this many characters of detail (more is a 422) */
+export const MAX_DETAIL_CHARS = 200;
+
+/** The wire form of one event: `at` an ISO-8601 string, `detail` a string (objects as JSON, capped) or absent. */
+export function toWireEvent(e: ProctorEvent): { type: string; at: string; detail?: string } {
+  const ms = typeof e.at === "number" && isFinite(e.at) ? e.at : Date.now();
+  const out: { type: string; at: string; detail?: string } = { type: e.type, at: new Date(ms).toISOString() };
+  if (e.detail !== undefined && e.detail !== null) {
+    let d: string;
+    if (typeof e.detail === "string") d = e.detail;
+    else { try { d = JSON.stringify(e.detail); } catch { d = ""; } }
+    if (d) out.detail = d.slice(0, MAX_DETAIL_CHARS);
+  }
+  return out;
 }
 
 export const FLUSH_INTERVAL_MS = 5000;
@@ -41,6 +57,8 @@ export interface ProctorReporter {
   /** stop for good: no timer, no listener, queue dropped */
   stop(): void;
   readonly stopped: boolean;
+  /** batches the server refused for good (4xx other than 409 / 429): they are not retried, but they are counted */
+  readonly droppedBatches: number;
 }
 
 const ALLOWED = new Set<string>(PROCTOR_EVENT_TYPES);
@@ -67,6 +85,8 @@ export function createProctorReporter(opts: ProctorReporterOptions): ProctorRepo
   let stopped = false;
   let sending = false;
   let blockedUntil = 0;   // set by a 429: nothing is sent before this time
+  let dropped = 0;
+  let warned = false;
 
   const url = () => `${getBackendApiBase()}/v1/contests/${encodeURIComponent(contestId)}/attempts/${encodeURIComponent(attemptId)}/events`;
 
@@ -105,7 +125,7 @@ export function createProctorReporter(opts: ProctorReporterOptions): ProctorRepo
       const res = await fetch(url(), {
         method: "POST",
         headers,
-        body: JSON.stringify({ session_token: sessionToken, events: batch }),
+        body: JSON.stringify({ session_token: sessionToken, events: batch.map(toWireEvent) }),
         keepalive,
       });
       if (stopped) return "stopped";
@@ -121,7 +141,15 @@ export function createProctorReporter(opts: ProctorReporterOptions): ProctorRepo
         return "stopped";
       }
       if (res.status >= 500) { requeue(); return "retry"; }
-      return "ok";   // another 4xx: the server refuses these events, retrying cannot help
+      // another 4xx (404, 422 ...): the server refuses these events, retrying cannot help. Counted, and said once.
+      dropped += 1;
+      if (!warned) {
+        warned = true;
+        const body = await res.clone().json().catch(() => null);
+        const first = Array.isArray(body?.detail) ? (body.detail[0]?.msg ?? JSON.stringify(body.detail[0])) : (body?.detail ?? body?.code ?? "");
+        console.warn(`[proctor] events rejected (${res.status}): ${typeof first === "string" ? first : JSON.stringify(first)}`);
+      }
+      return "ok";
     } catch {
       if (stopped) return "stopped";
       requeue();   // offline / network error: keep them for the next round
@@ -171,5 +199,5 @@ export function createProctorReporter(opts: ProctorReporterOptions): ProctorRepo
 
   if (typeof window !== "undefined") window.addEventListener("pagehide", onPageHide);
 
-  return { report, flush, stop, get stopped() { return stopped; } };
+  return { report, flush, stop, get stopped() { return stopped; }, get droppedBatches() { return dropped; } };
 }

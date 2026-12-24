@@ -1,0 +1,19 @@
+{
+  "_comment": "Mirrors the backend request shape for POST /contests/{id}/attempts/{aid}/events: RAG-BACKEND test-generator-backend/app/api/v1/endpoints/contest_proctor.py (ProctorEventsRequest / ProctorEvent) and tests/fixtures/contest_mode/frontend_event_payloads.json. at: ISO-8601 string. detail: string (max 200 chars) or absent. type: one of client_types. events: at most 20 per call.",
+  "client_types": [
+    "tab_hidden", "window_blur", "fullscreen_exit", "camera_lost", "face_away", "face_back",
+    "multiple_faces", "face_check_unavailable", "paste_blocked", "copy_blocked", "print_attempt"
+  ],
+  "max_events": 20,
+  "max_detail": 200,
+  "session_token_max_length": 256,
+  "inputs": [
+    { "type": "tab_hidden", "at": 1766570400000 },
+    { "type": "window_blur", "at": 1766570401000, "detail": "left the window" },
+    { "type": "paste_blocked", "at": 1766570402000 },
+    { "type": "face_away", "at": 1766570403000, "detail": { "durationMs": 5200 } },
+    { "type": "multiple_faces", "at": 1766570404000, "detail": { "durationMs": 3100, "faces": 2 } },
+    { "type": "face_check_unavailable", "at": 1766570405000, "detail": { "reason": "load" } },
+    { "type": "print_attempt", "at": 1766570406000, "detail": { "long": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } }
+  ]
+}

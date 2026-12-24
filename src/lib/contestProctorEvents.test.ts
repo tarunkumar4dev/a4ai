@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/contestApi", () => ({ getAuthHeaders: async () => ({ "Content-Type": "application/json", Authorization: "Bearer t" }) }));
 
 import { getBackendApiBase } from "@/lib/apiBase";
-import { createProctorReporter, retryAfterMs, type ProctorEvent } from "./contestProctorEvents";
+import { createProctorReporter, retryAfterMs, toWireEvent, type ProctorEvent } from "./contestProctorEvents";
 
 const URL_EXPECTED = () => `${getBackendApiBase()}/v1/contests/c1/attempts/a1/events`;
+const iso = (ms: number) => new Date(ms).toISOString();
+const wire = (e: ProctorEvent) => toWireEvent(e);
 const ev = (type: ProctorEvent["type"], at = 1): ProctorEvent => ({ type, at });
 const json = (status: number, body: unknown = {}, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers });
@@ -48,7 +50,7 @@ describe("proctor reporter: batching", () => {
     expect(fetchMock.mock.calls[0][0]).toBe(URL_EXPECTED());
     expect(fetchMock.mock.calls[0][1].method).toBe("POST");
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer t");
-    expect(bodyOf(0)).toEqual({ session_token: "tok", events: [ev("window_blur", 1), ev("paste_blocked", 2)] });
+    expect(bodyOf(0)).toEqual({ session_token: "tok", events: [wire(ev("window_blur", 1)), wire(ev("paste_blocked", 2))] });
     // queue is empty again: the timer is gone
     expect(vi.getTimerCount()).toBe(0);
     r.stop();
@@ -60,8 +62,8 @@ describe("proctor reporter: batching", () => {
     await vi.advanceTimersByTimeAsync(5100);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect([0, 1, 2].map((i) => bodyOf(i).events.length)).toEqual([20, 20, 5]);
-    expect(bodyOf(0).events[0].at).toBe(0);
-    expect(bodyOf(2).events[4].at).toBe(44);
+    expect(bodyOf(0).events[0].at).toBe(iso(0));
+    expect(bodyOf(2).events[4].at).toBe(iso(44));
     r.stop();
   });
 
@@ -80,7 +82,7 @@ describe("proctor reporter: alerts", () => {
     r.report(ev(type));
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(bodyOf(0).events).toEqual([ev(type)]);
+    expect(bodyOf(0).events).toEqual([wire(ev(type))]);
     r.stop();
   });
 
@@ -128,7 +130,7 @@ describe("proctor reporter: 429 backoff", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1500);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(bodyOf(1).events.map((e: ProctorEvent) => e.at)).toEqual([7, 8]);
+    expect(bodyOf(1).events.map((e: ProctorEvent) => e.at)).toEqual([iso(7), iso(8)]);
     r.stop();
   });
 
@@ -149,7 +151,7 @@ describe("proctor reporter: 429 backoff", () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(5100);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(bodyOf(1).events).toEqual([ev("tab_hidden", 3)]);
+    expect(bodyOf(1).events).toEqual([wire(ev("tab_hidden", 3))]);
     r.stop();
   });
 });

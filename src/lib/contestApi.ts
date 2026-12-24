@@ -73,6 +73,8 @@ export interface MyContest {
   results_published_at?: string | null;
   /** contest mode (proctored large class): the teacher gets the live proctor view */
   contest_mode?: boolean;
+  single_device?: boolean;
+  face_check?: boolean;
 }
 
 /** One leaderboard row. Students get only names / scores / time; the contest's teacher also gets the rest. */
@@ -142,7 +144,7 @@ export interface ContestInfo {
   contest_mode?: boolean;
   face_check?: boolean;
   single_device?: boolean;
-  /** NOT sent by the backend yet (needs adding to ContestInfoResponse): without them the lobby does not mention shuffling */
+  /** contest mode: this student's questions / options are shuffled */
   shuffle_questions?: boolean;
   shuffle_options?: boolean;
   /** version of the encrypted question bundle the lobby can download early */

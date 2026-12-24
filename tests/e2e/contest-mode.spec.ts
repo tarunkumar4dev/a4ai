@@ -97,6 +97,20 @@ function seal(version: string, questions: unknown[]) {
   return { bundle: { v: version, alg: "AES-256-GCM", iv: iv.toString("base64"), ct: ct.toString("base64") }, key: key.toString("base64") };
 }
 
+const CLIENT_TYPES = ["tab_hidden", "window_blur", "fullscreen_exit", "camera_lost", "face_away", "face_back", "multiple_faces",
+  "face_check_unavailable", "paste_blocked", "copy_blocked", "print_attempt"];
+/** why the backend would answer 422 to this POST /events body, or null */
+function eventsBodyErrors(body: any): string | null {
+  if (typeof body?.session_token !== "string" || !body.session_token) return "session_token must be a string";
+  if (!Array.isArray(body.events) || body.events.length > 20) return "events must be a list of at most 20";
+  for (const e of body.events) {
+    if (!CLIENT_TYPES.includes(e?.type)) return `unknown event type ${JSON.stringify(e?.type)}`;
+    if (typeof e.at !== "string" || Number.isNaN(Date.parse(e.at))) return "at must be an ISO string";
+    if (e.detail !== undefined && (typeof e.detail !== "string" || e.detail.length > 200)) return "detail must be a string of at most 200 characters";
+  }
+  return null;
+}
+
 type Call = { method: string; path: string; query: string; body: any; at: number };
 type Reply = { status: number; body: unknown };
 
@@ -109,6 +123,8 @@ class Backend {
   /** POST .../events: 202 {accepted: n}; 409 {code: "SESSION_REPLACED", detail}; 404; 422 */
   events: Reply | null = null;
   submit: Reply = { status: 200, body: { attempt_id: AID, status: "submitted", score: 1, total_marks: 3, percentage: 33, answered_count: 1, total_questions: 3 } };
+  /** reasons the strict /events mock answered 422 (must stay empty) */
+  rejected: string[] = [];
   bundle: unknown = null;
   myContests: unknown[] = [];
 
@@ -119,7 +135,7 @@ class Backend {
   get submits() { return this.of(/^POST .*\/submit$/); }
   get bundles() { return this.of(/^GET .*\/bundle$/); }
   /** every proctor event sent so far, flattened */
-  get eventList(): { type: string; at: number; detail?: unknown }[] { return this.eventCalls.flatMap((c) => c.body?.events ?? []); }
+  get eventList(): { type: string; at: string; detail?: unknown }[] { return this.eventCalls.flatMap((c) => c.body?.events ?? []); }
 
   async install(page: Page) {
     await page.route(/\/api\/v1\/contests\//, async (route: Route) => {
@@ -136,7 +152,12 @@ class Backend {
       if (/^[^/]+\/bundle$/.test(path)) return this.bundle ? send({ status: 200, body: this.bundle }) : send({ status: 404, body: { detail: "no bundle" } });
       if (/\/start$/.test(path)) return send(this.start(body, this.starts.length));
       if (/\/progress$/.test(path)) return send(this.progress);
-      if (/\/events$/.test(path)) return send(this.events ?? { status: 202, body: { accepted: Array.isArray(body?.events) ? body.events.length : 0 } });
+      if (/\/events$/.test(path)) {
+        // strict like the backend (ProctorEventsRequest): a body it would refuse is a 422, so a regression fails the test
+        const bad = eventsBodyErrors(body);
+        if (bad) { this.rejected.push(bad); return send({ status: 422, body: { detail: [{ loc: ["body"], msg: bad }] } }); }
+        return send(this.events ?? { status: 202, body: { accepted: body.events.length } });
+      }
       if (/\/submit$/.test(path)) return send(this.submit);
       if (/\/leaderboard$/.test(path)) return send({ status: 200, body: { contest_id: CID, title: "Contest mode test", total_attempts: 0, attempts: [] } });
       if (/\/proctor$/.test(path)) return send({ status: 200, body: { contest_id: path.split("/")[0], attempts: [
@@ -278,7 +299,8 @@ test.describe("contest mode", () => {
     const call = be.eventCalls.find((c) => c.body.events.some((e: any) => e.type === "paste_blocked"))!;
     expect(call.body.session_token).toBe(TOKEN);
     expect(call.path).toBe(`${CID}/attempts/${AID}/events`);
-    expect(typeof call.body.events[0].at).toBe("number");
+    expect(typeof call.body.events[0].at).toBe("string");
+    expect(be.rejected).toEqual([]);
     // a blocked paste is a record for the teacher, not a tab-switch warning
     await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 0/5");
   });
@@ -293,6 +315,7 @@ test.describe("contest mode", () => {
     });
     await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 1/5");
     await expect.poll(() => be.eventList.some((e) => e.type === "tab_hidden"), { timeout: 8_000 }).toBe(true);
+    expect(be.rejected).toEqual([]);
   });
 
   test("contest mode saves 10 s after a change, with the session token (not 2 s)", async ({ page }) => {
@@ -508,6 +531,7 @@ test.describe("contest mode", () => {
       // the fake camera shows no face: face_away after ~5 s (or face_check_unavailable if the model cannot run here)
       await expect.poll(() => be.eventList.some((e) => /^(face_away|face_check_unavailable|multiple_faces)$/.test(e.type)), { timeout: 45_000 }).toBe(true);
       await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 0/5");
+      expect(be.rejected).toEqual([]);   // the face events (object detail) went out as valid strings
     });
   });
 });
