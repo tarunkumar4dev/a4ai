@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import FloatingMic from "./FloatingMic";
 import { setVoiceStatus, type VoiceStatus } from "@/lib/voice/surface";
+import { readFileSync } from "node:fs";
 
 const render = (status: VoiceStatus, path = "/dashboard") => {
   setVoiceStatus(status);
@@ -46,5 +47,19 @@ describe("floating mic states", () => {
   it("sits below modals, menus and bottom bars (z-45)", () => {
     expect(render("idle")).toContain("z-[45]");
     setVoiceStatus("idle");
+  });
+});
+
+describe("floating mic hides while scrolling down", () => {
+  it("down past the threshold hides, up shows, the top always shows", async () => {
+    const { nextHidden, SCROLL_HIDE_THRESHOLD: T } = await import("@/hooks/useHideOnScroll");
+    expect(nextHidden(100, 100 + T + 1, false)).toBe(true);   // scrolling down
+    expect(nextHidden(300, 300 - T - 1, true)).toBe(false);   // scrolling up
+    expect(nextHidden(300, 303, true)).toBe(true);            // jitter: no change
+    expect(nextHidden(50, 0, true)).toBe(false);              // back at the top
+  });
+  it("is never hidden while listening, thinking or speaking (the hook gets keep = true)", () => {
+    const src = readFileSync("src/components/voice/FloatingMic.tsx", "utf8");
+    expect(src).toMatch(/useHideOnScroll\(isListening \|\| isProcessing \|\| isSpeaking/);
   });
 });

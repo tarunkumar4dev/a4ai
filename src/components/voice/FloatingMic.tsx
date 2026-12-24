@@ -12,6 +12,7 @@
 // - Architectural obstruction hiding: smoothly vanishes when the mobile sidebar / drawer opens
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useHideOnScroll } from "@/hooks/useHideOnScroll";
 import { AlertTriangle, Loader2, Mic, MicOff, Volume2 } from "lucide-react";
 import { useVoiceConfig } from "@/lib/voice/useVoiceConfig";
 import { recordingSupported } from "@/lib/voice/ptt";
@@ -241,12 +242,17 @@ export default function FloatingMic({ uid, onOpen, dockVariant: dockProp = "cent
   // what the state is called (shown in a label above the button and read by screen readers)
   const stateLabel = isListening ? "Listening…" : isProcessing ? "Thinking…" : isSpeaking ? "Speaking…"
     : isDenied ? "Mic blocked" : isError ? "Voice unavailable" : null;
+  // scrolling down on a phone: slide the mic out of the way; back on scroll up / when scrolling stops.
+  // Never while it is busy (listening, thinking, speaking) or being dragged.
+  const scrolledAway = useHideOnScroll(isListening || isProcessing || isSpeaking || isDragging || heldDown);
+  const hidden = isObstructed || scrolledAway;
 
   return (
     <div
-      className={`fixed z-[45] select-none transition-opacity duration-200 ease-out sm:hidden ${
-        isObstructed ? "pointer-events-none opacity-0" : "opacity-100"
+      className={`fixed z-[45] select-none transition-[opacity,transform] duration-200 ease-out sm:hidden ${
+        hidden ? "pointer-events-none translate-y-6 opacity-0" : "opacity-100"
       }`}
+      data-scrolled-away={scrolledAway || undefined}
       style={
         pos
           ? {
@@ -271,10 +277,10 @@ export default function FloatingMic({ uid, onOpen, dockVariant: dockProp = "cent
               height: `${BUTTON_SIZE}px`,
             }
       }
-      aria-hidden={isObstructed}
+      aria-hidden={hidden}
     >
       <span className="sr-only" aria-live="polite">{stateLabel ?? ""}</span>
-      {stateLabel && !isObstructed && (
+      {stateLabel && !hidden && (
         <span
           className={`pointer-events-none absolute bottom-full mb-2 whitespace-nowrap rounded-ds-full border px-2.5 py-1 text-ds-xs font-semibold shadow-ds-sm ${
             dockVariant === "right" ? "right-0" : "left-1/2 -translate-x-1/2"
@@ -290,6 +296,7 @@ export default function FloatingMic({ uid, onOpen, dockVariant: dockProp = "cent
         type="button"
         data-testid="floating-mic"
         data-state={voiceStatus}
+        tabIndex={hidden ? -1 : 0}
         aria-label={stateLabel ? `Ask a4ai by voice — ${stateLabel}` : "Ask a4ai by voice"}
         title="Bol kar poochhiye"
         onPointerDown={handlePointerDown}

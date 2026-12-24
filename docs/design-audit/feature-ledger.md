@@ -52,7 +52,7 @@ New since main: 6 (Collapse, Home colour picker, Reset to default, three Home ti
 | 34 | Profile menu: Logout | Account menu: Log out | yes | e2e |
 | 35 | Help bubble (StaticSarthi) + chips that open tabs | Bottom-right, same component | yes | capture |
 | 36 | Ask a4ai launcher (desktop) + agent sheet | Same, z-45 | yes | e2e (agent.spec) |
-| 37 | Floating mic (phones) | Same, restyled, bottom-right on teacher routes | yes | unit + capture |
+| 37 | Floating mic (phones) | Same, restyled, bottom-right on teacher routes; slides away while scrolling down, back on scroll up / stop, never while listening, thinking or speaking | yes | unit + e2e |
 | 38 | Shortcuts: Ctrl/⌘+K, Ctrl/⌘+Shift+O, "/" | Unchanged (AskA4aiLauncher) | yes | e2e (agent.spec) |
 | 39 | `?tab=` deep links (assignments, modules, agent, analytics, tests, fees) | Unchanged | yes | e2e |
 

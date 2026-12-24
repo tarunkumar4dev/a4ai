@@ -233,4 +233,22 @@ test.describe("phone", () => {
     await page.getByRole("button", { name: "Search tests and tools" }).click();
     await expect(page.getByRole("searchbox", { name: "Search tests and tools" })).toBeFocused();
   });
+
+  test("row 37: the floating mic slides away while scrolling down and comes back when scrolling stops", async ({ page }) => {
+    await install(page);
+    await page.goto("/dashboard");
+    await expect(page.getByTestId("home-create-test")).toBeVisible({ timeout: 30_000 });
+    const mic = page.getByTestId("floating-mic");
+    await expect(mic).toBeVisible({ timeout: 30_000 });
+    const box = mic.locator("xpath=..");
+    // scroll <main> down in small steps, as a finger would
+    await page.evaluate(async () => {
+      const m = document.querySelector("main")!;
+      for (let i = 0; i < 6; i++) { m.scrollTop += 60; await new Promise((r) => setTimeout(r, 30)); }
+    });
+    await expect(box).toHaveAttribute("data-scrolled-away", "true");
+    await expect(box).toHaveAttribute("aria-hidden", "true");
+    await expect(box).not.toHaveAttribute("data-scrolled-away", "true", { timeout: 3_000 }); // stopped → back
+    await expect(mic).toBeVisible();
+  });
 });
