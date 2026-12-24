@@ -1,6 +1,12 @@
--- 66_result_links.sql — Phase 1 parent results from the TEACHER'S OWN WhatsApp (backend repo:
--- docs/whatsapp-parent-delivery.md, "Phase 1: teacher-number delivery"). Written 23 Dec 2026.
--- Local test: supabase/tests/66_result_links_test.py (pgserver, never live).
+-- 68_result_links.sql — Phase 1 parent results from the TEACHER'S OWN WhatsApp (backend repo:
+-- docs/whatsapp-parent-delivery.md, "Phase 1: teacher-number delivery"). Written 23 Dec 2026 as 66; renumbered to 68
+-- on 24 Dec 2026 because main took 66 (66_roll_no_per_class) and feat/key-confirm took 67 (67_key_confirm).
+-- Local test: supabase/tests/68_result_links_test.py (pgserver, never live) — not written yet (Phase 1 paused).
+--
+-- DEPENDENCY ORDER: needs 01 (a4_can_view_student), 12 (check_sessions / check_sheets), 52 (parent_pdf_links, left
+-- untouched) and 55 (check_sheets.review_blocked) — all live as of 24 Dec 2026. Independent of 66 (roll no per class),
+-- 67 (key confirm) and 69 (login email fallback): it can be applied before or after any of them; the number only keeps
+-- the folder in the order the files were written.
 --
 -- WHAT IT ADDS (all new objects; 52_parent_pdf_links and its 7-day /p/ links are untouched and keep working)
 --   result_links                — a4ai.in/r/<token> → the CURRENT marked copy of one checked sheet. The token is
@@ -21,7 +27,7 @@
 --   anon:                    nothing
 --
 -- HOW TO RUN: whole file in the SQL editor; the VERIFY block at the end must print (f, f, f, t, t).
--- Rollback: 66_result_links_rollback.sql.
+-- Rollback: 68_result_links_rollback.sql.
 
 begin;
 

@@ -1,4 +1,4 @@
--- Rollback of 66_result_links.sql. Every /r/ link stops working (the backend shows "link expired"); the send-queue
+-- Rollback of 68_result_links.sql (was 66_result_links.sql before the 24 Dec 2026 renumbering). Every /r/ link stops working (the backend shows "link expired"); the send-queue
 -- state and number confirmations are lost. 52's /p/ links are not affected.
 begin;
 drop function if exists public.result_link_viewed(text);
