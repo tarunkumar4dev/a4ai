@@ -4,6 +4,7 @@
 // the reason and date, so it can't pass as proof of payment. Making a PDF never writes anything.
 import type { Ledger, ReceiptData } from "./feesApi";
 import { fmtDate, modeLabel } from "./format";
+import { ensureLatestBuild } from "@/lib/buildVersion";
 
 /** "Rs. 1,50,000" / "Rs. 1,500.50" — Indian grouping without the ₹ glyph. */
 export function pdfINR(amount: number | string | null | undefined): string {
@@ -28,6 +29,7 @@ export function receiptFacts(r: ReceiptData): [string, string][] {
 }
 
 export async function downloadReceiptPdf(r: ReceiptData): Promise<void> {
+  await ensureLatestBuild();   // D6: never a PDF from a build older than the live one
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ unit: "mm", format: "a4" });
   const W = 210, L = 18, R = W - 18;
@@ -130,6 +132,7 @@ export function statementRows(L: Ledger): StatementRow[] {
 export const statementFileName = (name: string) => `Fee_statement_${name.replace(/[^\w-]+/g, "_")}.pdf`;
 
 export async function downloadStatementPdf(L: Ledger, instituteName: string): Promise<void> {
+  await ensureLatestBuild();   // D6: never a PDF from a build older than the live one
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ unit: "mm", format: "a4" });
   const W = 210, L0 = 14, R = W - 14;

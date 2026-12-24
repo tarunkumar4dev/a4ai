@@ -27,6 +27,7 @@ import { safeList, safeText } from "./reportLanguage";
 import { classAverage, observations, topicsToFocus, type ClassAverage } from "./reportSummary";
 import { markedCopyPages } from "./markedCopyExport";
 import { type Measure, type Slice, answerInkExtent, answerRegions, inkGridFromLuma, wrapText } from "./markedCopyLayout";
+import { ensureLatestBuild } from "@/lib/buildVersion";
 
 const W = 1240, H = 1754;             // A4 at 150 dpi
 const PAGE_QUALITY = 0.88;
@@ -878,6 +879,7 @@ export async function buildAdvancedReportPdf(
 ): Promise<Blob> {
   const r = sheet.ai_result;
   if (!r) throw new Error("This copy has not been checked yet.");
+  await ensureLatestBuild();   // D6: never a PDF from a build older than the live one
 
   const paperMax = session.rubric ? countedTotal(session.rubric) : (r.max_marks || 0);
   const all = r.graded_questions || [];

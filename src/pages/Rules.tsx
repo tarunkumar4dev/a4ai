@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { ensureLatestBuild, StaleBuildError } from "@/lib/buildVersion";
 import * as lucide from "lucide-react";
 
 /**
@@ -137,6 +138,7 @@ const Rules: React.FC<ContestRulesProps> = ({
 
   const downloadPdf = async () => {
     try {
+      await ensureLatestBuild();   // D6: never a PDF from a build older than the live one
       const { jsPDF } = await import("jspdf");
       const doc = new jsPDF({ unit: "pt" });
       const marginX = 48;
@@ -181,6 +183,7 @@ const Rules: React.FC<ContestRulesProps> = ({
       const fileName = `Contest_Rules_${contestType.replace(/\s+/g, "_")}.pdf`;
       doc.save(fileName);
     } catch (e) {
+      if (e instanceof StaleBuildError) return;   // the page is reloading onto the new build
       console.error(e);
       // Fallback: download a .txt if jsPDF isn’t available
       const all = [

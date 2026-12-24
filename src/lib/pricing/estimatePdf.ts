@@ -1,11 +1,13 @@
 // src/lib/pricing/estimatePdf.ts — "Download estimate" on /pricing: one A4 page made in the browser (jsPDF, loaded only
 // when used). The standard PDF fonts have no "₹" or "×", so amounts read "Rs. 1,234" and "40 x Rs. 2".
 import { audienceLabel, estimate, planUrl, rupees, totalRupees, type CustomPlan } from "./customPlan";
+import { ensureLatestBuild } from "@/lib/buildVersion";
 
 /** Text the built-in PDF fonts can draw. */
 export const pdfText = (s: string) => s.replace(/₹/g, "Rs. ").replace(/×/g, "x");
 
 export async function downloadEstimatePdf(plan: CustomPlan): Promise<void> {
+  await ensureLatestBuild();   // D6: never a PDF from a build older than the live one
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ unit: "mm", format: "a4" });
   const L = 20, R = 190;

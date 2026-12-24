@@ -22,9 +22,10 @@ import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Note, type Rect, type Tick,
-  chipText, findSpot, inkGridFromLuma, layoutOnPage, marksText as qMarksText, questionComment,
+  chipText, findSpot, inkGridFromLuma, layoutOnPage, marksText as qMarksText, oneMarkPerRegion, questionComment,
   subpartLine, summaryRows, wrapText,
 } from "./markedCopyLayout";
+import { ensureLatestBuild } from "@/lib/buildVersion";
 
 const RED = "#DC2626";
 const RED_LIGHT = "#FCA5A5";
@@ -165,11 +166,17 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
   // clear of it, and findSpot already keeps it off the student's writing as far as the page allows.
   const textW = opts.totalText ? measure(opts.totalText, totalFont) : 0;
   const ring = opts.totalText && opts.ovalVariant != null ? ringSize(textW, 62 * s) : null;
+  let bandTotal: string | null = null;
   if (opts.totalText) {
     const tw = ring ? ring.w : textW + 40 * s, th = ring ? ring.h : 92 * s;
-    total = findSpot(grid, tw, th, { anchorY: 0, minY: 8 * s, maxY: Math.max(h * 0.16, th + 16 * s), minX: w * 0.35, pageW: w, pad, taken: [] })
-      ?? { x: w - pad - tw, y: 8 * s, w: tw, h: th, ink: 1 };
-    taken.push(total);
+    const spot = findSpot(grid, tw, th, { anchorY: 0, minY: 8 * s, maxY: Math.max(h * 0.16, th + 16 * s), minX: w * 0.35, pageW: w, pad, taken: [] });
+    // nothing is written over the student's work: no blank spot at the top → the total heads the notes instead
+    if (spot && spot.ink === 0) {
+      total = spot;
+      taken.push(total);
+    } else {
+      bandTotal = `Total: ${opts.totalText}`;
+    }
   }
 
   const layout = layoutOnPage(questions, {
@@ -177,7 +184,7 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
     blockWidth: Math.min(w * 0.36, 430 * s), fonts, measure, firstMarker: opts.firstMarker, taken,
     assignmentMode: opts.assignmentMode,
   });
-  const band = notesBand(measure, layout.notes, [...opts.extraNotes, ...opts.sheetNotes], w, s);
+  const band = notesBand(measure, layout.notes, [...(bandTotal ? [bandTotal] : []), ...opts.extraNotes, ...opts.sheetNotes], w, s);
 
   const canvas = document.createElement("canvas");
   canvas.width = w;
@@ -366,6 +373,7 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
   const r = sheet.ai_result;
   if (!r) throw new Error("This copy has not been checked yet.");
   options.signal?.throwIfAborted();
+  await ensureLatestBuild();   // D6: never a PDF from a build older than the live one
   const pages = markedCopyPages(sheet);
   if (!pages.length) throw new Error("No page images to mark.");
   const [{ jsPDF }, urls] = await Promise.all([
@@ -374,16 +382,25 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
 
   const byPage = new Map<number, GradedQuestion[]>();
   const placeable = (q: GradedQuestion) => q.page_index != null && q.page_index >= 0 && q.page_index < pages.length;
+  // A question the student did not attempt has no answer to mark: it is never stamped on a page (it used to pile
+  // "N.A." onto page 1 over the handwriting, D5) — the summary table lists it.
   for (const q of r.graded_questions || []) {
-    if (q.counted === false || !placeable(q)) continue;
+    if (q.counted === false || q.not_attempted || !placeable(q)) continue;
     byPage.set(q.page_index!, [...(byPage.get(q.page_index!) || []), q]);
   }
+  // One mark per written block: the mapping's region when the copy has one, else the same page + start line.
+  const regionOf = (q: GradedQuestion) => {
+    const primary = r.mapping?.assignment?.[String(q.q_no)]?.primary;
+    if (primary) return `r:${primary}`;
+    return q.y_start != null ? `p:${q.page_index}:${q.y_start}` : null;
+  };
+  for (const [page, list] of byPage) byPage.set(page, oneMarkPerRegion(list, regionOf));
   const assignmentMode = session.rubric?.document_type === "assignment";
 
   // Older results (before page_index existed) or answers the grader could not place: written in the notes under
   // page 1 (marks + comment, or qualitative status + comment for assignments).
   const unplacedNotes = (r.graded_questions || [])
-    .filter(q => q.counted !== false && !placeable(q))
+    .filter(q => q.counted !== false && !q.not_attempted && !placeable(q))
     .map(q => {
       const c = questionComment(q);
       return `${qMarksText(q, assignmentMode)}${c ? ` — ${c}` : ""} (answer not located on the pages)`;

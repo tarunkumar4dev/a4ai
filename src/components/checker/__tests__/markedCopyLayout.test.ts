@@ -3,7 +3,7 @@ import fixture from "./fixtures/markedCopy2Page.json";
 import type { GradedQuestion } from "../AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Rect, answerRegions, chipText, findSpot, inkGridFromLuma, inkIn, inkRowRuns, answerInkExtent,
-  layoutOnPage, marksText, questionComment, subpartLine, summaryRows, tickOf, wrapText,
+  layoutOnPage, marksText, oneMarkPerRegion, questionComment, subpartLine, summaryRows, tickOf, wrapText,
 } from "../markedCopyLayout";
 
 // 10 px per character: deterministic stand-in for canvas measureText
@@ -116,31 +116,49 @@ describe("marks on the page (2-page fixture copy)", () => {
     expect(notes.map(n => n.q_no)).toContain("2");
   });
 
-  it("the red pen avoids the student's writing", () => {
+  it("the red pen never touches the student's writing (D5)", () => {
     const g = grid((x) => x < 800);
     const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: g });
     for (const p of placed) expect(p.chip.ink).toBe(0);
-    for (const p of placed) if (p.block) expect(p.block.ink).toBeLessThanOrEqual(0.03);
+    for (const p of placed) if (p.block) expect(p.block.ink).toBe(0);
+    for (const p of placed) expect(p.stroke).toBeNull();
   });
 
-  it("nothing overlaps, even with Q8/Q9/Q10 crowded together", () => {
+  it("nothing overlaps, even with Q8/Q9/Q10 crowded together; the unattempted Q12 is not marked", () => {
     const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x < 800) });
-    expect(placed.map(p => p.q_no)).toEqual(["8", "9", "10", "11", "12"]);
+    expect(placed.map(p => p.q_no)).toEqual(["8", "9", "10", "11"]);
     const b = boxes(placed);
     for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) expect(overlap(b[i], b[j])).toBe(false);
     for (const r of b) { expect(r.x).toBeGreaterThanOrEqual(0); expect(r.x + r.w).toBeLessThanOrEqual(W); }
   });
 
-  it("a page full of writing: marks still on the page, every comment in full in the notes with markers", () => {
+  it("a page full of writing, no margin anywhere: nothing on the page, the marks and comments in the notes", () => {
     const { placed, notes } = layoutOnPage(onPage(1), { ...OPTS, grid: grid(() => true), firstMarker: 3 });
-    expect(placed).toHaveLength(5);
-    expect(placed.every(p => p.block === null)).toBe(true);
-    expect(notes.map(n => n.marker)).toEqual(["③", "④", "⑤", "⑥"]);
-    expect(notes.map(n => n.q_no)).toEqual(["8", "9", "10", "11"]);
-    expect(notes[0].text).toBe(questionComment(qs[2]));
-    expect(notes[3].text).toBe(`${subpartLine(qs[5])} — Missing the final numerical answer with units.`);
+    expect(placed).toHaveLength(0);
+    expect(notes.map(n => n.q_no)).toEqual(["8", "9", "10", "11"]);   // Q12 was not attempted: summary only
+    expect(notes.every(n => n.marker === "")).toBe(true);            // no marker: nothing on the page to point from
+    expect(notes[0].text).toBe(`2/4 — ${questionComment(qs[2])}`);
+    expect(notes[3].text).toBe(`${chipText(qs[5])} — ${subpartLine(qs[5])} — Missing the final numerical answer with units.`);
+  });
+
+  it("with a margin, a comment with no blank paper under its answer goes to the notes with a marker", () => {
+    // writing x 160..1150 on every line: margin on the left, no blank paper under any answer
+    const { placed, notes } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x >= 160 && x < 1150), firstMarker: 3 });
     expect(placed.find(p => p.q_no === "8")!.text).toBe("2/4 ③");
-    expect(placed.find(p => p.q_no === "12")!.text).toBe("N.A.");   // nothing to say: no marker
+    for (const q of ["8", "9", "10", "11"]) {
+      const p = placed.find(x => x.q_no === q);
+      const own = notes.filter(n => n.q_no === q);
+      if (p) {                                     // in the margin; its comment in the notes, pointed to by a marker
+        expect(p.chip.ink).toBe(0);
+        expect(p.chip.x + p.chip.w).toBeLessThanOrEqual(160);
+        expect(own.every(n => n.marker !== "")).toBe(true);
+      } else {                                     // marks too wide for the margin: marks + comment in the notes
+        const gq = onPage(1).find(x => x.q_no === q)!;
+        expect(own).toHaveLength(1);
+        expect(own[0].marker).toBe("");
+        expect(own[0].text.startsWith(chipText(gq))).toBe(true);
+      }
+    }
   });
 
   it("like a teacher: marks in the margin right beside the question number, on its line", () => {
@@ -154,32 +172,47 @@ describe("marks on the page (2-page fixture copy)", () => {
     }
   });
 
-  it("no margin: marks just above the 'Ans N)' label, at its left — not in the blank space at the far right", () => {
-    // each answer is written in a block from its start to 40 px before the next one: the gap above a label is blank
+  it("no left margin: marks in the right margin on the question's line — never in a gap inside the writing", () => {
+    // each answer is written from the left edge to x=1000, with a blank gap above each label
     const qsP = onPage(0);
     const inked = (x: number, y: number) => x < 1000 && qsP.some((q, i) => {
       const end = i + 1 < qsP.length ? qsP[i + 1].prefY - 60 : H;
       return y >= q.prefY && y < end;
     });
     const { placed } = layoutOnPage(qsP, { ...OPTS, grid: grid(inked) });
+    expect(placed).toHaveLength(qsP.length);
     for (const p of placed) {
       const q = qsP.find(x => x.q_no === p.q_no)!;
-      expect(p.chip.x).toBeLessThan(W * 0.3);
-      expect(p.chip.y).toBeLessThan(q.prefY);
-      expect(q.prefY - p.chip.y).toBeLessThanOrEqual(90);
+      expect(p.chip.ink).toBe(0);
+      expect(p.chip.x).toBeGreaterThanOrEqual(1000);                     // right of the writing
+      expect(Math.abs(p.chip.y - q.prefY)).toBeLessThanOrEqual(2 * 50);  // on the question's line
     }
   });
 
-  it("a big tick / cross across each long answer; none for a blank answer", () => {
-    const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x < 800) });
-    const q12 = placed.find(p => p.q_no === "12")!;
-    expect(q12.stroke).toBeNull();
-    const withStroke = placed.filter(p => p.stroke);
-    expect(withStroke.length).toBeGreaterThan(0);
-    for (const p of withStroke) {
-      const q = onPage(1).find(x => x.q_no === p.q_no)!;
-      expect(p.stroke!.y).toBeGreaterThan(q.prefY);                      // over the answer, below its label
+  it("no big tick / cross across any answer: the tick is the small one in the margin with the marks (D5)", () => {
+    for (const g of [grid(), grid((x) => x < 800), grid((x) => x >= 160 && x < 1150)]) {
+      const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: g });
+      expect(placed.every(p => p.stroke === null)).toBe(true);
     }
+  });
+
+  it("an unattempted question is never marked on a page, wherever the grader put it", () => {
+    const na = { ...qs[6], not_attempted: true, page_index: 0, y_start: null, prefY: 500 } as GradedQuestion & { prefY: number };
+    const { placed, notes } = layoutOnPage([...onPage(0), na], { ...OPTS, grid: grid((x) => x < 800) });
+    expect(placed.map(p => p.q_no)).not.toContain(na.q_no);
+    expect(notes.map(n => n.q_no)).not.toContain(na.q_no);
+    expect(placed.map(p => p.text).join(" ")).not.toContain("N.A.");
+  });
+
+  it("one mark per answer region", () => {
+    const a = { ...qs[0], q_no: "5", page_index: 0, y_start: 300, marks_awarded: 0 } as GradedQuestion;
+    const b = { ...qs[0], q_no: "7", page_index: 0, y_start: 300, marks_awarded: 2 } as GradedQuestion;
+    const c = { ...qs[0], q_no: "8", page_index: 0, y_start: 600 } as GradedQuestion;
+    const byStart = (q: GradedQuestion) => `p:${q.page_index}:${q.y_start}`;
+    expect(oneMarkPerRegion([a, b, c], byStart).map(q => q.q_no)).toEqual(["7", "8"]);   // the one with marks
+    const notCounted = { ...b, counted: false };
+    expect(oneMarkPerRegion([a, notCounted], byStart).map(q => q.q_no)).toEqual(["5"]);
+    expect(oneMarkPerRegion([a, b], () => null).map(q => q.q_no)).toEqual(["5", "7"]);  // no region known: both
   });
 
   it("taken boxes (the total on page 1) are never written over", () => {

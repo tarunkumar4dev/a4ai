@@ -235,22 +235,6 @@ export function answerEndSpot(g: InkGrid, fit: (width: number) => { lines: strin
   return null;
 }
 
-/** The big tick / cross a teacher draws across the answer itself (a see-through pen stroke, no backing). */
-function strokeSpot(g: InkGrid, startY: number, endY: number, chipH: number, pageW: number, taken: Rect[]): Rect | null {
-  const top = startY + chipH * 0.5;
-  // over the writing, not the blank paper after it: stop at the answer's last inked row
-  const last = inkBottomAt(g, top, endY);
-  const bottom = Math.min(endY - chipH * 0.15, last == null ? endY : last);   // the remark goes right below
-  const size = Math.min((bottom - top) * 0.85, pageW * 0.13);
-  if (size < chipH * 1.1) return null;                    // a one-line answer: the small tick by the marks is enough
-  const y = top + (bottom - top - size) / 2;
-  for (const f of [0.6, 0.45, 0.75, 0.3]) {
-    const r = { x: pageW * f - size / 2, y, w: size, h: size };
-    if (!taken.some(t => overlaps(r, t, 4))) return r;
-  }
-  return null;
-}
-
 // ── Marks on the page ───────────────────────────────────────────────
 
 export type Tick = "full" | "partial" | "zero" | "none";
@@ -271,10 +255,11 @@ export const chipText = (q: GradedQuestion, assignmentMode = false) => {
 
 export interface OnPage {
   q_no: string;
-  chip: Rect & { ink: number };           // circled marks — always on the page, at the question's number
+  chip: Rect & { ink: number };           // circled marks — in the page margin, on the question's line
   text: string;                           // "3/4" (+ " ①" when the comment went to the notes)
   tick: Tick;
-  /** the big tick / cross across the answer; null → the small tick goes beside the marks instead */
+  /** Always null since D5 (fix/marked-copy-render): nothing is drawn across the student's writing; the tick is
+   *  the small one inside the marks. Kept in the shape so callers and older tests read the same object. */
   stroke: Rect | null;
   /** sub-part marks (first `subLines` lines, small font) + comment, only on blank paper */
   block: (Rect & { ink: number; lines: string[]; subLines: number }) | null;
@@ -283,10 +268,100 @@ export interface Note { marker: string; q_no: string; text: string }
 export interface PageMarks { placed: OnPage[]; notes: Note[] }
 
 /**
- * Marks for every answer on one page, in answer order, the way a teacher marks a copy: the circled marks at the
- * question's number (teacherSpot — margin / above the "Ans 3)" label; to the right on the same line only when that is
- * all writing; the renderer puts a white backing under it if it must sit on ink), a big tick / cross across the
- * answer itself, and the comment only on near-blank paper between this answer and the next — otherwise marker + note.
+ * Where the page's writing is, left to right: the edges most written rows start / end at (10th / 90th percentile,
+ * so a stray mark in the margin does not move them). null for a page with no writing.
+ */
+export function textEdges(g: InkGrid, top: number, bottom: number): { left: number; right: number } | null {
+  const lefts: number[] = [], rights: number[] = [];
+  const r0 = Math.max(0, Math.floor(top / g.cell)), r1 = Math.min(g.rows, Math.ceil(bottom / g.cell));
+  for (let r = r0; r < r1; r++) {
+    let first = -1, last = -1, n = 0;
+    for (let c = 0; c < g.cols; c++) {
+      if (!g.ink[r * g.cols + c]) continue;
+      n += 1;
+      if (first < 0) first = c;
+      last = c;
+    }
+    if (n >= 2) { lefts.push(first); rights.push(last); }
+  }
+  if (!lefts.length) return null;
+  lefts.sort((a, b) => a - b);
+  rights.sort((a, b) => a - b);
+  const left = lefts[Math.floor((lefts.length - 1) * 0.1)] * g.cell;
+  const right = (rights[Math.ceil((rights.length - 1) * 0.9)] + 1) * g.cell;
+  return { left, right };
+}
+
+/**
+ * The circled marks' spot in the MARGIN: the strip left of the page's writing first, then the strip right of it,
+ * on the question's line or as close to it as the margin allows — only where there is no ink at all and nothing
+ * else is written. null when neither margin has room: the marks then go to the notes under the page. A page with no
+ * writing is all margin.
+ */
+export function marginSpot(g: InkGrid, w: number, h: number, o: {
+  anchorY: number; top: number; bottom: number; pageW: number; pad: number; taken: Rect[];
+  edges: { left: number; right: number } | null; reach: number; gap?: number;
+}): (Rect & { ink: number }) | null {
+  const gap = o.gap ?? 6;
+  const zones: [number, number][] = [];
+  if (!o.edges) zones.push([o.pad, o.pageW - o.pad - w]);
+  else {
+    const leftMax = o.edges.left - gap - w;
+    if (leftMax >= o.pad) zones.push([o.pad, leftMax]);
+    const rightMin = o.edges.right + gap;
+    if (o.pageW - o.pad - w >= rightMin) zones.push([rightMin, o.pageW - o.pad - w]);
+  }
+  const yStep = Math.max(g.cell, h / 4);
+  const ys: number[] = [];
+  for (let d = 0; d <= o.reach + 1e-6; d += yStep) {
+    for (const y of d === 0 ? [o.anchorY - h * 0.2] : [o.anchorY - h * 0.2 - d, o.anchorY - h * 0.2 + d]) {
+      if (y >= o.top && y + h <= o.bottom) ys.push(y);
+    }
+  }
+  for (const [x0, x1] of zones) {
+    const xStep = Math.max(g.cell, w / 6);
+    for (const y of ys) {
+      // in the left margin hug the writing (next to the question number); in the right one, the page edge side
+      const xs: number[] = [];
+      for (let x = x0; x <= x1 + 1e-6; x += xStep) xs.push(x);
+      if (x0 === o.pad && o.edges) xs.reverse();
+      for (const x of xs) {
+        const r = { x, y, w, h };
+        if (o.taken.some(t => overlaps(r, t, gap))) continue;
+        if (inkIn(g, r) === 0) return { ...r, ink: 0 };
+      }
+    }
+  }
+  return null;
+}
+
+/** One mark per answer region: when several graded questions point at the same written block (the mapping's region,
+ *  else the same page and start), only one is marked on the page — counted before not counted, attempted before not,
+ *  then the higher marks. The others are in the summary table. */
+export function oneMarkPerRegion<T extends GradedQuestion>(questions: T[], regionOf: (q: T) => string | null): T[] {
+  const best = new Map<string, T>();
+  const keep: T[] = [];
+  const rank = (q: T) => [q.counted === false ? 0 : 1, q.not_attempted ? 0 : 1, effectiveMarks(q) || 0];
+  const better = (a: T, b: T) => {
+    const ra = rank(a), rb = rank(b);
+    for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] > rb[i];
+    return false;
+  };
+  for (const q of questions) {
+    const key = regionOf(q);
+    if (key == null) { keep.push(q); continue; }
+    const cur = best.get(key);
+    if (!cur) { best.set(key, q); keep.push(q); }
+    else if (better(q, cur)) { keep[keep.indexOf(cur)] = q; best.set(key, q); }
+  }
+  return keep;
+}
+
+/**
+ * Marks for every answer on one page, in answer order, the way a teacher marks a copy without writing on the
+ * student's work: the circled marks in the margin on the question's line (marginSpot; the notes under the page when
+ * there is no margin), and the comment only on blank paper right under the answer — otherwise marker + note.
+ * A not-attempted question is never marked on a page (it is in the summary table). Nothing is drawn over ink.
  * `chipSize(text)` gives the chip's size for its text.
  */
 export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], o: {
@@ -295,12 +370,13 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
   blockWidth: number; fonts: LayoutFonts; measure: Measure; firstMarker?: number; taken?: Rect[];
   maxBlockInk?: number; assignmentMode?: boolean;
 }): PageMarks {
-  const qs = [...questions].sort((a, b) => a.prefY - b.prefY);
+  const qs = [...questions].filter(q => !q.not_attempted).sort((a, b) => a.prefY - b.prefY);
   const taken: Rect[] = [...(o.taken || [])];
   const placed: OnPage[] = [];
   const notes: Note[] = [];
   const near = o.pageH * 0.06;
-  const maxInk = o.maxBlockInk ?? 0.03;
+  const maxInk = o.maxBlockInk ?? 0;
+  const edges = textEdges(o.grid, o.top, o.bottom);
   let n = (o.firstMarker || 1) - 1;
 
   qs.forEach((q, i) => {
@@ -309,28 +385,26 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
     const comment = questionComment(q);
     const sub = subpartLine(q, Boolean(o.assignmentMode));
     const size = o.chipSize(`${text} ①`);           // room for a marker, whether or not it is needed
-    const minY = Math.max(o.top, q.prefY - size.h * 0.6);
-    const maxY = Math.min(o.bottom, Math.max(q.prefY + near + size.h, minY + size.h));
-    const chip = teacherSpot(o.grid, size.w, size.h, {
-      startY: q.prefY, top: o.top, bottom: o.bottom, pageW: o.pageW, pad: o.pad, taken,
-    }) ?? findSpot(o.grid, size.w, size.h, {     // crowded: anywhere at that height, even over earlier marks' gap
-      anchorY: q.prefY, minY: Math.max(0, minY - near), maxY: Math.min(o.pageH, maxY + near), minX: o.pad,
-      pageW: o.pageW, pad: o.pad, taken, gap: 0,
-    }) ?? { x: o.pageW - o.pad - size.w, y: Math.min(Math.max(o.top, q.prefY), o.bottom - size.h), w: size.w, h: size.h, ink: 1 };
+    const chip = marginSpot(o.grid, size.w, size.h, {
+      anchorY: q.prefY, top: o.top, bottom: o.bottom, pageW: o.pageW, pad: o.pad, taken, edges, reach: near + size.h * 2,
+    });
+    const body = [sub, comment].filter(Boolean) as string[];
+    if (!chip) {
+      // no margin beside this answer: the marks (and anything to say) go to the notes, never onto the writing
+      notes.push({ marker: "", q_no: q.q_no, text: [text, ...body].join(" — ") });
+      return;
+    }
     taken.push(chip);
     const tick = tickOf(q);
-    const stroke = tick === "none" ? null : strokeSpot(o.grid, q.prefY, nextY, size.h, o.pageW, taken);
-    if (stroke) taken.push(stroke);
 
     let block: OnPage["block"] = null;
-    const body = [sub, comment].filter(Boolean) as string[];
     if (body.length) {
       const fit = (width: number) => {
         const subL = sub ? wrapText(sub, width, o.measure, o.fonts.sub) : [];
         const comL = comment ? wrapText(comment, width, o.measure, o.fonts.comment) : [];
         return { lines: [...subL, ...comL], subLines: subL.length, h: subL.length * o.fonts.subH + comL.length * o.fonts.commentH };
       };
-      // on the answer, like a teacher: right under the last line the student wrote — never in a side column
+      // on the answer, like a teacher: right under the last line the student wrote, on blank paper only
       const spot = answerEndSpot(o.grid, fit, {
         startY: q.prefY, endY: Math.min(o.bottom, nextY), pageW: o.pageW, pad: o.pad, taken, maxInk, blockWidth: o.blockWidth,
       });
@@ -344,7 +418,7 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
         notes.push({ marker: m, q_no: q.q_no, text: body.join(" — ") });
       }
     }
-    placed.push({ q_no: q.q_no, chip, text, tick, stroke, block });
+    placed.push({ q_no: q.q_no, chip, text, tick, stroke: null, block });
   });
   return { placed, notes };
 }

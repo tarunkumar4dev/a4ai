@@ -10,6 +10,7 @@ import {
 } from "@/lib/documentContract";
 
 import { normalizePdfFont, type PdfFontOption } from "@/lib/paperBranding";
+import { ensureLatestBuild } from "@/lib/buildVersion";
 
 export interface TestQuestionData {
   id?: string;
@@ -213,6 +214,7 @@ export async function generateTestPaperPdf(
   questions: TestQuestionData[],
   save = true,                      // false → return the PDF (the Checking Link uploads it)
 ): Promise<Blob | void> {
+  await ensureLatestBuild();   // D6: never a PDF from a build older than the live one
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 
@@ -569,6 +571,7 @@ export async function generateAnswerKeyPdf(
   questions: TestQuestionData[],
   save = true,
 ): Promise<Blob | void> {
+  await ensureLatestBuild();   // D6: never a PDF from a build older than the live one
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 
