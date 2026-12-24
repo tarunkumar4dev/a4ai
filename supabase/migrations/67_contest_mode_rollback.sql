@@ -1,6 +1,6 @@
 -- 67_contest_mode_rollback.sql — undo 67_contest_mode.sql without losing data.
 --
---   dropped : contest_save_progress_v2, contest_bump_attempts, the realtime policy, the unique one-active-attempt
+--   dropped : contest_save_progress_v2, contest_bump_attempts, contest_proctor_counts, the realtime policy, the unique one-active-attempt
 --             index and the three contest_proctor_events indexes
 --   renamed : contest_proctor_events -> contest_proctor_events_rb_67, contest_secrets -> contest_secrets_rb_67
 --             (rows kept, still RLS-locked; if that name is taken a timestamp is added). Their primary key and
@@ -28,6 +28,7 @@ end $$;
 
 drop function if exists public.contest_save_progress_v2(uuid, uuid, uuid, jsonb, integer, jsonb, text);
 drop function if exists public.contest_bump_attempts(uuid);
+drop function if exists public.contest_proctor_counts(uuid);
 
 drop index if exists public.contest_attempts_one_active_per_student;
 drop index if exists public.contest_proctor_events_contest_at_idx;

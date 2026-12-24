@@ -130,6 +130,8 @@ export interface ContestInfo {
   class_grade: string;
   board: string;
   logo_base64?: string;
+  /** contest mode: edge-cached logo URL (GET /contests/{id}/logo?v=hash); replaces logo_base64 */
+  logo_url?: string | null;
   duration_minutes: number;
   total_questions: number;
   total_marks: number;
@@ -508,7 +510,25 @@ export const contestApi = {
  * questions are decrypted here. Any problem opening it (no bundle, wrong key, damaged data) → /start again WITHOUT
  * bundle_version, which returns the questions in full.
  */
-export async function startContest(
+const startInFlight = new Map<string, Promise<ContestData>>();
+
+/** One /start in flight per contest: a second tap or a re-render gets the same promise. */
+export function startContest(
+  shortCode: string,
+  studentName?: string,
+  studentEmail?: string,
+  bundleVersion?: string | null,
+): Promise<ContestData> {
+  const running = startInFlight.get(shortCode);
+  if (running) return running;
+  const p = startContestOnce(shortCode, studentName, studentEmail, bundleVersion);
+  startInFlight.set(shortCode, p);
+  const clear = () => { if (startInFlight.get(shortCode) === p) startInFlight.delete(shortCode); };
+  p.then(clear, clear);
+  return p;
+}
+
+async function startContestOnce(
   shortCode: string,
   studentName?: string,
   studentEmail?: string,

@@ -9,6 +9,7 @@
 --   contest_secrets          per-contest bundle key. Its own table because "Anyone can read active contests" exposes
 --                            every column of `contests` to anon. RLS on, no policy, no grant to anon / authenticated.
 --   contest_proctor_events   one row per proctoring event (tab hidden, face away, ...). Same lock-down.
+--   contest_proctor_counts   per-attempt, per-type event totals for the live panel (service_role only)
 --   contest_save_progress_v2 = v1 + "this device must still be the attempt's device" (single_device contests)
 --   contest_bump_attempts    one atomic `total_attempts = total_attempts + 1`
 --   realtime.messages policy a teacher may receive topic 'contest-proctor:<contest id>' only for their own contest
@@ -145,11 +146,28 @@ begin
 end
 $fn$;
 
+-- 7b. contest_proctor_counts: the live panel's per-attempt, per-type totals in ONE grouped read ----------------------
+-- The backend used to page through every event row (150k rows = 150 round trips) to count them.
+create or replace function public.contest_proctor_counts(p_contest_id uuid)
+returns table(attempt_id uuid, type text, n bigint, last_at timestamptz)
+language sql
+stable
+security definer
+set search_path to 'public'
+as $fn$
+  select e.attempt_id, e.type, count(*)::bigint, max(e.at)
+    from contest_proctor_events e
+   where e.contest_id = p_contest_id
+   group by e.attempt_id, e.type
+$fn$;
+
 -- 8. Who may call them: the backend (service_role) only (v1 is not touched here: its grants stay as they are) ---------------------------------------------------------
 revoke all on function public.contest_save_progress_v2(uuid, uuid, uuid, jsonb, integer, jsonb, text) from public, anon, authenticated;
 revoke all on function public.contest_bump_attempts(uuid) from public, anon, authenticated;
+revoke all on function public.contest_proctor_counts(uuid) from public, anon, authenticated;
 grant execute on function public.contest_save_progress_v2(uuid, uuid, uuid, jsonb, integer, jsonb, text) to service_role;
 grant execute on function public.contest_bump_attempts(uuid) to service_role;
+grant execute on function public.contest_proctor_counts(uuid) to service_role;
 
 -- 9. Realtime: a teacher may listen to the live-proctor channel of their OWN contest ----------------------------------
 -- Topic 'contest-proctor:<contest uuid>'. Compared as text against 'contest-proctor:' || contests.id, so a malformed

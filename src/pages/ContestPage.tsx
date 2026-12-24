@@ -159,8 +159,10 @@ export default function ContestPage() {
   const needCamera = !!info?.enable_camera;
   const canStart = !starting && !blocker && nameChecked && nameOk && (!needCamera || cam === "on");
 
+  const startingRef = useRef(false);   // set synchronously: a second tap in the same frame cannot pass
   const start = async () => {
-    if (!shortCode || !canStart) return;
+    if (!shortCode || !canStart || startingRef.current) return;
+    startingRef.current = true;
     setStarting(true);
     setStartError(null);
     try {
@@ -189,6 +191,7 @@ export default function ContestPage() {
         setStartError(startErrorMessage(err, "Could not start the contest. Check your internet and try again."));
       }
     } finally {
+      startingRef.current = false;
       setStarting(false);
     }
   };
@@ -206,6 +209,7 @@ export default function ContestPage() {
           totalQuestions: contestData.questions.length,
           durationMinutes: contestData.duration_minutes,
           teacherName: "",
+          logoBase64: info?.logo_url || info?.logo_base64 || undefined,
           showInstantAnswers: contestData.answer_mode === "instant",
           showAnswersAfterTest: contestData.answer_mode === "after_test",
           showNoAnswers: contestData.answer_mode === "none",

@@ -39,6 +39,7 @@ GONE = "99999999-9999-4999-8999-999999999999"
 V1_SIG = "public.contest_save_progress(uuid, uuid, uuid, jsonb, integer, jsonb)"
 V2_SIG = "public.contest_save_progress_v2(uuid, uuid, uuid, jsonb, integer, jsonb, text)"
 BUMP_SIG = "public.contest_bump_attempts(uuid)"
+COUNTS_SIG = "public.contest_proctor_counts(uuid)"
 
 # v1 exactly as read from production
 V1_BODY = """
@@ -295,7 +296,8 @@ def test_lockdown(conn):
     report("unknown event type rejected by the check", not ok and err.startswith("23514"), str(err))
     for name, sig, args in (("v1", V1_SIG, f"'{C1}', '{A1}', null, '{{}}'::jsonb, 0, '[]'::jsonb"),
                             ("v2", V2_SIG, f"'{C1}', '{A1}', null, '{{}}'::jsonb, 0, '[]'::jsonb, 'x'"),
-                            ("bump", BUMP_SIG, f"'{C1}'")):
+                            ("bump", BUMP_SIG, f"'{C1}'"),
+                            ("counts", COUNTS_SIG, f"'{C1}'")):
         fn = sig.split("(")[0]
         for role, uid in (("anon", None), ("authenticated", S), ("authenticated", T)):
             ok, err, _ = as_role(conn, role, uid, f"select {fn}({args})")
@@ -310,7 +312,7 @@ def test_lockdown(conn):
     report("re-running 67 does not touch v1's ACL (even an odd one)", v1_acl(conn) == odd, f"{odd} -> {v1_acl(conn)}")
     conn.execute(f"revoke execute on function {V1_SIG} from anon")
     report("v1 ACL back to baseline", v1_acl(conn) == conn._acl_before, str(v1_acl(conn)))
-    for sig in (V2_SIG, BUMP_SIG):
+    for sig in (V2_SIG, BUMP_SIG, COUNTS_SIG):
         report(f"{sig.split('(')[0]} is SECURITY DEFINER with search_path=public", one(
             conn, f"select prosecdef and proconfig::text like '%search_path=public%' from pg_proc where oid = '{sig}'::regprocedure"))
 
@@ -429,7 +431,7 @@ def test_guard(conn):
     report("apply aborts on duplicates with a clear message", msg.startswith("67:") or "more than one in_progress" in msg, msg[:120])
     report("... and creates nothing (no index, v2, bump, policy, secrets table)",
            one(conn, "select to_regclass('public.contest_attempts_one_active_per_student') is null")
-           and one(conn, f"select to_regprocedure('{V2_SIG}') is null and to_regprocedure('{BUMP_SIG}') is null")
+           and one(conn, f"select to_regprocedure('{V2_SIG}') is null and to_regprocedure('{BUMP_SIG}') is null and to_regprocedure('{COUNTS_SIG}') is null")
            and one(conn, "select count(*) from pg_policies where schemaname = 'realtime'") == 0
            and one(conn, "select to_regclass('public.contest_secrets') is null"))
     report("... and deletes nothing", one(conn, f"select count(*) from contest_attempts where student_id = '{S}' and contest_id = '{C3}' and status = 'in_progress'") == 2)
@@ -485,6 +487,28 @@ def test_bump(conn):
     report("unknown contest -> null, no error", svc(conn, "select public.contest_bump_attempts(%s)", (GONE,)) is None)
 
 
+def test_counts(conn):
+    print("contest_proctor_counts")
+    conn.execute(f"delete from contest_proctor_events where contest_id in ('{C1}', '{C2}', '{C3}')")
+    conn.execute(f"""insert into contest_proctor_events (contest_id, attempt_id, type, at) values
+        ('{C1}', '{A1}', 'tab_hidden', '2026-12-24 10:00:00+00'), ('{C1}', '{A1}', 'tab_hidden', '2026-12-24 10:05:00+00'),
+        ('{C1}', '{A1}', 'face_away', '2026-12-24 10:03:00+00'), ('{C1}', '{A3}', 'tab_hidden', '2026-12-24 10:01:00+00'),
+        ('{C3}', '{A4}', 'paste_blocked', '2026-12-24 11:00:00+00')""")
+    rows = svc(conn, "select jsonb_agg(jsonb_build_array(attempt_id, type, n, last_at) order by attempt_id, type) from public.contest_proctor_counts(%s)", (C1,))
+    got = {(r[0], r[1]): (r[2], r[3]) for r in rows}
+    report("counts and newest time per (attempt, type)", got == {
+        (A1, "tab_hidden"): (2, "2026-12-24T10:05:00+00:00"), (A1, "face_away"): (1, "2026-12-24T10:03:00+00:00"),
+        (A3, "tab_hidden"): (1, "2026-12-24T10:01:00+00:00")}, str(got))
+    report("another contest's events are not mixed in", all(r[0] != A4 for r in rows))
+    report("unknown contest -> no rows", svc(conn, "select count(*) from public.contest_proctor_counts(%s)", (GONE,)) == 0)
+    report("is security definer with search_path=public and STABLE", one(conn, f"select prosecdef and proconfig::text like '%search_path=public%' and provolatile = 's' from pg_proc where oid = '{COUNTS_SIG}'::regprocedure"))
+    for role, uid in (("anon", None), ("authenticated", S), ("authenticated", T), ("authenticated", T2)):
+        ok, err, _ = as_role(conn, role, uid, "select count(*) from public.contest_proctor_counts(%s)", (C1,))
+        report(f"{role} ({uid and uid[:2]}) is denied", not ok and err.startswith("42501"), str(err))
+    run_file(conn, MAIN)
+    report("re-apply is idempotent (same rows)", svc(conn, "select count(*) from public.contest_proctor_counts(%s)", (C1,)) == 3)
+
+
 def test_rollback(conn):
     print("rollback keeps data, re-apply works")
     # test_guard already rolled back once (its _rb_67 tables are empty leftovers): clear them so names are predictable
@@ -496,7 +520,7 @@ def test_rollback(conn):
     report("rows to protect exist", secrets >= 1 and events >= 1, f"{secrets}, {events}")
     run_file(conn, ROLLBACK)
     run_file(conn, ROLLBACK)                      # re-runnable
-    report("v2 and bump are gone", one(conn, f"select to_regprocedure('{V2_SIG}') is null and to_regprocedure('{BUMP_SIG}') is null"))
+    report("v2 and bump are gone", one(conn, f"select to_regprocedure('{V2_SIG}') is null and to_regprocedure('{BUMP_SIG}') is null and to_regprocedure('{COUNTS_SIG}') is null"))
     report("v1 ACL is exactly what it was before 67 (after rollback)", v1_acl(conn) == conn._acl_before, f"{conn._acl_before} -> {v1_acl(conn)}")
     report("v1 is still there and still service_role only", one(conn, f"select to_regprocedure('{V1_SIG}') is not null")
            and not one(conn, f"select has_function_privilege('anon', '{V1_SIG}', 'execute') or has_function_privilege('authenticated', '{V1_SIG}', 'execute')")
@@ -521,7 +545,7 @@ def test_rollback(conn):
            and one(conn, "select count(*) from contest_proctor_events_rb_67") == events)
     report("re-apply: unique index, indexes, functions, policy are back", one(conn, "select to_regclass('public.contest_attempts_one_active_per_student') is not null")
            and one(conn, "select count(*) from pg_indexes where tablename = 'contest_proctor_events'") == 4
-           and one(conn, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{BUMP_SIG}') is not null")
+           and one(conn, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{BUMP_SIG}') is not null and to_regprocedure('{COUNTS_SIG}') is not null")
            and one(conn, "select count(*) from pg_policies where schemaname = 'realtime'") == 1)
     ok, err, _ = as_role(conn, "service_role", None, f"insert into contest_proctor_events (contest_id, attempt_id, type, at) values ('{C3}', '{A4}', 'face_back', now())", commit=True)
     report("re-apply: new events table accepts rows (no sequence / key name clash)", ok, str(err))
@@ -555,7 +579,7 @@ def test_no_v1():
             except psycopg.Error as e:
                 applied, err = False, str(e).splitlines()[0]
             report("67 applies (twice) without v1", applied, "" if applied else err)
-            report("v2 and bump exist, v1 was not created", one(c2, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{BUMP_SIG}') is not null")
+            report("v2 and bump exist, v1 was not created", one(c2, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{BUMP_SIG}') is not null and to_regprocedure('{COUNTS_SIG}') is not null")
                    and v1_acl(c2) is None)
             run_file(c2, ROLLBACK)
             report("rollback runs without v1 and v1 stays absent", v1_acl(c2) is None)
@@ -572,6 +596,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         test_unique(conn)
         test_realtime(conn)
         test_bump(conn)
+        test_counts(conn)
         test_guard(conn)
         test_rollback(conn)
     srv.cleanup()

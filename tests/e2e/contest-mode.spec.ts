@@ -243,6 +243,34 @@ test.describe("contest mode", () => {
     await expect(page.locator("body")).not.toContainText(/\bAI\b/);
   });
 
+  test("double-click on Start sends exactly one /start", async ({ page }) => {
+    const be = new Backend();
+    await open(page, be);
+    await page.route(/\/api\/v1\/contests\/[^/]+\/start$/, async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.fallback(); });
+    await page.goto(`/contest/${CODE}`);
+    await page.getByRole("button", { name: "Start test" }).dblclick();
+    await expect(page.getByTestId("timer")).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(be.starts).toHaveLength(1);
+  });
+
+  test("logo_url is shown in the test header; logo_base64 is the fallback", async ({ page }) => {
+    const LOGO = "/api/v1/contests/" + CID.toLowerCase() + "/logo?v=abc";
+    const be = new Backend();
+    be.info = { ...INFO, logo_url: LOGO };
+    await open(page, be);
+    await startTest(page);
+    await expect(page.locator("header img").first()).toHaveAttribute("src", LOGO);
+
+    const be2 = new Backend();
+    const DATA = "data:image/png;base64,iVBORw0KGgo=";
+    be2.info = { ...INFO, logo_base64: DATA };
+    const page2 = await page.context().newPage();
+    await open(page2, be2);
+    await startTest(page2);
+    await expect(page2.locator("header img").first()).toHaveAttribute("src", DATA);
+  });
+
   test("lobby: the 'different order' line only appears when shuffle is on", async ({ page }) => {
     const be = new Backend();
     be.info = { ...INFO };                                  // contest mode, shuffle flags absent / off
