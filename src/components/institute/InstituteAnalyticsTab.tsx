@@ -17,6 +17,7 @@ import MarksView from "@/components/teacher/analytics/MarksView";
 import AttendanceView from "@/components/teacher/analytics/AttendanceView";
 import StudentsView from "@/components/teacher/analytics/StudentsView";
 import { StudentDrawer } from "@/components/teacher/analytics/StudentBits";
+import CheckerLeniencySetting from "@/components/institute/CheckerLeniencySetting";
 
 interface Props {
   instituteId: string;
@@ -261,6 +262,8 @@ export default function InstituteAnalyticsTab({ instituteId, batches, onNavigate
       )}
 
       {m && <StudentDrawer row={student} m={m} onClose={closeStudent} />}
+
+      <CheckerLeniencySetting instituteId={instituteId} />
     </div>
   );
 }
