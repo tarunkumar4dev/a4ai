@@ -776,6 +776,19 @@ test.describe("desktop", () => {
     await expect(page.getByText("Student Leaderboard is syncing")).toBeVisible();
   });
 
+  test("dashboard: today's student quote, only from the student list", async ({ page }) => {
+    const { STUDENT_QUOTES, TEACHER_QUOTES, studentQuoteOfDay } = await import("../../src/lib/dailyQuotes");
+    const db = new StudentDb();
+    await db.install(page);
+    await page.goto("/student/dashboard");
+    const el = page.getByTestId("student-quote");
+    await expect(el).toBeVisible();
+    const quote = (await el.innerText()).replace(/^Today's thought:\s*/, "").trim();
+    expect(STUDENT_QUOTES).toContain(quote);
+    expect(TEACHER_QUOTES).not.toContain(quote);
+    expect(quote).toBe(studentQuoteOfDay());
+  });
+
   test("rewards: while badges load there is a skeleton, never a made-up '0 solved · Bronze next' first", async ({ page }) => {
     const db = new StudentDb();
     await db.install(page);

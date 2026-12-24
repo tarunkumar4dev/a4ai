@@ -60,7 +60,7 @@ New since main: 6 (Collapse, Home colour picker, Reset to default, three Home ti
 
 | # | On origin/main | Where it is now | Works | Checked |
 |---|---|---|---|---|
-| 40 | Hero button "Create & Check Test Paper" → test generator | Hero: "Create a test paper" (same target) | yes | e2e |
+| 40 | Hero button "Create & Check Test Paper" → test generator | Hero: heading "Create a test paper" + button "Start a paper" (same target); greeting is one small line above it | yes | e2e |
 | 41 | What's New: AI Paper Checker → `?tab=check` | Tile: Check answer sheets | yes | e2e |
 | 42 | What's New: Community Quiz → `/teacher/community-quiz/new` | More tools: Video to quiz | yes | e2e |
 | 43 | What's New: Host Contest → `/contests` | More tools: Host a contest | yes | e2e |

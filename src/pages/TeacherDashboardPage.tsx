@@ -28,6 +28,9 @@ import {
   PopoverTrigger, Sidebar, TopBar, topBarIconButton, type NavGroup, type ShellNavItem,
 } from "@/components/ui/ds";
 import TeacherHome from "@/components/teacher/home/TeacherHome";
+import { greetingLine, useDayPart } from "@/lib/greeting";
+import { TEACHER_QUOTES } from "@/lib/dailyQuotes";
+import { useDailyQuote } from "@/hooks/useDailyQuote";
 import InviteStudentModal from "@/components/teacher/home/InviteStudentModal";
 import { ACCENTS, accentName, applyAccentToDocument, readAccent, saveAccent, type AccentKey } from "@/lib/teacherAccent";
 
@@ -156,6 +159,9 @@ const Icons = {
 const HI_LABELS: Record<string, string> = {
   "Welcome": "स्वागत है",
   "Start a task, or pick up where you left off.": "कोई काम शुरू करें, या जहाँ छोड़ा था वहीं से आगे बढ़ें।",
+  "Good morning": "सुप्रभात",
+  "Good afternoon": "नमस्ते",
+  "Good evening": "शुभ संध्या",
   "Language": "भाषा",
   "Dashboard": "डैशबोर्ड",
   "Calendar": "कैलेंडर",
@@ -603,6 +609,14 @@ export default function TeacherDashboardPage() {
   }, [isDarkMode]);
 
   const getFirstName = () => displayName?.split(" ")[0] || "Educator";
+  // Home greeting (B1): by the device's time, first name from the account name only (never the email)
+  const dayPartNow = useDayPart();
+  const homeGreeting = useMemo(
+    () => greetingLine(user?.user_metadata?.full_name, new Date(), { morning: t("Good morning"), afternoon: t("Good afternoon"), evening: t("Good evening") }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dayPartNow, user?.user_metadata?.full_name, lang],
+  );
+  const teacherQuote = useDailyQuote(TEACHER_QUOTES);
 
   // Recent tests: download the paper or its answer key (same call as before, now one handler)
   const downloadRecent = async (test: SavedTest, isAnswerKey: boolean) => {
@@ -812,8 +826,8 @@ export default function TeacherDashboardPage() {
             {/* ===== DASHBOARD (HOME) ===== */}
             {activeTab === "dashboard" && (
               <TeacherHome
-                greetingTitle={`${t("Welcome")}, ${getFirstName()}`}
-                greetingLine={t("Start a task, or pick up where you left off.")}
+                greeting={homeGreeting}
+                quote={teacherQuote}
                 tests={allTests}
                 testsLoading={testsLoading}
                 monthCount={currentMonthTestsCount}

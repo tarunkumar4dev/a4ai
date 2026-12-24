@@ -242,6 +242,9 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(300);
     },
   },
+  // 360 px phone, top of Home: the main action must be above the fold
+  { name: "check-teacher-home-360", role: "teacher", path: "/dashboard", viewports: ["mobile"], phoneWidth: 360 },
+  { name: "check-student-dashboard-360", role: "student", path: "/student/dashboard", viewports: ["mobile"], phoneWidth: 360 },
   // 360 px phone, scrolled to the end of Home: the floating mic / help bubble must not cover the last controls
   {
     name: "check-teacher-home-360-end", role: "teacher", path: "/dashboard", viewports: ["mobile"], phoneWidth: 360,

@@ -2,6 +2,7 @@
 // unnoticed — plus the colour picker's persistence (refresh, tab change, log out / in, a second teacher).
 // Supabase is mocked in the browser; no live DB.
 import { test, expect, devices, type Page, type Route } from "@playwright/test";
+import { TEACHER_QUOTES, teacherQuoteOfDay } from "../../src/lib/dailyQuotes";
 
 const MOCK = "http://mock.supabase.local";
 const INST = "inst-1";
@@ -157,6 +158,16 @@ test.describe("desktop", () => {
     await page.getByRole("button", { name: "Answer key", exact: true }).first().click();
     await expect(page.getByText(/Preparing Answer Key PDF/)).toBeVisible();
     await opensTab(() => page.getByTestId("teacher-batch-card").first().click(), "Students");
+  });
+
+  test("B1 + B2: one small greeting line with the first name, today's teacher quote", async ({ page }) => {
+    await expect(page.getByTestId("home-greeting")).toHaveText(/^Good (morning|afternoon|evening), Priya$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Create a test paper"); // the main action is the large text
+    const quote = (await page.getByTestId("home-quote").innerText()).replace(/^Today's thought:\s*/, "").trim();
+    expect(TEACHER_QUOTES).toContain(quote);
+    expect(quote).toBe(teacherQuoteOfDay());
+    await page.reload();
+    await expect(page.getByTestId("home-quote")).toContainText(quote); // same line after a refresh
   });
 
   test("row 39: ?tab= deep links still open their tab", async ({ page }) => {

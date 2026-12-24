@@ -33,8 +33,10 @@ export interface PlanUsage {
 }
 
 export interface TeacherHomeProps {
-  greetingTitle: string;
-  greetingLine: string;
+  /** "Good morning, Priya" (src/lib/greeting.ts) — one small line, the main action is the large text */
+  greeting: string;
+  /** today's teacher quote (src/lib/dailyQuotes.ts) */
+  quote: string;
   tests: HomeTest[];
   testsLoading: boolean;
   /** tests created this calendar month */
@@ -82,8 +84,9 @@ export default function TeacherHome(p: TeacherHomeProps) {
       <section aria-labelledby="home-hello" className="rounded-ds-lg bg-brand-hero p-5 text-brand-on-hero sm:p-8">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h1 id="home-hello" className="font-halenoir text-ds-3xl font-bold tracking-ds-tight sm:text-ds-4xl">{p.greetingTitle}</h1>
-            <p className="mt-2 max-w-xl text-ds-md font-medium">{p.greetingLine}</p>
+            <p className="text-ds-md font-semibold" data-testid="home-greeting">{p.greeting}</p>
+            <h1 id="home-hello" className="mt-1 font-halenoir text-ds-3xl font-bold tracking-ds-tight sm:text-ds-4xl">Create a test paper</h1>
+            <p className="mt-2 max-w-xl text-ds-md font-medium">Pick chapters and marks. The paper comes with its answer key.</p>
           </div>
           <Popover>
             <PopoverTrigger
@@ -102,10 +105,15 @@ export default function TeacherHome(p: TeacherHomeProps) {
         </div>
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <Button onClick={() => p.onNavigate("/dashboard/test-generator")} data-testid="home-create-test">
-            <FilePlus2 aria-hidden="true" /> Create a test paper
+            <FilePlus2 aria-hidden="true" /> Start a paper
           </Button>
         </div>
       </section>
+
+      {/* Today's line for teachers: small, a thin accent mark, same for everyone all day (changes at midnight IST) */}
+      <p className="border-l-2 border-brand pl-3 text-ds-sm text-ink-secondary" data-testid="home-quote">
+        <span className="sr-only">Today's thought: </span>{p.quote}
+      </p>
 
       <section aria-label="Start a task">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
