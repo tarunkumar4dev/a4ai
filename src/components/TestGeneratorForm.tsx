@@ -19,6 +19,7 @@ import PaperBrandingControls from "./PaperBrandingControls";
 import { useTestGenerator } from "@/hooks/useTestGenerator";
 import { useAuth } from "@/providers/AuthProvider";
 import { loadDraft, saveDraft } from "@/lib/testGenDraft";
+import { LimitCard } from "@/components/LimitCard";
 import { describeFormErrors } from "@/lib/formErrors";
 import { generationStage } from "@/lib/paperQuality";
 import { canonicalizeClassGrade, isSyncedMathsClass } from "@/lib/syllabus";
@@ -219,7 +220,7 @@ function GeneratorForm({
   const [showPreview, setShowPreview] = useState(false);
   const [cbsePattern, setCbsePattern] = useState(false);
 
-  const { generate, isLoading, result, error, reset } = useTestGenerator();
+  const { generate, isLoading, result, error, limit, reset } = useTestGenerator();
   const { user } = useAuth();
 
   const elapsed = useElapsedSeconds(isLoading);
@@ -790,6 +791,8 @@ function GeneratorForm({
             </ul>
           </div>
         )}
+
+        {limit && <LimitCard limit={limit} />}
 
         {/* ERROR DISPLAY */}
         <AnimatePresence>

@@ -24,7 +24,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronDown, ChevronUp, CheckCircle2, Copy, FileDown,
   Eye, EyeOff, BookOpen, Brain, Zap, Edit3, RotateCcw, Check,
-  X, Download, FileText, Loader2, Save, Share2, Calendar, Plus,
+  X, Download, FileText, Loader2, Save, Share2, Calendar, Plus, AlertCircle,
 } from "lucide-react";
 
 const LazyPaperPreviewModal = lazy(() => import("./preview/PaperPreviewModal"));
@@ -37,6 +37,8 @@ import { supabase } from "@/lib/supabaseClient";
 import { useGuestAccess } from "@/hooks/useGuestAccess";
 import LoginModal from "@/components/LoginModal";
 import { toast } from "sonner";
+import { toastPlanLimit } from "@/components/LimitCard";
+import { planLimitOf } from "@/lib/quota";
 import { backendUrl } from "@/lib/apiBase";
 import { acceptFix, afterTeacherEdit, applyVerdicts, paperShortfall, summarizeVerification } from "@/lib/paperQuality";
 import type { QuestionVerification } from "@/lib/paperQuality";
@@ -1141,7 +1143,7 @@ const GeneratedTestView = ({
         examTitle: result.examTitle,
         questions: activeQuestions,
         meta: result.meta,
-        logoBase64: logoBase64
+        logoBase64: brandingLogo
       });
       return;
     }
@@ -1303,7 +1305,9 @@ const GeneratedTestView = ({
       }
     } catch (err) {
       console.error("Regeneration failed:", err);
-      toast.error("Failed to regenerate questions");
+      const limit = planLimitOf(err);
+      if (limit) toastPlanLimit(limit, navigate);
+      else toast.error("Failed to regenerate questions");
     } finally {
       setIsRegenerating(false);
     }

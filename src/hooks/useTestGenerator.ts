@@ -6,6 +6,7 @@ import type { FormSchema } from "@/lib/schema";
 import { FORMAT_MAP } from "@/components/TestRowEditor";
 import { validateAssignmentQuestionTypes } from "@/lib/schema";
 import { resolveActiveWatermark } from "@/lib/paperBranding";
+import { usageChanged, type PlanLimit } from "@/lib/quota";
 
 /** Stable per-attempt idempotency key from teacher_id + minute-bucketed timestamp + serialized config. */
 export function buildIdempotencyKey(teacherId: string | undefined, timestampMs: number, configHash: string): string {
@@ -27,6 +28,8 @@ export interface UseTestGeneratorReturn {
   isLoading: boolean;
   result: GenerateTestResponse | null;
   error: string | null;
+  /** The plan refused the paper: show <LimitCard> instead of the error. */
+  limit: PlanLimit | null;
   reset: () => void;
   progress: string;
 }
@@ -35,11 +38,13 @@ export function useTestGenerator(): UseTestGeneratorReturn {
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<GenerateTestResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [limit, setLimit] = useState<PlanLimit | null>(null);
   const [progress, setProgress] = useState("");
 
   const reset = useCallback(() => {
     setResult(null);
     setError(null);
+    setLimit(null);
     setProgress("");
   }, []);
 
@@ -55,6 +60,7 @@ export function useTestGenerator(): UseTestGeneratorReturn {
     inFlightRef.current = true;
     setIsLoading(true);
     setError(null);
+    setLimit(null);
     setResult(null);
 
     try {
@@ -206,6 +212,7 @@ export function useTestGenerator(): UseTestGeneratorReturn {
       }
 
       setResult(response);
+      usageChanged();
       setProgress(
         `Done! ${response.totalQuestions} questions generated in ${response.generationTime}s`
       );
@@ -213,38 +220,29 @@ export function useTestGenerator(): UseTestGeneratorReturn {
       console.error("Generation error:", err);
 
       if (err instanceof ApiError) {
-        if (err.status === 401) {
-          const detail = typeof err.detail === "object" ? err.detail : {};
-          setError(
-            detail.message ||
-              "Please sign in to generate test papers."
-          );
-        } else if (err.status === 403) {
-          // Usage limit reached
-          const detail = typeof err.detail === "object" ? err.detail : {};
-          setError(
-            detail.message ||
-              "Monthly limit reached. Upgrade your plan to generate more tests."
-          );
+        if (err.limit) {
+          setLimit(err.limit);
+          usageChanged();
+        } else if (err.status === 401) {
+          setError("Please sign in to generate test papers.");
         } else if (err.status === 422) {
-          setError(`Invalid input: ${typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail)}`);
+          setError(`Invalid input: ${err.detail}`);
         } else if (err.status === 409) {
           // already generated under this key: the paper is in History; next click is a fresh attempt
           attemptRef.current = null;
-          const detail = (typeof err.detail === "object" ? err.detail : {}) as { message?: string };
-          setError(detail.message || "This paper was already generated. Open it from History.");
+          setError("This paper was already generated. Open it from History.");
         } else if (err.status === 429) {
           setError(
             "Rate limit reached. Please wait a minute and try again."
           );
         } else if (err.status === 503) {
-          setError(typeof err.detail === "string" ? err.detail : "AI is busy right now. Please try again in a few minutes.");
+          setError(err.detail || "AI is busy right now. Please try again in a few minutes.");
         } else if (err.status === 500) {
           setError(
             "The generator hit a server error. Your settings are still filled in; try again."
           );
         } else {
-          setError(typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail));
+          setError(err.detail);
         }
       } else {
         setError(err.message || "Unexpected error occurred");
@@ -256,5 +254,5 @@ export function useTestGenerator(): UseTestGeneratorReturn {
     }
   }, []);
 
-  return { generate, isLoading, result, error, reset, progress };
+  return { generate, isLoading, result, error, limit, reset, progress };
 }

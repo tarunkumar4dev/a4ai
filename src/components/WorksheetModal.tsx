@@ -1,6 +1,8 @@
 // src/components/WorksheetModal.tsx
 import React, { useState, useRef } from 'react';
 import { supabase } from '@/lib/supabaseClient';
+import { LimitCard } from '@/components/LimitCard';
+import { backendError, planLimitOf, usageChanged, type PlanLimit } from '@/lib/quota';
 import {
   X, FileDown, Loader2, Upload, Image as ImageIcon,
   CheckCircle, FileText, Trash2, Sparkles
@@ -47,6 +49,7 @@ const WorksheetModal: React.FC<WorksheetModalProps> = ({
   const [step, setStep] = useState<'form' | 'generating' | 'preview' | 'downloading'>('form');
   const [worksheetData, setWorksheetData] = useState<any>(null);
   const [error, setError] = useState('');
+  const [limit, setLimit] = useState<PlanLimit | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement>(null);
 
@@ -96,6 +99,7 @@ const WorksheetModal: React.FC<WorksheetModalProps> = ({
     }
 
     setError('');
+    setLimit(null);
     setStep('generating');
 
     try {
@@ -120,7 +124,8 @@ const WorksheetModal: React.FC<WorksheetModalProps> = ({
       });
 
       const data = await res.json();
-      if (!data.success) throw new Error(data.detail || data.error || 'Generation failed');
+      if (!data.success) throw backendError(data, 'Generation failed');
+      usageChanged();
 
       // Override subject/class with user's selection
       const wd = data.worksheet;
@@ -131,7 +136,9 @@ const WorksheetModal: React.FC<WorksheetModalProps> = ({
       setStep('preview');
 
     } catch (err: any) {
-      setError(err.message || 'Failed to generate worksheet');
+      const refused = planLimitOf(err);
+      if (refused) { setLimit(refused); usageChanged(); }
+      else setError(err.message || 'Failed to generate worksheet');
       setStep('form');
     }
   };
@@ -149,7 +156,7 @@ const WorksheetModal: React.FC<WorksheetModalProps> = ({
 
       const res = await fetch(`${API_URL}/modules/${moduleId}/download-worksheet`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionData?.session?.access_token}` },
         body: JSON.stringify({
           teacher_id: teacherId,
           worksheet_data: worksheetData,
@@ -160,7 +167,7 @@ const WorksheetModal: React.FC<WorksheetModalProps> = ({
       });
 
       const data = await res.json();
-      if (!data.success) throw new Error(data.detail || 'Download failed');
+      if (!data.success) throw backendError(data, 'Download failed');
 
       // Convert base64 to blob and download
       const byteChars = atob(data.pdf_base64);
@@ -329,6 +336,7 @@ const WorksheetModal: React.FC<WorksheetModalProps> = ({
               </div>
 
               {/* Error */}
+              {limit && <LimitCard limit={limit} />}
               {error && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-600">{error}</div>
               )}

@@ -9,12 +9,19 @@
 // Measured on production before the backend guard: appears x5, likely x5, might x4, seems x3, perhaps x2,
 // may x1, reliable x1, across 2818 marking-point reasons and 43 advice records.
 
-export const BANNED = ["grace", "AI", "reliable", "reliability", "unreliable", "disputed", "dispute"];
+export const BANNED = ["grace", "AI", "reliable", "reliability", "unreliable", "disputed", "dispute", "confidence"];
 
 export const HEDGING = ["might", "may", "possibly", "probably", "likely", "perhaps", "appears", "seems",
   "suggests", "indicates", "estimated"];
 
-const PHRASES = ["could be", "we believe", "in our assessment", "automated check"];
+/** Nothing a parent reads may show that the answer key was not the teacher's own (Phase 3). "generated" is a
+ *  phrase here, not a word, in the model's text: "heat generated" is ordinary subject prose. The literals in the
+ *  report files are held to the bare word as well (__tests__/reportLanguage.test.ts). */
+export const KEY_PHRASES = ["no answer key", "without an answer key", "answer key was not", "generated key",
+  "generated answer", "generated scheme", "generated marking", "auto-generated", "AI-generated", "machine-generated",
+  "computer-generated", "key was generated", "scheme was generated", "confidence score"];
+
+const PHRASES = ["could be", "we believe", "in our assessment", "automated check", ...KEY_PHRASES];
 
 const RE = new RegExp(`\\b(${[...BANNED, ...HEDGING, ...PHRASES].join("|")})\\b`, "i");
 
