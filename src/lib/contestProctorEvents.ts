@@ -15,8 +15,8 @@ export const ALERT_EVENT_TYPES: readonly ProctorEventType[] = ["face_away", "mul
 
 export interface ProctorEvent {
   type: ProctorEventType;
-  /** epoch milliseconds on the student's device (sent to the server as an ISO string) */
-  at: number;
+  /** epoch milliseconds on the student's device (an ISO string is read too); sent to the server as an ISO string */
+  at: number | string;
   detail?: Record<string, unknown> | string;
 }
 
@@ -25,7 +25,8 @@ export const MAX_DETAIL_CHARS = 200;
 
 /** The wire form of one event: `at` an ISO-8601 string, `detail` a string (objects as JSON, capped) or absent. */
 export function toWireEvent(e: ProctorEvent): { type: string; at: string; detail?: string } {
-  const ms = typeof e.at === "number" && isFinite(e.at) ? e.at : Date.now();
+  const raw = typeof e.at === "string" ? Date.parse(e.at) : e.at;
+  const ms = typeof raw === "number" && isFinite(raw) ? raw : Date.now();
   const out: { type: string; at: string; detail?: string } = { type: e.type, at: new Date(ms).toISOString() };
   if (e.detail !== undefined && e.detail !== null) {
     let d: string;
