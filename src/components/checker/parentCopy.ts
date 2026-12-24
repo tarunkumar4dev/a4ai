@@ -113,13 +113,7 @@ async function renderCopy(session: CheckSession, sheet: CheckSheet, signal: Abor
 // Reopening WhatsApp, retrying after a lost upload response, or working in two tabs
 // must not make another file. A recheck or a grace change gets a new immutable URL.
 // Teacher downloads only prune marked_<timestamp>.pdf. Removing a sheet clears rendered/.
-// A batch warms only the private files. Signing and recipient verification still
-// happen per chat on the teacher's click, even after a long pause in WhatsApp.
-export async function storeParentPdf(session: CheckSession, sheet: CheckSheet, teacherId: string, signal: AbortSignal) {
-  const score = copyScore(sheet, session.rubric ? countedTotal(session.rubric) : undefined);
-  if (!score || !isTest(session) || sheet.session_id !== session.id || !hasCopyPages(sheet, teacherId)) {
-    throw new Error("Check the result and marked pages before sharing.");
-  }
+async function pdfLink(session: CheckSession, sheet: CheckSheet, teacherId: string, score: CopyScore, signal: AbortSignal) {
   const store = supabase.storage.from(BUCKET);
   const folder = `${teacherId}/${session.id}/${sheet.id}/rendered`;
   const input = JSON.stringify([PARENT_PDF_VERSION, session.title, score, sheet.student_id, sheet.student_name, sheet.roll_no,
@@ -140,12 +134,6 @@ export async function storeParentPdf(session: CheckSession, sheet: CheckSheet, t
     if (error && !(await exists())) throw new Error("Couldn't upload the checked PDF. Check your connection and retry.");
   }
   signal.throwIfAborted();
-  return { path, name };
-}
-
-async function pdfLink(session: CheckSession, sheet: CheckSheet, teacherId: string, signal: AbortSignal) {
-  const { path, name } = await storeParentPdf(session, sheet, teacherId, signal);
-  const store = supabase.storage.from(BUCKET);
   const { data, error } = await store.createSignedUrl(path, LINK_DAYS * 86400, { download: "checked-answer-sheet.pdf" });
   if (error || !data?.signedUrl) throw new Error("Couldn't create a PDF link. Please retry.");
   const signature = new URL(data.signedUrl).searchParams.get("token");
@@ -171,7 +159,7 @@ export async function prepareParentCopy(session: CheckSession, sheet: CheckSheet
     const file = new File([pdf], markedCopyFileName(session, sheet, false), { type: "application/pdf" });
     result = { kind, file, text: parentMessage(session, sheet, score) };
   } else {
-    const link = await pdfLink(session, sheet, teacherId, signal);
+    const link = await pdfLink(session, sheet, teacherId, score, signal);
     result = { kind, href: waLink(phone, parentMessage(session, sheet, score, link))! };
   }
   signal.throwIfAborted();

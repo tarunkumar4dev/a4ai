@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 export type ParentStatus = "opened" | "sent";
 
 // The input includes the teacher, test, result and normalized recipient. Store
-// only an opaque fingerprint and status. Read progress before auto-selecting.
+// only an opaque fingerprint and status. Read progress before enabling the chat button.
 async function storageKey(key: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
   return "a4ai:parent-chat:" + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");

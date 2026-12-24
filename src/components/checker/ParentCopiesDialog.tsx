@@ -7,7 +7,6 @@ import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerA
 import { copyScore, hasCopyPages, LINK_DAYS, parentContacts, prepareParentCopy, type ParentContact, type PreparedCopy } from "./parentCopy";
 import { nameNeedsConfirm } from "./copyChecks";
 import { staleIssue } from "./keyReview";
-import { BATCH_SIZE, useParentBatch } from "./useParentBatch";
 import { useParentProgress, type ParentStatus } from "./useParentProgress";
 
 const PAGE_SIZE = 50;
@@ -64,8 +63,6 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
   const [failure, setFailure] = useState<{ id: string; message: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const active = useRef<Task | null>(null);
-  const [selection, setSelection] = useState<string[]>([]);
-  const { batch, preparing, failed, start, leave } = useParentBatch(session, teacherId);
   const [sendOld, setSendOld] = useState<Set<string>>(() => new Set());
 
   const checked = useMemo(() => sheets.filter(s => isPublishable(s) && !!s.ai_result && !s.submission_id), [sheets]);
@@ -122,40 +119,18 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
   const { progress, record, temporary, loaded } = useParentProgress(roster, memory, fileMode);
   const rows = roster.map(row => ({ ...row, done: progress.has(row.key), sent: progress.get(row.key) === "sent" }));
   const needle = query.trim().toLowerCase();
-  const filtered = rows.filter(({ sheet, done }) => (!hideOpened || !done)
+  const visible = rows.filter(({ sheet, done }) => (!hideOpened || !done)
     && (!needle || `${sheet.student_name} ${sheet.roll_no || ""}`.toLowerCase().includes(needle)));
-  const eligible = (r: (typeof rows)[number]) => !r.done && !r.issue && !!r.phone;
-  const upcoming = filtered.filter(eligible).slice(0, BATCH_SIZE);
-  const selected = rows.filter(r => eligible(r) && selection.includes(r.key));
-  const loadingProgress = rows.some(r => r.phone && !loaded(r.key));
-  const visible = batch ? rows.filter(r => batch.includes(r.key)) : filtered;
-  const next = batch && visible.find(r => eligible(r) && !failed.has(r.key));
-  const batchSent = batch ? visible.filter(r => r.sent).length : 0;
   const doneCount = rows.filter(r => r.done).length;
   const sentCount = rows.filter(r => r.sent).length;
 
-  function resetBatch() {
-    leave();
-    setSelection([]);
-    setReady(null);
-    setFailure(null);
-  }
-
-  function prepareBatch(items: typeof rows) {
-    setReady(null);
-    setFailure(null);
-    setSelection([]);
-    void start(items);
-  }
-
   function markOpened(key: string) {
     if (memory.get(key) !== "sent") record(key, "opened");
-    setSelection(prev => prev.filter(k => k !== key));
     setReady(null);
   }
 
   async function prepare(sheet: CheckSheet, phone: string, key: string) {
-    if (active.current || preparing) return;
+    if (active.current) return;
     const controller = new AbortController();
     const chat = fileMode ? undefined : reserveChat();
     setBusy(sheet.id);
@@ -216,14 +191,14 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
                 <Dialog.Title className="text-lg font-extrabold">Send to parents</Dialog.Title>
                 <p className="truncate text-sm font-semibold text-gray-600">{session.title}</p>
               </div>
-              <button aria-label="Refresh parent numbers" disabled={!!busy} onClick={() => { resetBatch(); setRefresh(n => n + 1); }} className="ck-icon-btn h-10 w-10"><RefreshCw size={16} /></button>
+              <button aria-label="Refresh parent numbers" disabled={!!busy} onClick={() => setRefresh(n => n + 1)} className="ck-icon-btn h-10 w-10"><RefreshCw size={16} /></button>
               <Dialog.Close aria-label="Close" className="ck-icon-btn h-10 w-10"><X size={18} /></Dialog.Close>
             </div>
-            {filesSupported && !batch && (
+            {filesSupported && (
               <div className="flex gap-2">
                 {["WhatsApp link", "Share PDF file"].map((label, i) => (
                   <button key={label} disabled={!!busy} aria-pressed={fileMode === !!i}
-                    onClick={() => { setFileMode(!!i); resetBatch(); }}
+                    onClick={() => { setFileMode(!!i); setReady(null); setFailure(null); }}
                     className={`ck-btn min-h-10 flex-1 px-2 text-xs ${fileMode === !!i ? "ck-btn-primary" : "ck-btn-secondary"}`}>{label}</button>
                 ))}
               </div>
@@ -232,73 +207,35 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
               {fileMode ? "Prepare one PDF, then tap Share PDF. Choose WhatsApp and verify the parent’s chat before sending."
                 : `Check each chat and press Send in WhatsApp, then mark it sent here. Anyone with the PDF link can open it for ${LINK_DAYS} days.`}
             </Dialog.Description>
-            {!batch && <label className="ck-input ck-search flex items-center gap-2 px-3">
+            <label className="ck-input ck-search flex items-center gap-2 px-3">
               <Search size={16} className="shrink-0 text-gray-500" />
               <input type="search" value={query} onChange={e => { setQuery(e.target.value); setLimit(PAGE_SIZE); }}
                 aria-label="Find student" placeholder="Search name or roll no" className="min-h-11 w-full bg-transparent text-base outline-none sm:text-sm" />
-            </label>}
+            </label>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-gray-600">
               <span aria-live="polite">{rows.length} checked · {doneCount} {fileMode ? "file shares" : "chats opened"}
                 {!fileMode && <> · {sentCount} marked sent</>}</span>
-              {!batch && <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={hideOpened}
-                onChange={e => { setHideOpened(e.target.checked); setLimit(PAGE_SIZE); }} />{fileMode ? "Hide shared" : "Hide opened"}</label>}
+              <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={hideOpened}
+                onChange={e => { setHideOpened(e.target.checked); setLimit(PAGE_SIZE); }} />{fileMode ? "Hide shared" : "Hide opened"}</label>
             </div>
-            {!fileMode && contacts && <>
-              {batch ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
-                  <span role="status">{preparing ? `Preparing PDF ${batch.indexOf(preparing) + 1} of ${batch.length}…`
-                    : `Batch · ${batchSent}/${batch.length} marked sent`}</span>
-                  {batchSent === batch.length && upcoming.length > 0 &&
-                    <button className="ck-btn ck-btn-primary min-h-10 px-3" disabled={!!busy || loadingProgress}
-                      onClick={() => prepareBatch(upcoming)}>Prepare next {upcoming.length}</button>}
-                  <button className="ck-btn ck-btn-secondary min-h-10 px-3" disabled={!!busy} onClick={resetBatch}>
-                    {preparing ? "Cancel batch" : "Back to list"}
-                  </button>
-                </div>
-              ) : (
-                <div className="flex gap-2 text-xs">
-                  <button className="ck-btn ck-btn-secondary min-h-11 flex-1" disabled={!!busy || loadingProgress || (!selected.length && !upcoming.length)}
-                    onClick={() => setSelection(selected.length ? [] : upcoming.map(r => r.key))}>
-                    {selected.length ? "Clear selection" : `Select next ${BATCH_SIZE}`}
-                  </button>
-                  <button className="ck-btn ck-btn-primary min-h-11 flex-1" disabled={!!busy || loadingProgress || !selected.length}
-                    onClick={() => prepareBatch(selected)}>
-                    Prepare batch ({selected.length}/{BATCH_SIZE})
-                  </button>
-                </div>
-              )}
-              <p className={`text-xs ${temporary ? "text-amber-800" : "text-gray-500"}`}>
+            {!fileMode && contacts && <p className={`text-xs ${temporary ? "text-amber-800" : "text-gray-500"}`}>
                 {temporary ? "Storage unavailable. Progress is temporary." : "Progress saved in this browser. No delivery receipts."}
-              </p>
-            </>}
+            </p>}
           </header>
-          <div key={batch ? visible[0]?.sheet.id : "roster"} className="min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+          <div className="min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
             {loadError ? (
               <p role="alert" className="py-6 text-center text-sm">Couldn’t load parent numbers. <button className="font-bold underline" onClick={() => setRefresh(n => n + 1)}>Retry</button></p>
             ) : !contacts ? <p role="status" className="py-6 text-center text-sm">Loading parent numbers…</p>
-              : batch && visible.length !== batch.length ? <p role="alert" className="py-6 text-sm">The list changed. Go back and select the copies again.</p>
               : visible.length === 0 ? <p className="py-6 text-center text-sm">No students match this filter.</p>
               : <ul className="divide-y divide-gray-100" aria-label="Parents to message">
                 {visible.slice(0, limit).map(({ sheet: s, phone, issue, score, typed, key, done, sent, contact }) => {
                   const prepared = ready?.key === key ? ready.result : null;
-                  const working = busy === s.id || preparing === key;
-                  const picked = selected.some(r => r.key === key);
-                  const retry = failed.has(key) && !done && !prepared;
+                  const working = busy === s.id;
                   const action = "ck-btn min-h-11 shrink-0 px-3.5 text-xs sm:min-w-[135px]";
                   const label = `${s.student_name}'s parent`;
                   return (
                     <li key={s.id} className="py-3">
                       <div className="flex items-center justify-between gap-2">
-                        {!fileMode && !batch && !issue && phone && !done && (
-                          <label className="flex min-h-11 w-7 items-center">
-                            <input type="checkbox" className="h-5 w-5 accent-emerald-700" aria-label={`Select ${s.student_name}`}
-                              checked={picked} disabled={!!busy || !loaded(key) || (!picked && selected.length >= BATCH_SIZE)}
-                              onChange={() => {
-                                const others = selected.filter(r => r.key !== key).map(r => r.key);
-                                setSelection(picked ? others : [...others, key]);
-                              }} />
-                          </label>
-                        )}
                         <div className="min-w-0 flex-1">
                           <p className="break-words text-sm font-bold">{s.student_name}</p>
                           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-gray-600">
@@ -318,24 +255,18 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
                           : prepared?.kind === "file" ?
                             <button disabled={!!busy} className={`${action} ck-btn-success`} onClick={() => void shareFile(s.id, key, prepared)}>Share PDF</button>
                             : <button className={`${action} ${done ? "ck-btn-secondary" : "ck-btn-success"}`}
-                              disabled={!!busy || !!preparing || !phone || !loaded(key)} aria-label={`${fileMode ? "Prepare PDF for" : "WhatsApp"} ${label}`}
+                              disabled={!!busy || !phone || !loaded(key)} aria-label={`${fileMode ? "Prepare PDF for" : "WhatsApp"} ${label}`}
                               onClick={() => phone && void prepare(s, phone, key)}>
                               {working ? <><Loader2 size={15} className="animate-spin" />Preparing…</>
                                 : fileMode ? <><FileText size={15} />Prepare PDF</>
-                                : <><MessageCircle size={15} />{done ? "Reopen" : retry ? "Retry" : next?.key === key ? "Open next" : "WhatsApp"}</>}
+                                : <><MessageCircle size={15} />{done ? "Reopen" : "WhatsApp"}</>}
                             </button>)}
                       </div>
-                      {retry && !working && <p className="mt-1 text-xs text-amber-800">PDF preparation failed. Retry this copy separately.</p>}
                       {done && !sent && !fileMode && <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
-                        <button type="button" disabled={!!busy || !!preparing} className="ck-btn ck-btn-secondary min-h-10 px-3 text-xs"
+                        <button type="button" disabled={!!busy} className="ck-btn ck-btn-secondary min-h-10 px-3 text-xs"
                           onClick={() => record(key, "sent")}>Mark sent</button>
-                        {next && <button type="button" disabled={!!busy || !!preparing}
-                          className="ck-btn ck-btn-primary min-h-10 max-w-full px-3 text-xs"
-                          onClick={() => { record(key, "sent"); void prepare(next.sheet, next.phone!, next.key); }}>
-                          <span className="truncate">Mark sent &amp; open {next.sheet.student_name}</span>
-                        </button>}
                       </div>}
-                      {typed && !batch && !issue && <input type="tel" inputMode="tel" maxLength={20} autoComplete="off" disabled={!!busy}
+                      {typed && !issue && <input type="tel" inputMode="tel" maxLength={20} autoComplete="off" disabled={!!busy}
                         className="ck-input mt-2" placeholder="Parent mobile (not saved)" aria-label={`Parent mobile for ${s.student_name}`}
                         value={manual[s.id] || ""} onChange={e => { setManual({ ...manual, [s.id]: e.target.value }); setReady(null); }} />}
                       {typed && manual[s.id] && !phone && <p className="mt-1 text-xs text-amber-800">Enter a 10-digit Indian mobile number.</p>}
