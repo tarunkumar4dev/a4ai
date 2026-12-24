@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // One source for the lists: the same module the report scrubs stored text with at draw time.
-import { BANNED, HEDGING } from "../reportLanguage";
+import { BANNED, HEDGING, isClean, safeText } from "../reportLanguage";
 
 const DIR = join(__dirname, "..");
 
@@ -110,6 +110,25 @@ describe("report language", () => {
       .map(l => ({ ...l, found: hits(l.text, LABELS) }))
       .filter(l => l.found.length);
     expect(bad.map(b => `${file}:${b.line} ${b.found.join(",")} → ${b.text.slice(0, 90)}`)).toEqual([]);
+  });
+
+  // Phase 3: whatever key was used, nothing a parent reads may say it was not the teacher's.
+  const KEY_WORDS = ["generated", "answer key", "estimated", "provenance", "teacher_check"];
+
+  it.each(REPORT_FACING)("%s prints no sign the key was not the teacher's", file => {
+    const src = readFileSync(join(DIR, file), "utf8");
+    const bad = literals(src)
+      .map(l => ({ ...l, found: hits(l.text, KEY_WORDS) }))
+      .filter(l => l.found.length);
+    expect(bad.map(b => `${file}:${b.line} ${b.found.join(",")} → ${b.text.slice(0, 90)}`)).toEqual([]);
+  });
+
+  it("drops model text that gives the key away, keeps ordinary subject prose", () => {
+    expect(isClean("No answer key was uploaded, so this is estimated.")).toBe(false);
+    expect(isClean("Marked against the AI-generated scheme.")).toBe(false);
+    expect(isClean("Confidence: low")).toBe(false);
+    expect(isClean("The heat generated in the wire is I²Rt.")).toBe(true);
+    expect(safeText("Generated key says 9,630", "fallback")).toBe("fallback");
   });
 
   it("would catch a review label if one came back", () => {
