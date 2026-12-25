@@ -4,7 +4,8 @@ import { Check, FileText, Loader2, MessageCircle, RefreshCw, Search, X } from "l
 import { indianMobile10, maskParentPhone, WA_WINDOW } from "@/lib/parentNotify";
 import { isPublishable } from "./checkerExport";
 import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
-import { copyScore, hasCopyPages, LINK_DAYS, parentContacts, prepareParentCopy, resendNote, type ParentContact, type PreparedCopy } from "./parentCopy";
+import { copyScore, hasCopyPages, LINK_DAYS, parentContacts, prepareParentCopy, resendNote, stageParentCopy, type ParentContact, type PreparedCopy } from "./parentCopy";
+import { barLabel, buildQueue, prefetchFresh } from "./parentQueue";
 import { nameNeedsConfirm } from "./copyChecks";
 import { staleIssue } from "./keyReview";
 
@@ -41,6 +42,8 @@ function reserveChat() {
 
 type Ready = { key: string; result: PreparedCopy };
 type Task = { controller: AbortController; chat?: ReturnType<typeof reserveChat>; timer: number };
+/** Send to all: the next copy's PDF (and, unless its link was taken back, its link) made before the teacher's tap. */
+type Prefetch = { key: string; full: boolean; promise: Promise<PreparedCopy | void>; controller: AbortController; at: number };
 
 export default function ParentCopiesDialog({ session, sheets, teacherId, allowManual, opened, onClose, stale, onResent }: {
   session: CheckSession; sheets: CheckSheet[]; teacherId: string; allowManual: boolean;
@@ -67,6 +70,11 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
   const active = useRef<Task | null>(null);
   const [progress, setProgress] = useState(() => new Set(opened));
   const [sendOld, setSendOld] = useState<Set<string>>(() => new Set());
+  /** Send to all: a chat was already opened from the bottom bar; copies that failed this session go to the end. */
+  const [bulkStarted, setBulkStarted] = useState(false);
+  const [deferred, setDeferred] = useState<Set<string>>(() => new Set());
+  const prefetch = useRef<Prefetch | null>(null);
+  const failedPrefetch = useRef<string | null>(null);
 
   const checked = useMemo(() => sheets.filter(s => isPublishable(s) && !!s.ai_result && !s.submission_id), [sheets]);
   // Advice polling can replace the sheets array without changing the student list.
@@ -87,6 +95,8 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
   }, [ids, refresh]);
 
   useEffect(() => () => {
+    prefetch.current?.controller.abort();
+    prefetch.current = null;
     window.clearTimeout(active.current?.timer);
     active.current?.controller.abort();
     active.current?.chat?.close();
@@ -122,6 +132,28 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
   const visible = rows.filter(({ sheet, done }) => (!hideOpened || !done)
     && (!needle || `${sheet.student_name} ${sheet.roll_no || ""}`.toLowerCase().includes(needle)));
   const doneCount = rows.filter(r => r.done).length;
+  const queue = useMemo(() => buildQueue(rows, deferred), [rows, deferred]);
+  const head = queue.pending[0];
+  const headReady = head && ready?.key === head.key && ready.result.kind === "whatsapp" ? ready.result : null;
+
+  // Send to all: while the teacher is busy in WhatsApp, the next copy is made ready (PDF, and its link). A copy whose
+  // parent link was taken back ("send again") only gets its PDF made ahead: its link, and with it the server's "send
+  // again" mark, are made at the tap, so the mark is never cleared for a link that nobody was sent.
+  useEffect(() => {
+    if (!head || !head.phone || fileMode || !contacts || busy || ready) return;
+    const pf = prefetch.current;
+    if (pf && pf.key === head.key && prefetchFresh(pf.at)) return;
+    if (failedPrefetch.current === head.key) return;
+    pf?.controller.abort();
+    const controller = new AbortController();
+    const full = !head.resend;
+    const promise: Promise<PreparedCopy | void> = full
+      ? prepareParentCopy(session, head.sheet, teacherId, head.phone, "whatsapp", controller.signal)
+      : stageParentCopy(session, head.sheet, teacherId, head.phone, controller.signal);
+    promise.catch(() => { if (prefetch.current?.controller === controller) failedPrefetch.current = head.key; });
+    prefetch.current = { key: head.key, full, promise, controller, at: Date.now() };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [head?.key, head?.resend, fileMode, contacts, busy, ready]);
   const resendCount = rows.filter(r => r.resend && !r.done).length;
 
   function markOpened(key: string) {
@@ -130,7 +162,8 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
     setReady(null);
   }
 
-  async function prepare(sheet: CheckSheet, phone: string, key: string) {
+  async function prepare(sheet: CheckSheet, phone: string, key: string,
+    o: { pre?: (signal: AbortSignal) => Promise<PreparedCopy>; fromQueue?: boolean } = {}) {
     if (active.current) return;
     const controller = new AbortController();
     const chat = fileMode ? undefined : reserveChat();
@@ -146,7 +179,8 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
     }, 120_000);
     active.current = { controller, chat, timer };
     try {
-      const result = await prepareParentCopy(session, sheet, teacherId, phone, fileMode ? "file" : "whatsapp", controller.signal);
+      const result = await (o.pre ? o.pre(controller.signal)
+        : prepareParentCopy(session, sheet, teacherId, phone, fileMode ? "file" : "whatsapp", controller.signal));
       if (controller.signal.aborted) return;
       if (result.kind === "whatsapp") onResent?.(sheet.id);     // the new link is made: nothing owed any more
       if (result.kind === "whatsapp" && chat?.open(result.href)) {
@@ -157,7 +191,10 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
       }
     } catch (e) {
       chat?.close();
-      if (!controller.signal.aborted) setFailure({ id: sheet.id, message: e instanceof Error ? e.message : "Couldn't make this PDF. Please retry." });
+      if (!controller.signal.aborted) {
+        setFailure({ id: sheet.id, message: e instanceof Error ? e.message : "Couldn't make this PDF. Please retry." });
+        if (o.fromQueue) setDeferred(prev => new Set(prev).add(sheet.id));    // one bad copy never blocks the rest
+      }
     } finally {
       clearTimeout(timer);
       if (active.current?.controller === controller) {
@@ -165,6 +202,27 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
         setBusy(null);
       }
     }
+  }
+
+  /** One tap = one chat, from the teacher's own WhatsApp: the tab is reserved in this very click, and the copy made
+   *  ready beforehand (if it is still fresh) opens in it at once. Nothing is sent; the teacher presses Send in WhatsApp. */
+  function sendNext() {
+    const next = queue.pending[0];
+    if (!next || !next.phone || active.current || fileMode) return;
+    const phone = next.phone;
+    const pf = prefetch.current;
+    prefetch.current = null;
+    let pre: ((signal: AbortSignal) => Promise<PreparedCopy>) | undefined;
+    if (pf && pf.key === next.key && prefetchFresh(pf.at)) {
+      // made ahead and fresh: use it; staged only (its PDF is up): the link is made now and finds the file
+      pre = pf.full ? () => pf.promise as Promise<PreparedCopy>
+        : signal => pf.promise.catch(() => undefined).then(() => prepareParentCopy(session, next.sheet, teacherId, phone, "whatsapp", signal));
+    } else {
+      pf?.controller.abort();
+    }
+    failedPrefetch.current = null;
+    setBulkStarted(true);
+    void prepare(next.sheet, phone, next.key, { pre, fromQueue: true });
   }
 
   async function shareFile(id: string, key: string, result: Extract<PreparedCopy, { kind: "file" }>) {
@@ -275,6 +333,39 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
               </ul>}
             {contacts && visible.length > limit && <button onClick={() => setLimit(n => n + PAGE_SIZE)} className="ck-btn ck-btn-secondary min-h-11 w-full text-sm">Show more students</button>}
           </div>
+          {!fileMode && contacts && !loadError && (
+            <footer aria-label="Send to all" className="space-y-2 border-t border-gray-200 px-4 pt-3 sm:px-5"
+              style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
+              {headReady ? (
+                <a href={headReady.href} target={WA_WINDOW} rel="noreferrer" onClick={() => markOpened(head!.key)}
+                  className="ck-btn ck-btn-success flex min-h-12 w-full items-center justify-center gap-2 text-sm">
+                  <MessageCircle size={16} />Open WhatsApp for {head!.sheet.student_name} →
+                </a>
+              ) : (
+                <button type="button" onClick={sendNext} disabled={!head || !!busy}
+                  className="ck-btn ck-btn-success flex min-h-12 w-full items-center justify-center gap-2 text-sm">
+                  {busy && head ? <><Loader2 size={16} className="animate-spin" />Preparing…</> : barLabel(queue.pending.length, bulkStarted, head?.sheet.student_name)}
+                </button>
+              )}
+              <p className="text-xs leading-5 text-gray-600">
+                One chat opens per tap, from your own WhatsApp. Press Send there each time; nothing is sent by a4ai.
+                {" "}Copies whose link was taken back after a change are included.
+              </p>
+              {failure && rows.some(r => r.sheet.id === failure.id) && deferred.has(failure.id) && (
+                <p role="alert" className="text-xs font-medium text-red-700">
+                  {rows.find(r => r.sheet.id === failure.id)?.sheet.student_name}: {failure.message} It moved to the end of the list.
+                </p>
+              )}
+              {queue.skipped.length > 0 && (
+                <details className="text-xs text-amber-900">
+                  <summary className="cursor-pointer font-bold">{queue.skipped.length} skipped</summary>
+                  <ul className="mt-1 space-y-0.5">
+                    {queue.skipped.map(k => <li key={k.id}><strong>{k.name}</strong> — {k.reason}</li>)}
+                  </ul>
+                </details>
+              )}
+            </footer>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

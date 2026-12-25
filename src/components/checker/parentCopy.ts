@@ -114,7 +114,9 @@ async function renderCopy(session: CheckSession, sheet: CheckSheet, signal: Abor
 // Reopening WhatsApp, retrying after a lost upload response, or working in two tabs
 // must not make another file. A recheck or a grace change gets a new immutable URL.
 // Teacher downloads only prune marked_<timestamp>.pdf. Removing a sheet clears rendered/.
-async function pdfLink(session: CheckSession, sheet: CheckSheet, teacherId: string, score: CopyScore, signal: AbortSignal) {
+/** The slow part of a parent link: the checked PDF drawn and uploaded once under a name that is a hash of everything it
+ *  shows. Makes no link and touches no flag, so it can run ahead of the teacher's tap (Send to all). */
+async function stagePdf(session: CheckSession, sheet: CheckSheet, teacherId: string, score: CopyScore, signal: AbortSignal) {
   const store = supabase.storage.from(BUCKET);
   const folder = `${teacherId}/${session.id}/${sheet.id}/rendered`;
   const input = JSON.stringify([PARENT_PDF_VERSION, session.title, score, sheet.student_id, sheet.student_name, sheet.roll_no,
@@ -134,6 +136,12 @@ async function pdfLink(session: CheckSession, sheet: CheckSheet, teacherId: stri
     const { error } = await store.upload(path, blob, { contentType: "application/pdf", upsert: false, cacheControl: "0" });
     if (error && !(await exists())) throw new Error("Couldn't upload the checked PDF. Check your connection and retry.");
   }
+  return { name, path };
+}
+
+async function pdfLink(session: CheckSession, sheet: CheckSheet, teacherId: string, score: CopyScore, signal: AbortSignal) {
+  const store = supabase.storage.from(BUCKET);
+  const { name, path } = await stagePdf(session, sheet, teacherId, score, signal);
   signal.throwIfAborted();
   const { data, error } = await store.createSignedUrl(path, LINK_DAYS * 86400, { download: "checked-answer-sheet.pdf" });
   if (error || !data?.signedUrl) throw new Error("Couldn't create a PDF link. Please retry.");
@@ -146,6 +154,19 @@ async function pdfLink(session: CheckSession, sheet: CheckSheet, teacherId: stri
 }
 
 export type PreparedCopy = { kind: "whatsapp"; href: string } | { kind: "file"; file: File; text: string };
+
+/** Send to all: draws and uploads this copy's checked PDF ahead of the teacher's tap, and nothing else. The parent link is
+ *  made when the teacher taps (prepareParentCopy then finds the file and only makes the link), so a copy whose link was
+ *  taken back ("send again") keeps that mark until its new link really exists. */
+export async function stageParentCopy(session: CheckSession, sheet: CheckSheet, teacherId: string,
+  rawPhone: string, signal: AbortSignal): Promise<void> {
+  const phone = indianMobile10(rawPhone);
+  const score = copyScore(sheet, session.rubric ? countedTotal(session.rubric) : undefined);
+  if (!phone || !score || !isTest(session) || sheet.session_id !== session.id || !hasCopyPages(sheet, teacherId)) {
+    throw new Error("Check the parent number and the marked pages before sharing.");
+  }
+  await stagePdf(session, sheet, teacherId, score, signal);
+}
 
 export async function prepareParentCopy(session: CheckSession, sheet: CheckSheet, teacherId: string,
   rawPhone: string, kind: PreparedCopy["kind"], signal: AbortSignal): Promise<PreparedCopy> {
