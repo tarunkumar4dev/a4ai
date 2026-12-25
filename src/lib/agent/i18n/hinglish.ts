@@ -264,4 +264,18 @@ export const hinglish = {
   "shortcut.fill": "Suggestion box me bharo (bheje bina)",
   "shortcut.newline": "Nayi line",
   "shortcut.close": "Suggestions / panel band karo",
+
+  // paper from voice (contract 1.6): blueprint confirm card, the highlight line, the paper's Edit CTA
+  "blueprint.confirm": "Haan, paper banao",
+  "blueprint.making": "Paper ban raha hai",
+  "blueprint.chapter": "Ch {n} · {name}",
+  "blueprint.questions": { one: "{n} sawaal", other: "{n} sawaal" },
+  "blueprint.marks": "{n} marks",
+  "blueprint.difficulty.easy": "Easy",
+  "blueprint.difficulty.medium": "Medium",
+  "blueprint.difficulty.hard": "Hard",
+  "blueprint.difficulty.mixed": "Mixed",
+  "ui.highlightGenerate": "Upar 'Haan, paper banao' dabaiye.",
+  "paper.editAndDownload": "Edit karke download karein",
+  "paper.liveEditHint": "Paper khulega, wahin sawaal badal sakte hain aur download kar sakte hain.",
 } as const;

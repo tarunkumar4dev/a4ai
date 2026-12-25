@@ -1,6 +1,7 @@
 // src/lib/api.ts
 
 import { backendUrl } from "@/lib/apiBase";
+import { detailText, parsePlanLimit, planLimitText, type PlanLimit } from "@/lib/quota";
 import type { MathsSyllabusPayload } from "./syllabus";
 import type { RegenerateBody } from "./regenerateQuestion";
 
@@ -128,13 +129,20 @@ export interface ManualQuestionApiPayload {
 
 export class ApiError extends Error {
   status: number;
+  /** Always a readable string, whatever shape the backend sent. */
   detail: string;
+  /** Set when the plan refused the request (403): show <LimitCard>. */
+  limit: PlanLimit | null;
 
-  constructor(status: number, detail: string) {
-    super(detail);
+  constructor(status: number, detail: unknown) {
+    const limit = parsePlanLimit(detail);
+    const text = limit ? planLimitText(limit).body
+      : typeof detail === "string" ? detail : detailText(detail, JSON.stringify(detail));
+    super(text);
     this.name = "ApiError";
     this.status = status;
-    this.detail = detail;
+    this.detail = text;
+    this.limit = limit;
   }
 }
 

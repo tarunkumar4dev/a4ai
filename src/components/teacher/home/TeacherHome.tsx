@@ -3,6 +3,7 @@
 // recent work, the teacher's classes, this month's numbers and every tool of the old Home grid ("More tools").
 // Same data and actions as before (docs/design-audit/README.md §6, feature-ledger.md); only real numbers.
 import { lazy, Suspense } from "react";
+import { meterText, type Meter } from "@/lib/quota";
 import {
   CalendarCheck, ChevronRight, Download, FilePlus2, FileText, FileUp, KeyRound, LayoutGrid, Layers, LineChart,
   Palette, ScanLine, Search, Trophy, UserPlus, Users, Video, type LucideIcon,
@@ -28,8 +29,8 @@ export interface HomeTest {
 
 export interface PlanUsage {
   planName: string;
-  used: number;
-  limit: number;
+  /** the server's meter (get_user_plan_status); null while it loads; limit -1 = no monthly limit */
+  meter: Meter | null;
 }
 
 export interface TeacherHomeProps {
@@ -65,7 +66,9 @@ const statusLabel = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).t
 
 export default function TeacherHome(p: TeacherHomeProps) {
   const recent = p.tests.slice(0, 3);
-  const left = Math.max(0, p.plan.limit - p.plan.used);
+  const m = p.plan.meter;
+  // tests left on the plan: from the server's meter only — "—" while it loads, "No limit" when unlimited
+  const left = !m ? null : m.limit < 0 ? "No limit" : Math.max(0, m.limit - m.used);
 
   const tools: { label: string; icon: LucideIcon; onClick: () => void }[] = [
     { label: "Video to quiz", icon: Video, onClick: () => p.onNavigate("/teacher/community-quiz/new") },
@@ -239,7 +242,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
             <CardHeader id="home-month" title="This month" />
             <div className="mt-4 grid grid-cols-2 gap-4">
               <StatTile emphasis label="Tests created" value={p.testsLoading ? null : p.monthCount} />
-              <StatTile label={`Left on ${p.plan.planName}`} value={left} hint={`${p.plan.used} of ${p.plan.limit} used`} />
+              <StatTile label={`Left on ${p.plan.planName}`} value={left} hint={meterText(m) ?? undefined} />
             </div>
           </Card>
 

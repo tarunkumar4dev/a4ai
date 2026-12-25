@@ -33,6 +33,38 @@ export interface CopyReliability {
   second_check?: { checked: number; agreed: number; disagreed: number };
 }
 
+/** CBSE leniency rules (backend CHECKER_LENIENCY=cbse): the marks the rules changed, with the rule's number. For the
+ *  teacher only — the parent's copy and the student's view never read it. */
+export interface LeniencyAdjustment { point: string; from: number; to: number; rules: string[]; notes: string[] }
+export interface LeniencyInfo { policy: "cbse"; version: number; level: "strict" | "standard" | "lenient"; adjustments: LeniencyAdjustment[] }
+
+export const LENIENCY_RULE_NAME: Record<string, string> = {
+  R1: "Method marks", R2: "Error carried forward", R3: "Slip counted once", R4: "Alternative method",
+  R5: "Units", R6: "Formula miswritten, applied right", R7: "Benefit of the doubt", R8: "Never above the maximum",
+  R9: "Meaning, not words",
+};
+
+/** "Marking rules applied" — one line per changed marking point: rule, verdict marks → rule marks, and why. */
+export function LeniencyRules({ info, plain }: { info?: LeniencyInfo; plain?: number }) {
+  if (!info || !info.adjustments || info.adjustments.length === 0) return null;
+  return (
+    <div className="mt-1 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
+      <p className="font-semibold">
+        Marking rules applied ({info.level}){plain != null && <span className="font-normal"> · {plain} from the answer alone</span>}
+      </p>
+      <ul className="mt-0.5 space-y-0.5">
+        {info.adjustments.map((a, i) => (
+          <li key={i}>
+            <span className="font-semibold">{a.rules.map(r => `${r} ${LENIENCY_RULE_NAME[r] || ""}`.trim()).join(" + ")}</span>
+            {" "}· point {a.point}: {a.from} → {a.to}
+            {a.notes && a.notes.length > 0 && <span className="text-sky-800/80 dark:text-sky-300/80"> — {a.notes.join("; ")}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export interface SubpartGrade {
   sub_id: string;
   max_marks: number;
@@ -50,6 +82,8 @@ export interface SubpartGrade {
   deduction_reason_missing?: boolean;
   reliability?: Reliability;
   second_check?: SecondCheck;
+  leniency?: LeniencyInfo;
+  plain_marks?: number;
 }
 
 export interface GradedQuestion {
@@ -83,6 +117,8 @@ export interface GradedQuestion {
   y_start?: number | null;
   reliability?: Reliability;
   second_check?: SecondCheck;
+  leniency?: LeniencyInfo;
+  plain_marks?: number;
 }
 
 // "Trust" labels, not reliability — a teacher reads them as "which of my own marks I should glance at
@@ -192,9 +228,15 @@ export type AiResult = {
     dropped?: { q_no: string; regions: string[]; to: string[] }[];
     repaired?: string[];
   };
-  /** A "Check again" with the same pages, scheme, prompt and model: what moved compared with the previous check. */
-  recheck?: { same_inputs: boolean; changed_questions: string[]; moved_questions: string[];
-              previous_total: number | null; total: number | null };
+  /** A "Check again" with the same pages, scheme, prompt and model: what moved compared with the previous check.
+   *  reason "key_changed" (CHECKER_KEY_CONFIRM): a re-check because the answer key changed — only the affected
+   *  questions could move, and kept / dropped overrides are listed. */
+  recheck?: { same_inputs?: boolean; changed_questions: string[]; moved_questions?: string[];
+              previous_total: number | null; total: number | null;
+              reason?: "key_changed"; affected_questions?: string[]; kept_overrides?: string[];
+              dropped_overrides?: string[]; from_version?: number; to_version?: number };
+  /** The answer-key version this copy was graded with (CHECKER_KEY_CONFIRM). Missing = before it (version 1). */
+  key?: { version: number; hash: string | null; status?: string };
 };
 
 export type NormPage = {
@@ -373,6 +415,9 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
           {!q.has_subparts && !isNotAttempted && (
             <div className="sm:ml-10"><ReliabilityDetail r={q.reliability} sc={q.second_check} maxMarks={q.max_marks} /></div>
           )}
+          {!q.has_subparts && !isNotAttempted && (
+            <div className="sm:ml-10"><LeniencyRules info={q.leniency} plain={q.plain_marks} /></div>
+          )}
           {/* Sub-parts */}
           {q.has_subparts && q.subpart_grades.length > 0 && (
             <div className="space-y-2 sm:ml-10">
@@ -399,6 +444,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
                     {!uncounted && sp.second_check && !sp.second_check.agree && (
                       <div className="mt-1"><ReliabilityDetail sc={sp.second_check} maxMarks={sp.max_marks} /></div>
                     )}
+                    {!uncounted && <LeniencyRules info={sp.leniency} plain={sp.plain_marks} />}
                     {!uncounted && sp.points && sp.points.length > 0
                       ? <PointList points={sp.points} />
                       : !uncounted && sp.key_concepts_missed.length > 0 && (

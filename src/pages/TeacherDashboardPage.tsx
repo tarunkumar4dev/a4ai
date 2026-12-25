@@ -6,6 +6,7 @@ import StaticSarthi from "@/components/chat/StaticSarthi";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
 import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { useSubscription } from "@/hooks/useSubscription";
+import { meterPercent, meterText, type Meter } from "@/lib/quota";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
 import { supabase } from "@/lib/supabaseClient";
@@ -332,19 +333,19 @@ function SearchBar({
 }
 
 /* ------------------- PLAN USAGE + SIDEBAR FOOTER ------------------- */
-// Same numbers as before: tests used = max(plan status, this month's tests); limit defaults to 10.
-function usePlanUsage(testsCount: number) {
+// Used / limit come only from the server's meter (get_user_plan_status), the number the backend enforces (main #101:
+// counting `tests` rows showed "19 of 2"). meter = null until it loads: "—", never a guess. limit -1 = no monthly limit.
+function usePlanUsage() {
   const { status } = useSubscription();
-  const used = Math.max(status?.tests_used || 0, testsCount);
-  const limit = status?.test_limit || 10;
+  const meter: Meter | null = status ? { used: status.tests_used, limit: status.test_limit } : null;
   return {
     planName: status?.plan_name || "Free Plan",
     isPro: status?.plan_slug === "pro",
     showExpiry: status?.plan_slug !== "free" && !!status?.subscription_expires,
     expires: status?.subscription_expires as string | undefined,
-    used,
-    limit,
-    percent: limit > 0 ? Math.min(100, (used / limit) * 100) : 0,
+    meter,
+    text: meterText(meter),
+    percent: meterPercent(meter),
   };
 }
 
@@ -385,19 +386,22 @@ function SidebarFooter({ collapsed, plan, onUpgrade }: { collapsed: boolean; pla
       <div className="rounded-ds-md border border-line bg-canvas p-3">
         <div className="flex items-baseline justify-between gap-2">
           <p className="truncate text-ds-sm font-semibold text-ink">{plan.planName}</p>
-          <p className="shrink-0 text-ds-xs text-ink-muted tabular-nums">{plan.used}/{plan.limit}</p>
+          {plan.meter && plan.meter.limit >= 0 && (
+            <p className="shrink-0 text-ds-xs text-ink-muted tabular-nums">{plan.meter.used}/{plan.meter.limit}</p>
+          )}
         </div>
         <div
           className="mt-2 h-1.5 overflow-hidden rounded-ds-full bg-line"
           role="progressbar"
           aria-label="Tests used"
           aria-valuemin={0}
-          aria-valuemax={plan.limit}
-          aria-valuenow={Math.min(plan.used, plan.limit)}
+          aria-valuemax={plan.meter && plan.meter.limit >= 0 ? plan.meter.limit : undefined}
+          aria-valuenow={plan.meter && plan.meter.limit >= 0 ? Math.min(plan.meter.used, plan.meter.limit) : undefined}
+          aria-valuetext={plan.text ?? "Loading"}
         >
           <div className="h-full rounded-ds-full bg-brand" style={{ width: `${plan.percent}%` }} />
         </div>
-        <p className="mt-1.5 text-ds-xs text-ink-muted">{plan.used} of {plan.limit} tests used</p>
+        <p className="mt-1.5 text-ds-xs text-ink-muted">{plan.text ?? "\u00a0"}</p>
         {plan.showExpiry && plan.expires && (
           <p className="text-ds-xs text-ink-muted">
             Valid till{" "}
@@ -639,7 +643,7 @@ export default function TeacherDashboardPage() {
     }
   };
 
-  const plan = usePlanUsage(currentMonthTestsCount);
+  const plan = usePlanUsage();
 
   const handleLogout = async () => {
     try {
@@ -831,7 +835,7 @@ export default function TeacherDashboardPage() {
                 tests={allTests}
                 testsLoading={testsLoading}
                 monthCount={currentMonthTestsCount}
-                plan={{ planName: plan.planName, used: plan.used, limit: plan.limit }}
+                plan={{ planName: plan.planName, meter: plan.meter }}
                 isAssignment={(test) => isAssignmentDocument(test as SavedTest)}
                 downloadingId={downloadingRecentId}
                 onDownload={(test, key) => downloadRecent(test as SavedTest, key)}

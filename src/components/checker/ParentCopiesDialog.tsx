@@ -6,6 +6,7 @@ import { isPublishable } from "./checkerExport";
 import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 import { copyScore, hasCopyPages, LINK_DAYS, parentContacts, prepareParentCopy, type ParentContact, type PreparedCopy } from "./parentCopy";
 import { nameNeedsConfirm } from "./copyChecks";
+import { staleIssue } from "./keyReview";
 
 const PAGE_SIZE = 50;
 const supportsFiles = () => {
@@ -41,10 +42,13 @@ function reserveChat() {
 type Ready = { key: string; result: PreparedCopy };
 type Task = { controller: AbortController; chat?: ReturnType<typeof reserveChat>; timer: number };
 
-export default function ParentCopiesDialog({ session, sheets, teacherId, allowManual, opened, onClose }: {
+export default function ParentCopiesDialog({ session, sheets, teacherId, allowManual, opened, onClose, stale }: {
   session: CheckSession; sheets: CheckSheet[]; teacherId: string; allowManual: boolean;
   /** Session-local progress only. No phone, link or PDF is written to browser storage. */
   opened: Set<string>; onClose: () => void;
+  /** CHECKER_KEY_CONFIRM: copies graded with an older answer key (sheet id → changed questions). Not sent until
+   *  the teacher checks them again or chooses, per copy, to send the old result as it is. */
+  stale?: Map<string, string[]>;
 }) {
   const [contacts, setContacts] = useState<Map<string, ParentContact> | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -60,6 +64,7 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
   const [busy, setBusy] = useState<string | null>(null);
   const active = useRef<Task | null>(null);
   const [progress, setProgress] = useState(() => new Set(opened));
+  const [sendOld, setSendOld] = useState<Set<string>>(() => new Set());
 
   const checked = useMemo(() => sheets.filter(s => isPublishable(s) && !!s.ai_result && !s.submission_id), [sheets]);
   // Advice polling can replace the sheets array without changing the student list.
@@ -100,15 +105,17 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
       const typed = !sheet.student_id && allowManual;
       const phone = indianMobile10(typed ? manual[sheet.id] : contact?.parent_phone);
       const score = copyScore(sheet, paperMax);
+      const oldKey = staleIssue(sheet.id, stale, sendOld);
       const issue = !score ? "Check the score and paper total."
         : nameNeedsConfirm(sheet) ? "The name written on this copy is different. Open the copy and confirm it first."
+        : oldKey ? oldKey
         : !hasCopyPages(sheet, teacherId) ? "Marked pages unavailable. Recheck this copy."
         : !typed && !contact ? "Student record unavailable."
         : !typed && !phone ? "Add a valid parent number in the student profile." : null;
       const key = [fileMode ? "file" : "chat", sheet.id, sheet.checked_at, score?.total, score?.max, phone].join("/");
       return { sheet, score, phone, contact, typed, issue, key, done: progress.has(key) };
     });
-  }, [checked, contacts, manual, teacherId, allowManual, progress, session, fileMode]);
+  }, [checked, contacts, manual, teacherId, allowManual, progress, session, fileMode, stale, sendOld]);
   const needle = query.trim().toLowerCase();
   const visible = rows.filter(({ sheet, done }) => (!hideOpened || !done)
     && (!needle || `${sheet.student_name} ${sheet.roll_no || ""}`.toLowerCase().includes(needle)));
@@ -250,6 +257,10 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
                         value={manual[s.id] || ""} onChange={e => { setManual({ ...manual, [s.id]: e.target.value }); setReady(null); }} />}
                       {typed && manual[s.id] && !phone && <p className="mt-1 text-xs text-amber-800">Enter a 10-digit Indian mobile number.</p>}
                       {issue && <p className="mt-1 text-xs text-amber-800">{issue}</p>}
+                      {issue && stale?.has(s.id) && issue === staleIssue(s.id, stale, new Set()) && (
+                        <button type="button" onClick={() => setSendOld(prev => new Set(prev).add(s.id))}
+                          className="mt-1.5 text-xs font-bold text-gray-700 underline">Send it as it is</button>
+                      )}
                       {prepared?.kind === "whatsapp" && <p className="mt-1 text-xs text-gray-600">PDF ready. Tap Open WhatsApp to continue.</p>}
                       {failure?.id === s.id && <p role="alert" className="mt-2 text-xs font-medium text-red-700">{failure.message}</p>}
                     </li>
