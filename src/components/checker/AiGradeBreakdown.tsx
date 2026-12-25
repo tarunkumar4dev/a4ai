@@ -36,24 +36,37 @@ export interface CopyReliability {
 /** CBSE leniency rules (backend CHECKER_LENIENCY=cbse): the marks the rules changed, with the rule's number. For the
  *  teacher only — the parent's copy and the student's view never read it. */
 export interface LeniencyAdjustment { point: string; from: number; to: number; rules: string[]; notes: string[] }
-export interface LeniencyInfo { policy: "cbse"; version: number; level: "strict" | "standard" | "lenient"; adjustments: LeniencyAdjustment[] }
+type LeniencyLevel = "strict" | "standard" | "lenient";
+export interface LeniencyInfo {
+  policy: "cbse"; version: number; level: LeniencyLevel; adjustments: LeniencyAdjustment[];
+  /** what each setting gives for this same reading of the answer */
+  by_level?: Record<LeniencyLevel, number>;
+}
 
 export const LENIENCY_RULE_NAME: Record<string, string> = {
   R1: "Method marks", R2: "Error carried forward", R3: "Slip counted once", R4: "Alternative method",
   R5: "Units", R6: "Formula miswritten, applied right", R7: "Benefit of the doubt", R8: "Never above the maximum",
-  R9: "Meaning, not words",
+  L1: "Partial credit at every step", L2: "Formula and working both count", L3: "Idea right, detail missing",
+  L4: "The reading that helps the student", L5: "Rounded up to 0.5",
 };
 
 /** "Marking rules applied" — one line per changed marking point: rule, verdict marks → rule marks, and why. */
 export function LeniencyRules({ info, plain }: { info?: LeniencyInfo; plain?: number }) {
-  if (!info || !info.adjustments || info.adjustments.length === 0) return null;
+  if (!info) return null;
+  const adj = info.adjustments || [];
+  const b = info.by_level;
+  const levelsDiffer = !!b && !(b.strict === b.standard && b.standard === b.lenient);
+  if (adj.length === 0 && !levelsDiffer) return null;
   return (
     <div className="mt-1 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
       <p className="font-semibold">
         Marking rules applied ({info.level}){plain != null && <span className="font-normal"> · {plain} from the answer alone</span>}
       </p>
+      {b && levelsDiffer && (
+        <p className="mt-0.5">Strict {b.strict} · Standard {b.standard} · Lenient {b.lenient}</p>
+      )}
       <ul className="mt-0.5 space-y-0.5">
-        {info.adjustments.map((a, i) => (
+        {adj.map((a, i) => (
           <li key={i}>
             <span className="font-semibold">{a.rules.map(r => `${r} ${LENIENCY_RULE_NAME[r] || ""}`.trim()).join(" + ")}</span>
             {" "}· point {a.point}: {a.from} → {a.to}
