@@ -1,9 +1,19 @@
 // `ui_action` block (contract 1.4). navigate → "<label> khol di" with a button to open it again (replay / if the
-// user came back); highlight_confirm → one line pointing at the Approve/Confirm button (voice never approves).
+// user came back); highlight_confirm → one line pointing at the Approve/Confirm button (voice never approves);
+// highlight_generate (1.6) → one line pointing at the blueprint's confirm button.
 import { ExternalLink, MousePointerClick } from "lucide-react";
 import type { UiAction } from "@/lib/agent/types";
+import { useAgentT } from "@/lib/agent/i18n";
 
 export function UiActionCard({ ev, onNavigate }: { ev: UiAction; onNavigate?: (routeKey: string, params: Record<string, string>) => void }) {
+  const { t } = useAgentT();
+  if (ev.action === "highlight_generate") {
+    return (
+      <p className="inline-flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1.5 text-sm text-foreground" data-testid="ui-highlight-generate">
+        <MousePointerClick aria-hidden="true" className="h-4 w-4 text-primary" />{t("ui.highlightGenerate")}
+      </p>
+    );
+  }
   if (ev.action === "highlight_confirm") {
     return (
       <p className="inline-flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1.5 text-sm text-foreground" data-testid="ui-highlight-confirm">

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "a4ai Agent",
-    "description": "a4ai Agent API (contract 1.5). Human-readable spec: docs/AGENT_API_V2.md. Auth: Authorization: Bearer <Supabase access token>. Foreign ids return 404.",
-    "version": "1.5"
+    "description": "a4ai Agent API (contract 1.6). Human-readable spec: docs/AGENT_API_V2.md. Auth: Authorization: Bearer <Supabase access token>. Foreign ids return 404.",
+    "version": "1.6"
   },
   "paths": {
     "/agent/meta": {
@@ -1228,6 +1228,57 @@
             },
             "type": "array",
             "title": "Sections"
+          },
+          "draft_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Id"
+          },
+          "question_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Count"
+          },
+          "difficulty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty"
+          },
+          "chapter_number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Number"
+          },
+          "needs_confirmation": {
+            "type": "boolean",
+            "title": "Needs Confirmation",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -1478,12 +1529,39 @@
             ],
             "title": "Language",
             "default": "hinglish"
+          },
+          "confirm_draft_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Draft Id"
+          },
+          "blueprint_edits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BlueprintSection"
+                },
+                "type": "array",
+                "maxItems": 6
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blueprint Edits"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "ChatRequest",
-        "description": "message is required, except with regenerate_from_seq (the stored user message is re-run).\nregenerate_from_seq / edit_of_seq need session_id and are mutually exclusive (docs/AGENT_API_V2.md)."
+        "description": "message is required, except with regenerate_from_seq (the stored user message is re-run) or confirm_draft_id\n(1.6: the teacher tapped Confirm on a blueprint). regenerate_from_seq / edit_of_seq / confirm_draft_id need\nsession_id; regenerate_from_seq and edit_of_seq are mutually exclusive (docs/AGENT_API_V2.md)."
       },
       "Clarify": {
         "properties": {
@@ -2334,6 +2412,17 @@
             },
             "type": "array",
             "title": "Questions"
+          },
+          "test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Id"
           }
         },
         "additionalProperties": false,
@@ -3540,7 +3629,8 @@
             "type": "string",
             "enum": [
               "navigate",
-              "highlight_confirm"
+              "highlight_confirm",
+              "highlight_generate"
             ],
             "title": "Action"
           },
@@ -3584,7 +3674,7 @@
           "action"
         ],
         "title": "UiAction",
-        "description": "1.4: a UI instruction, never a data write. `navigate` opens a registry route (agent/routes/registry.json —\nthe frontend executes only keys in its copy, with the typed params); `highlight_confirm` points at the on-screen\nConfirm/Approve button after an approve-by-voice attempt (voice never approves)."
+        "description": "1.4: a UI instruction, never a data write. `navigate` opens a registry route (agent/routes/registry.json —\nthe frontend executes only keys in its copy, with the typed params); `highlight_confirm` points at the on-screen\nConfirm/Approve button after an approve-by-voice attempt (voice never approves); 1.6 `highlight_generate` points at\nthe Confirm / Generate button of a blueprint that needs_confirmation."
       },
       "ValidationError": {
         "properties": {
@@ -3756,6 +3846,33 @@
             ],
             "title": "Language",
             "default": "hinglish"
+          },
+          "confirm_draft_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Draft Id"
+          },
+          "blueprint_edits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BlueprintSection"
+                },
+                "type": "array",
+                "maxItems": 6
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blueprint Edits"
           },
           "tts": {
             "type": "string",

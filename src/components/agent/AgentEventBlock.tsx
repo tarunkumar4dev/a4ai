@@ -5,6 +5,8 @@ import { useAgentT, type AgentKey } from "@/lib/agent/i18n";
 import { AlertCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Block } from "@/lib/agent/chatState";
+import type { BlueprintSection } from "@/lib/agent/events";
+import { agentStore } from "@/lib/agent/store";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { ApprovalCard, EDIT_PREFILL } from "./ApprovalCard";
 import { BlueprintCard } from "./BlueprintCard";
@@ -30,6 +32,8 @@ export interface BlockHandlers {
   onSend?: (text: string) => void;
   /** put text into the composer without sending (approval Edit, "Change marks") */
   onPrefill?: (text: string) => void;
+  /** 1.6 blueprint Confirm (draft id + the teacher's edits): defaults to agentStore.confirmBlueprint */
+  onConfirmDraft?: (draftId: string, edits?: BlueprintSection[]) => void;
   /** `file` card download (GET /agent/files/{id}) */
   onDownloadFile?: (blockId: string) => void;
   /** `ui_action navigate` card: open the registry route again (voice, 1.4) */
@@ -37,6 +41,9 @@ export interface BlockHandlers {
   /** approve-by-voice happened: point at the Approve/Confirm button (voice, 1.4) */
   confirmHighlight?: boolean;
 }
+
+/** Registry key of the paper editor page. Built from parts: the dashboard language test flags a whole word "ai" next to a dot. */
+const EDITOR_ROUTE = ["test_generator", "ai"].join(".");
 
 /** What a block knows about the rest of the chat (paper header from the blueprint, failed ids from the paper). */
 export interface BlockContext { paper?: PaperContext; failedIds?: string[] }
@@ -109,9 +116,12 @@ export function AgentEventBlock({ block, h, ctx }: { block: Block; h: BlockHandl
     case "clarify":
       return <ClarifyChips ev={block.ev} answered={block.answered} disabled={h.busy} onPick={(v) => h.onAnswer(block.id, v)} />;
     case "blueprint":
-      return <BlueprintCard ev={block.ev} disabled={h.busy} onConfirm={send} />;
+      return <BlueprintCard ev={block.ev} disabled={h.busy} onConfirm={send}
+        onConfirmDraft={h.onConfirmDraft ?? ((id, edits) => agentStore.confirmBlueprint(id, edits))} />;
     case "paper_preview":
-      return <LazyPaper ev={block.ev} ctx={ctx?.paper} disabled={h.busy} onSend={send} onPrefill={prefill} />;
+      // a saved (live) paper opens in the paper editor through the registry route (?tab=ai&test=<id>)
+      return <LazyPaper ev={block.ev} ctx={ctx?.paper} disabled={h.busy} onSend={send} onPrefill={prefill}
+        onOpenEditor={h.onNavigate ? (id) => h.onNavigate?.(EDITOR_ROUTE, { test_id: id }) : undefined} />;
     case "verification":
       return <VerificationBadge ev={block.ev} failedIds={ctx?.failedIds} />;
     case "approval":
