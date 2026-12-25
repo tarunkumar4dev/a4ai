@@ -12,6 +12,7 @@ import { useMyScope } from "@/hooks/useMyScope";
 import ActionsMenu, { type Action } from "./ActionsMenu";
 import Medal from "./Medal";
 import { copyTotal, graceBreakdown } from "./copyTotal";
+import { resendNote } from "./parentResend";
 import {
   assignBatches, averagePct, buildBoards, medalName, NO_CLASS, OVERALL, placeLabel, placeOf, podiumOf, type Board, type RankedRow,
 } from "./leaderboardRanks";
@@ -210,6 +211,7 @@ function PodiumCard({ row, nameOf, onOpen, actions }: {
         {pct != null && <span className="mt-1 text-[11px] font-bold tabular-nums text-gray-600">{Math.round(pct)}%</span>}
         {!!t?.grace && <span className="mt-0.5 text-[10.5px] font-bold tabular-nums text-gray-500">+{t.grace} grace</span>}
         {unsure > 0 && <span className="mt-1 text-[10.5px] font-bold text-amber-700">{unsure} to review</span>}
+        {resendNote(s) && <span className="mt-1 text-[10.5px] font-bold leading-tight text-amber-800">{resendNote(s)}</span>}
       </button>
       {/* outside the card button (a button can't hold another one). A small round badge on the card's corner, clear
           of the ribbon; it rises with the card on hover (.ck-pod-card:hover + .ck-pod-menu) */}
@@ -236,6 +238,7 @@ function ListRow({ row, nameOf, onOpen, actions }: {
           : <span className="ck-num h-9 w-9 text-sm"><span className="sr-only">Rank </span>{rank}</span>}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-bold text-gray-900">{nameOf(s)}</span>
+          {resendNote(s) && <span className="mt-0.5 block truncate text-[11px] font-bold text-amber-800">{resendNote(s)}</span>}
           <span className="mt-1.5 flex items-center gap-2">
             <span className="ck-bar h-1.5 max-w-[11rem] flex-1" aria-hidden="true"><span style={{ "--p": Math.min(1, (pct ?? 0) / 100) } as React.CSSProperties} /></span>
             {pct != null && <span className="text-[11px] font-bold tabular-nums text-gray-600">{Math.round(pct)}%</span>}

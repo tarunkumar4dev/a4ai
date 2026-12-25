@@ -43,6 +43,7 @@ import CopyChecksPanel from "./CopyChecksPanel";
 import KeyReviewDialog from "./KeyReviewDialog";
 import { affectedOverrides, keyPin, needsKeyConfirm, shouldGate, showKeyButton, staleCopies } from "./keyReview";
 import { isTest } from "./parentCopy";
+import { RESEND_TOAST, resendNote } from "./parentResend";
 import CheckSteps, { currentStep } from "./CheckSteps";
 import { useConfirm } from "./useConfirm";
 import { useEditDialog } from "./useEditDialog";
@@ -457,10 +458,13 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     if (!v) return;
     const fields = { student_name: v.name, roll_no: v.roll || null };
     if (fields.student_name === s.student_name && fields.roll_no === s.roll_no) return;
-    const { error } = await supabase.from("check_sheets").update(fields).eq("id", s.id);
+    // "*": the parent-link columns (migration 70) come back when they exist, without naming them before 70 is live
+    const { data, error } = await supabase.from("check_sheets").update(fields).eq("id", s.id).select("*").maybeSingle();
     if (error) return toast.error(humanError(error));
-    patchSheet(s.id, fields);
+    const saved = data as CheckSheet | null;
+    patchSheet(s.id, { ...fields, parent_link_revoked_at: saved?.parent_link_revoked_at, parent_link_revoked_reason: saved?.parent_link_revoked_reason });
     toast.success("Saved");
+    if (saved?.parent_link_revoked_at && saved.parent_link_revoked_at !== s.parent_link_revoked_at) toast.info(RESEND_TOAST);
   }
 
   async function recheckStudent(s: CheckSheet) {
@@ -497,8 +501,10 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     try {
       const row = await setGraceMarks(s.id, g);
       const next = { ...s, grace_marks: Number(row.grace_marks ?? g), final_marks: row.final_marks, status: row.status };
-      patchSheet(s.id, { grace_marks: next.grace_marks, final_marks: next.final_marks, status: next.status });
+      patchSheet(s.id, { grace_marks: next.grace_marks, final_marks: next.final_marks, status: next.status,
+        parent_link_revoked_at: row.parent_link_revoked_at, parent_link_revoked_reason: row.parent_link_revoked_reason });
       toast.success(g ? `${nameOf(s)}: ${totalOutOf(next, max)} (${graceBreakdown(next, max) ?? "no grace counted"})` : `${nameOf(s)}: grace marks removed`);
+      if (row.parent_link_revoked_at && row.parent_link_revoked_at !== s.parent_link_revoked_at) toast.info(RESEND_TOAST);
     } catch (e) {
       toast.error(humanError(e));
     }
@@ -850,6 +856,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
   /** Everything not on the leaderboard: no copy yet, uploaded but not sent, or failed. */
   const notChecked = sheets.filter(s => !(isChecked(s) && finalTotal(s) != null));
+  /** copies whose parent link was taken back after a change (migration 70): the parent has to be sent them again */
+  const resendCount = sheets.filter(s => isChecked(s) && !!resendNote(s)).length;
   /** whose copy "Add paper" opens next, if someone in the list still has none */
   const nextPaper = nextWithoutCopy();
 
@@ -1030,6 +1038,11 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3">
                     <span className="text-xs font-semibold text-emerald-900">
                       {blind ? "Turn off Hide student names to share results." : "Score & checked answer sheet (PDF)"}
+                      {!blind && resendCount > 0 && (
+                        <span className="mt-0.5 block font-bold text-amber-800">
+                          {resendCount === 1 ? "1 copy changed" : `${resendCount} copies changed`} after it was sent. Send again.
+                        </span>
+                      )}
                     </span>
                     <button type="button" disabled={blind} onClick={() => setShowParents(true)}
                       className="ck-btn ck-btn-success min-h-11 w-full px-4 text-sm sm:w-auto">
@@ -1245,7 +1258,8 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
       {showParents && !blind && user && isTest(session) && (
         <ParentCopiesDialog session={session} sheets={sheets} teacherId={user.id} allowManual={canAddByName}
-          opened={openedChats.current} onClose={() => setShowParents(false)} stale={stale} />
+          opened={openedChats.current} onClose={() => setShowParents(false)} stale={stale}
+          onResent={id => setSheets(prev => prev.map(x => x.id === id ? { ...x, parent_link_revoked_at: null, parent_link_revoked_reason: null } : x))} />
       )}
 
       {picking && (
