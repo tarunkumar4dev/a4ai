@@ -1,4 +1,4 @@
--- 32_quota_reserve_voice_allowance.sql  (Gate 2 fix #5)  — NOT APPLIED. Review, fill the TODOs, then apply.
+-- 32_quota_reserve_voice_allowance.sql  (Gate 2 fix #5)  — SUPERSEDED by 70_entitlements_metering.sql. DO NOT RUN.
 --
 -- What this changes
 --   1. Atomic quota for paid AI actions: a4_reserve_usage locks the user's usage_records row, checks the plan limit
@@ -17,6 +17,12 @@
 -- Rollback: 32_quota_reserve_voice_allowance_rollback.sql
 
 begin;
+
+do $$ begin
+  if to_regclass('public.entitlements') is not null then
+    raise exception '32 is replaced by 70_entitlements_metering.sql: running it now would put the old quota functions back';
+  end if;
+end $$;
 
 -- ── 1. Per-plan monthly voice allowance ─────────────────────────────────────────────────────────────────────────
 alter table public.plans add column if not exists voice_monthly_limit integer;

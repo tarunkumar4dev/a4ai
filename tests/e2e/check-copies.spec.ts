@@ -906,6 +906,26 @@ test("parents: only individual chats are offered and manual confirmations surviv
   expect(db.uploads).toHaveLength(1);
 });
 
+test("parents: a revoked link overrides a saved confirmation even at the same score", async ({ page }) => {
+  const db = readyDb();
+  const sheet = addParentCopy(db, "Asha", "9876543210");
+  const { dialog, chats } = await openParents(page, db);
+  const button = dialog.getByRole("button", { name: "WhatsApp Asha's parent" });
+  await button.click();
+  await dialog.getByRole("button", { name: "Mark sent" }).click();
+  await expect(dialog).toContainText("1 marked sent");
+  Object.assign(sheet, { parent_link_revoked_at: now(), parent_link_revoked_reason: "marks" });
+  await page.goto("/dashboard/test-generator?tab=check");
+  await page.getByRole("button", { name: /^Biology unit test/ }).click();
+  await page.getByRole("button", { name: "Send to parents" }).click();
+  await expect(button).toHaveText("Send again");
+  await expect(dialog).toContainText("0 marked sent · 1 to send again");
+  await button.click();
+  await expect.poll(() => chats.length).toBe(2);
+  await expect(dialog).toContainText("1 chats opened · 0 marked sent");
+  await expect(dialog).not.toContainText("to send again");
+});
+
 test("parents: individual WhatsApp chats use only that student's marked PDF and saved result", async ({ page }) => {
   const db = readyDb();
   Object.assign(db.session, { report_level: "advanced" });

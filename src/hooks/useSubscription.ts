@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
-import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
+import { onUsageChanged } from "@/lib/quota";
 
 export type PlanSlug = "free" | "starter" | "pro" | "institute_start" | "institute_scale" | "institute_enterprise";
 
@@ -49,52 +49,14 @@ export function useSubscription() {
     }
   }, []);
 
+  // Used / limit come only from the server's meter (get_user_plan_status), the number the backend enforces. Counting
+  // `tests` rows here showed "19 of 2": papers built from the NCERT bank, duplicates and imports are not AI papers.
   const fetchStatus = useCallback(async () => {
     if (!user) return;
     try {
-      const now = new Date();
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-
-      const [rpcRes, testsRes] = await Promise.all([
-        supabase.rpc("get_user_plan_status", { p_user_id: user.id }),
-        supabase
-          .from("tests")
-          .select("id", { count: "exact", head: true })
-          .eq("teacher_id", user.id)
-          .or(DELIVERED_TESTS_FILTER)   // a failed generation is not a used paper
-          .gte("created_at", startOfMonth),
-      ]);
-
-      const actualTestsCount = testsRes.count || 0;
-
-      if (!rpcRes.error && rpcRes.data) {
-        const planStatus = rpcRes.data as PlanStatus;
-        const effectiveUsed = Math.max(planStatus.tests_used || 0, actualTestsCount);
-        const effectiveLimit = planStatus.test_limit;
-        const effectiveRemaining =
-          effectiveLimit === -1
-            ? -1
-            : Math.max(0, effectiveLimit - effectiveUsed);
-
-        setStatus({
-          ...planStatus,
-          tests_used: effectiveUsed,
-          tests_remaining: effectiveRemaining,
-        });
-      } else if (actualTestsCount >= 0) {
-        setStatus((prev) =>
-          prev
-            ? {
-                ...prev,
-                tests_used: Math.max(prev.tests_used || 0, actualTestsCount),
-                tests_remaining:
-                  prev.test_limit === -1
-                    ? -1
-                    : Math.max(0, prev.test_limit - actualTestsCount),
-              }
-            : null
-        );
-      }
+      const { data, error } = await supabase.rpc("get_user_plan_status", { p_user_id: user.id });
+      if (error) throw error;
+      if (data) setStatus(data as PlanStatus);
     } catch (err) {
       console.warn("[useSubscription] fetchStatus error:", err);
     }
@@ -125,6 +87,8 @@ export function useSubscription() {
     };
     init();
   }, [fetchPlans, fetchStatus]);
+
+  useEffect(() => onUsageChanged(() => { void fetchStatus(); }), [fetchStatus]);
 
   return {
     plans,

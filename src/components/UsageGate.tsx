@@ -3,6 +3,7 @@
 // It checks limits before allowing generation and shows upgrade prompt when limit reached.
 
 import { useSubscription } from "@/hooks/useSubscription";
+import { meterPercent } from "@/lib/quota";
 import { Crown, AlertTriangle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
@@ -112,7 +113,7 @@ export function UsageBar() {
   if (!status) return null;
 
   const isUnlimited = status.test_limit === -1;
-  const percent = isUnlimited ? 0 : Math.min(100, (status.tests_used / status.test_limit) * 100);
+  const percent = meterPercent({ used: status.tests_used, limit: status.test_limit });
   const isNearLimit = !isUnlimited && percent >= 80;
   const isAtLimit = !isUnlimited && status.tests_remaining <= 0;
 

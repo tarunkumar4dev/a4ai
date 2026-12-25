@@ -809,6 +809,9 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   number. Quick-add numbers must be retyped to restore their markers. Native file shares remain
   session-only. No delivery receipts, new SQL or API credentials.
 
+- [x] 25 Dec, test/WA. Merged main. A revoked parent link takes priority over a saved sent marker.
+  Verified with 19 focused unit tests and 11 mocked parent-sharing browser tests.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

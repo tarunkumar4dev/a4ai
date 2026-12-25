@@ -35,13 +35,15 @@ export function useParentProgress(rows: Row[], memory: Map<string, ParentStatus>
     return () => { closed = true; };
   }, [rows, memory, fileMode, keys, temporary]);
 
-  function record(key: string, status: ParentStatus) {
-    memory.set(key, status);
+  function record(key: string, status: ParentStatus | null) {
+    if (status) memory.set(key, status);
+    else memory.delete(key);
     setProgress(new Map(memory));
     const id = keys.get(key);
     if (!id || temporary) return;
     try {
-      localStorage.setItem(id, status);
+      if (status) localStorage.setItem(id, status);
+      else localStorage.removeItem(id);
     } catch {
       setTemporary(true);
     }
