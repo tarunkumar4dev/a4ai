@@ -27,7 +27,7 @@ const LISTS: Record<string, unknown[]> = {
 const RPCS: Record<string, unknown> = {
   get_my_access: [ACCESS],
   get_batch_student_counts: [{ batch_id: "b-1", student_count: 12, distinct_students: 12 }],
-  get_user_plan_status: [{ plan_slug: "free", plan_name: "Free Plan", tests_used: 3, test_limit: 10 }],
+  get_user_plan_status: { plan_slug: "free", plan_name: "Free Plan", tests_used: 3, test_limit: 10 }, // the RPC returns one jsonb object
 };
 
 async function install(page: Page, who = { id: "user-t1", name: "Priya Sharma" }) {
@@ -76,7 +76,7 @@ test.describe("desktop", () => {
 
   test("rows 16–20: plan card, upgrade, help, collapse (remembered)", async ({ page }) => {
     await expect(page.locator("aside").getByText("Free Plan")).toBeVisible();
-    await expect(page.locator("aside").getByText(/\d+ of 10 tests used/)).toBeVisible();
+    await expect(page.locator("aside").getByText("3/10 tests used")).toBeVisible();   // the server meter (main #101)
     await expect(page.locator("aside").getByRole("link", { name: /Help and docs/ })).toHaveAttribute("href", "https://www.a4ai.in/docs");
     await page.locator("aside").getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(page.locator("aside").getByRole("button", { name: "Expand sidebar" })).toBeVisible();

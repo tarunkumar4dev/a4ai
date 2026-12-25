@@ -3,7 +3,7 @@
 // recent work, the teacher's classes, this month's numbers and every tool of the old Home grid ("More tools").
 // Same data and actions as before (docs/design-audit/README.md §6, feature-ledger.md); only real numbers.
 import { lazy, Suspense } from "react";
-import { meterText, type Meter } from "@/lib/quota";
+import type { Meter } from "@/lib/quota";
 import {
   CalendarCheck, ChevronRight, Download, FilePlus2, FileText, FileUp, KeyRound, LayoutGrid, Layers, LineChart,
   Palette, ScanLine, Search, Trophy, UserPlus, Users, Video, type LucideIcon,
@@ -242,7 +242,11 @@ export default function TeacherHome(p: TeacherHomeProps) {
             <CardHeader id="home-month" title="This month" />
             <div className="mt-4 grid grid-cols-2 gap-4">
               <StatTile emphasis label="Tests created" value={p.testsLoading ? null : p.monthCount} />
-              <StatTile label={`Left on ${p.plan.planName}`} value={left} hint={meterText(m) ?? undefined} />
+              <StatTile
+                label={`Left on ${p.plan.planName}`}
+                value={left}
+                hint={!m ? undefined : m.limit < 0 ? `${m.used} used this month` : `${m.used} of ${m.limit} used`}
+              />
             </div>
           </Card>
 

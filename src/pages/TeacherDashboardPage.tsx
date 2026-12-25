@@ -337,7 +337,11 @@ function SearchBar({
 // counting `tests` rows showed "19 of 2"). meter = null until it loads: "—", never a guess. limit -1 = no monthly limit.
 function usePlanUsage() {
   const { status } = useSubscription();
-  const meter: Meter | null = status ? { used: status.tests_used, limit: status.test_limit } : null;
+  // numbers only: a missing / odd reply shows "—", never "undefined/undefined tests used"
+  const meter: Meter | null =
+    status && Number.isFinite(status.tests_used) && Number.isFinite(status.test_limit)
+      ? { used: status.tests_used, limit: status.test_limit }
+      : null;
   return {
     planName: status?.plan_name || "Free Plan",
     isPro: status?.plan_slug === "pro",

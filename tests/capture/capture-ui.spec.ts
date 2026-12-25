@@ -94,7 +94,7 @@ const RPCS: Record<string, unknown> = {
     { batch_id: "b-1", student_count: 12, distinct_students: 24 },
     { batch_id: "b-2", student_count: 12, distinct_students: 24 },
   ],
-  get_user_plan_status: [{ plan_slug: "free", plan_name: "Free Plan", tests_used: 3, test_limit: 10 }],
+  get_user_plan_status: { plan_slug: "free", plan_name: "Free Plan", tests_used: 3, test_limit: 10 },
   // Fees settings (same shapes as tests/e2e/fees.spec.ts)
   fee_find_classes: [{ class_id: "d-1", name: "Class 10", student_count: 24 }],
   fee_ensure_installments: 0,
