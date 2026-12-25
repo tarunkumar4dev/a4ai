@@ -61,7 +61,7 @@ const Footer = () => {
   return (
     <footer
       role="contentinfo"
-      className="border-t border-gray-200 bg-white"
+      className="border-t border-line bg-white"
       style={{ paddingTop: "72px", paddingBottom: "48px" }}
     >
       <div className="max-w-[1200px] mx-auto px-5 sm:px-6 lg:px-8">
@@ -79,14 +79,14 @@ const Footer = () => {
                 style={{ width: "36px", height: "36px" }}
               />
               <span
-                className="font-bold tracking-tight text-[#1B1B1B]"
+                className="font-bold tracking-tight text-ink"
                 style={{ fontSize: "1.25rem", lineHeight: "1.2" }}
               >
                 a4ai
               </span>
             </Link>
 
-            <p className="text-sm text-[#5D6570] mt-4 leading-relaxed font-normal" style={{ maxWidth: "240px" }}>
+            <p className="text-sm text-ink-secondary mt-4 leading-relaxed font-normal" style={{ maxWidth: "240px" }}>
               AI-powered education platform for Indian teachers and schools.
             </p>
 
@@ -99,7 +99,7 @@ const Footer = () => {
                   target={s.href.startsWith("http") ? "_blank" : undefined}
                   rel={s.href.startsWith("http") ? "noopener noreferrer" : undefined}
                   aria-label={s.label}
-                  className="text-[#5D6570] hover:text-[#1B1B1B]"
+                  className="text-ink-secondary hover:text-ink"
                   title={s.label}
                 >
                   <s.icon size={18} />
@@ -111,7 +111,7 @@ const Footer = () => {
           {/* Link Columns */}
           {footerLinks.map((col) => (
             <div key={col.title}>
-              <h3 className="text-[13px] font-semibold text-[#1B1B1B] mb-4 uppercase tracking-wide">
+              <h3 className="text-[13px] font-semibold text-ink mb-4 uppercase tracking-wide">
                 {col.title}
               </h3>
 
@@ -123,14 +123,14 @@ const Footer = () => {
                         href={link.href}
                         target={link.href.startsWith("http") ? "_blank" : undefined}
                         rel={link.href.startsWith("http") ? "noopener noreferrer" : undefined}
-                        className="text-sm text-[#5D6570] hover:text-[#1B1B1B] font-normal"
+                        className="text-sm text-ink-secondary hover:text-ink font-normal"
                       >
                         {link.name}
                       </a>
                     ) : (
                       <Link
                         to={link.href}
-                        className="text-sm text-[#5D6570] hover:text-[#1B1B1B] font-normal"
+                        className="text-sm text-ink-secondary hover:text-ink font-normal"
                       >
                         {link.name}
                       </Link>
@@ -143,12 +143,12 @@ const Footer = () => {
         </div>
 
         {/* Bottom row */}
-        <div className="mt-16 border-t border-gray-200 pt-6">
+        <div className="mt-16 border-t border-line pt-6">
           <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
-            <p className="text-sm text-[#5D6570] font-normal">
+            <p className="text-sm text-ink-secondary font-normal">
               © {new Date().getFullYear()} a4ai. All rights reserved.
             </p>
-            <p className="text-sm text-[#5D6570] font-normal">
+            <p className="text-sm text-ink-secondary font-normal">
               Made in India 🇮🇳
             </p>
           </div>

@@ -121,6 +121,10 @@ const EXEMPT: string[] = [
   "src/lib/testGenDraft.ts",
   "src/lib/uploadLink/teacher.ts",
   "src/lib/agent/",                                      // agent / voice contract
+  // dailyQuotes.ts: the founder's teacher / student quote lists, kept word for word (24-Dec-2026 brief: "exactly as
+  // written") — "confidence for life", "Confidence follows", "unsure of the basics" are encouragement, not a
+  // checking-output uncertainty signal.
+  "src/lib/dailyQuotes.ts",
 
   // ─── Attendance / HOD (different feature, has "AI & ML Lab" as a room name) ───
   "src/components/attendance/HODAttendanceDashboard.tsx",

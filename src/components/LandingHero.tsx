@@ -23,20 +23,20 @@ export default function LandingHero() {
         <div className="grid grid-cols-1 gap-y-8 lg:grid-cols-[minmax(0,44fr)_minmax(0,56fr)] lg:grid-rows-[auto_1fr] lg:gap-x-12 xl:gap-x-16 lg:gap-y-8 items-start">
           {/* Message */}
           <div className="min-w-0 lg:pt-6 xl:pt-10">
-            <span className="inline-flex items-center rounded-full px-3.5 py-1 mb-5 text-xs sm:text-[13px] font-semibold bg-[#FFF1EC] text-[#D93F4D]">
+            <span className="inline-flex items-center rounded-full px-3.5 py-1 mb-5 text-xs sm:text-[13px] font-semibold bg-coral-subtle text-coral-strong">
               Practical tools for modern teachers
             </span>
 
             <h1
-              className="font-halenoir font-bold tracking-[-0.02em] text-[#1B1B1B] mb-5"
+              className="font-halenoir font-bold tracking-[-0.02em] text-ink mb-5"
               style={{ fontSize: "clamp(2.25rem, 1.4rem + 3.2vw, 3.75rem)", lineHeight: 1.08 }}
             >
               <span className="block">You teach.</span>
-              <span className="block text-[#F95D6A]">a4ai handles</span>
+              <span className="block text-coral">a4ai handles</span>
               <span className="block">the rest.</span>
             </h1>
 
-            <p className="text-[16px] sm:text-[18px] text-[#5D6570] leading-relaxed max-w-[34rem] mb-7 sm:mb-8">
+            <p className="text-[16px] sm:text-[18px] text-ink-secondary leading-relaxed max-w-[34rem] mb-7 sm:mb-8">
               Create test papers, evaluate student answers, manage attendance, and prepare reports from one
               connected workspace.
             </p>
@@ -44,14 +44,14 @@ export default function LandingHero() {
             <div className="flex flex-col min-[420px]:flex-row flex-wrap items-stretch min-[420px]:items-center gap-3 sm:gap-4">
               <Link
                 to={session ? "/dashboard" : "/dashboard/test-generator"}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#111111] px-7 min-h-[50px] text-[15px] font-bold text-white hover:bg-[#222222] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F95D6A] focus-visible:ring-offset-2"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-cta px-7 min-h-[50px] text-[15px] font-bold text-white hover:bg-cta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral focus-visible:ring-offset-2"
               >
                 {session ? "My Dashboard" : "Try for FREE"}
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
               <Link
                 to="/pricing"
-                className="inline-flex items-center justify-center rounded-xl bg-white px-7 min-h-[50px] text-[15px] font-bold text-[#D93F4D] border-2 border-[#F95D6A] hover:bg-[#FFF1EC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111] focus-visible:ring-offset-2"
+                className="inline-flex items-center justify-center rounded-xl bg-white px-7 min-h-[50px] text-[15px] font-bold text-coral-strong border-2 border-coral hover:bg-coral-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
               >
                 View Pricing
               </Link>
@@ -69,9 +69,9 @@ export default function LandingHero() {
             {CAPABILITY_CHIPS.map((chip) => (
               <li
                 key={chip}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-white px-3 py-1.5 text-[13px] font-medium text-[#5D6570]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-[13px] font-medium text-ink-secondary"
               >
-                <Check className="h-3.5 w-3.5 text-[#047857]" aria-hidden="true" />
+                <Check className="h-3.5 w-3.5 text-status-success" aria-hidden="true" />
                 {chip}
               </li>
             ))}

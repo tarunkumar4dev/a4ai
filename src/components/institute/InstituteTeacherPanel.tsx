@@ -8,7 +8,8 @@ import React, { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useNavigate } from "react-router-dom";
 import { useMyScope } from "@/hooks/useMyScope";
-import { Building2 } from "lucide-react";
+import { ArrowRight, BookOpen, Building2 } from "lucide-react";
+import { Badge, Button, Card, Skeleton } from "@/components/ui/ds";
 import { HOD_ENABLED, PROCTOR_UI_ENABLED } from "@/config/features";
 
 type InstituteInfo = {
@@ -180,41 +181,28 @@ export default function InstituteTeacherPanel({
   // ── Not in any institute ──────────────────────────────────────
   if (!loading && !institute) {
     return (
-      <div style={{
-        background: "#fff",
-        border: "1.5px dashed #E2E8F0",
-        borderRadius: 20,
-        padding: "24px 28px",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 16,
-        flexWrap: "wrap",
-      }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-          <div style={{ width: 44, height: 44, borderRadius: 12, background: "#FFF1EC", color: "#D93F4D", display: "flex", alignItems: "center", justifyContent: "center" }}><Building2 size={22} aria-hidden="true" /></div>
-          <div>
-            <p style={{ margin: 0, fontSize: "0.9375rem", fontWeight: 700, color: "#1E293B" }}>Not part of any institute</p>
-            <p style={{ margin: "2px 0 0", fontSize: "0.8125rem", color: "#94A3B8" }}>Join an institute to manage classes and students</p>
+      <Card className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-ds-md border border-line bg-canvas text-ink" aria-hidden="true">
+            <Building2 className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-ds-base font-semibold text-ink">Not part of any institute</p>
+            <p className="text-ds-sm text-ink-secondary">Join an institute to manage classes and students</p>
           </div>
         </div>
-        <button
-          onClick={() => navigate("/join-institute")}
-          style={{ background: "#111111", color: "#fff", border: "none", borderRadius: 12, padding: "10px 22px", minHeight: 44, fontWeight: 700, fontSize: "0.875rem", cursor: "pointer", whiteSpace: "nowrap" }}
-        >
-          Join Institute →
-        </button>
-      </div>
+        <Button onClick={() => navigate("/join-institute")}>Join institute</Button>
+      </Card>
     );
   }
 
   // ── Loading ───────────────────────────────────────────────────
   if (loading) {
     return (
-      <div style={{ background: "#fff", borderRadius: 20, padding: 24, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
-        <div style={{ height: 80, background: "#F8FAFC", borderRadius: 12, animation: "pulse 1.5s ease-in-out infinite" }} />
-        <style>{`@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}`}</style>
-      </div>
+      <Card role="status">
+        <span className="sr-only">Loading your classes…</span>
+        <Skeleton className="h-20" />
+      </Card>
     );
   }
 
@@ -224,78 +212,43 @@ export default function InstituteTeacherPanel({
 
   // ── Main Card ─────────────────────────────────────────────────
   return (
-    <div
-      className="bg-white dark:bg-slate-900 rounded-[20px] shadow-sm border border-slate-100 dark:border-white/10 overflow-hidden"
-    >
-      {/* Header stripe */}
-      <div style={{
-        background: "linear-gradient(135deg, #FF7043, #F4511E)",
-        padding: "18px 24px",
-        display: "flex",
-        alignItems: "center",
-        gap: 14,
-      }}>
-        {/* Logo or initials */}
-        <div style={{
-          width: 52, height: 52, borderRadius: 14, overflow: "hidden",
-          background: "rgba(255,255,255,0.2)",
-          display: "flex", alignItems: "center", justifyContent: "center",
-          border: "2px solid rgba(255,255,255,0.3)", flexShrink: 0,
-        }}>
+    <Card as="section" padding="none" aria-labelledby="teacher-institute-name" className="overflow-hidden">
+      {/* Institute: logo or initials, name, role · department, students */}
+      <div className="flex items-center gap-3 border-b border-line-subtle px-4 py-4 sm:px-6">
+        <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-ds-md border border-line bg-canvas">
           {logoUrl
-            ? <img src={logoUrl} alt="logo" width={64} height={64} decoding="async" onError={() => setLogoUrl(null)} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-            : <span style={{ fontSize: "1.25rem", fontWeight: 900, color: "#fff" }}>
-                {institute.name.slice(0, 2).toUpperCase()}
-              </span>
-          }
-        </div>
-
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ margin: 0, fontSize: "1.0625rem", fontWeight: 800, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {institute.name}
+            ? <img src={logoUrl} alt="" width={64} height={64} decoding="async" onError={() => setLogoUrl(null)} className="h-full w-full object-contain" />
+            : <span className="text-ds-base font-bold text-ink" aria-hidden="true">{institute.name.slice(0, 2).toUpperCase()}</span>}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 id="teacher-institute-name" className="truncate text-ds-lg font-semibold tracking-ds-tight text-ink">{institute.name}</h2>
+          <p className="truncate text-ds-sm text-ink-secondary">
+            {roleLabel}
+            {member.department_name ? ` · ${member.department_name}` : " · No department assigned yet"}
           </p>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
-            <span style={{ background: "rgba(255,255,255,0.25)", color: "#fff", fontSize: "0.6875rem", fontWeight: 700, padding: "2px 10px", borderRadius: 20 }}>
-              {roleLabel}
-            </span>
-            {member.department_name && (
-              <span style={{ background: "rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.9)", fontSize: "0.6875rem", fontWeight: 600, padding: "2px 10px", borderRadius: 20 }}>
-                Dept: {member.department_name}
-              </span>
-            )}
-            {!member.department_name && (
-              <span style={{ color: "rgba(255,255,255,0.6)", fontSize: "0.6875rem" }}>No department assigned yet</span>
-            )}
-          </div>
         </div>
-
-        <div style={{ textAlign: "right", flexShrink: 0 }}>
-          <p style={{ margin: 0, fontSize: "1.5rem", fontWeight: 900, color: "#fff", lineHeight: 1 }}>{totalStudents}</p>
-          <p style={{ margin: 0, fontSize: "0.625rem", color: "rgba(255,255,255,0.75)", fontWeight: 700, textTransform: "uppercase" }}>Students</p>
+        <div className="shrink-0 text-right">
+          <p className="text-ds-2xl font-bold tracking-ds-tight text-ink tabular-nums">{totalStudents}</p>
+          <p className="text-ds-xs text-ink-muted">Students</p>
         </div>
       </div>
 
-      {/* Batches list */}
-      <div style={{ padding: "16px 24px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-          <p style={{ margin: 0, fontSize: "0.75rem", fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: 1 }}>
-            My Batches ({batches.length})
-          </p>
-          <span style={{ fontSize: "0.6875rem", color: "#94A3B8" }}>
-            {batches.length} batch{batches.length !== 1 ? "es" : ""}
-          </span>
-        </div>
+      {/* Batches */}
+      <div className="px-4 py-4 sm:px-6">
+        <p className="mb-3 text-ds-sm font-semibold text-ink">
+          My batches <span className="font-normal text-ink-muted">({batches.length})</span>
+        </p>
 
         {batches.length === 0 ? (
-          <div style={{ textAlign: "center", padding: "16px 0", color: "#94A3B8", fontSize: "0.8125rem" }}>
-            <p style={{ margin: 0 }}>No batches assigned yet</p>
-            <p style={{ margin: "4px 0 0", fontSize: "0.75rem" }}>Your admin will assign you to batches</p>
+          <div className="py-4 text-center">
+            <p className="text-ds-sm text-ink-secondary">No batches assigned yet</p>
+            <p className="mt-1 text-ds-xs text-ink-muted">Your admin will assign you to batches</p>
           </div>
         ) : (
           <div className="space-y-3">
             <div
               data-testid="teacher-batch-grid"
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4"
+              className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
             >
               {batches.slice(0, visibleBatchLimit).map((b) => {
                 const clickable = typeof onSelectBatch === "function";
@@ -316,55 +269,49 @@ export default function InstituteTeacherPanel({
                           }
                         : undefined
                     }
-                    className={`min-h-[126px] flex flex-col justify-between p-4 bg-slate-50/90 dark:bg-slate-800/60 rounded-2xl border border-slate-200/70 dark:border-white/10 transition-all ${
+                    className={`group flex min-h-[7rem] flex-col justify-between rounded-ds-md border border-line bg-surface p-4 ${
                       clickable
-                        ? "cursor-pointer hover:bg-white dark:hover:bg-slate-800 hover:border-orange-300 dark:hover:border-orange-500/40 hover:shadow-sm"
+                        ? "cursor-pointer hover:border-line-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                         : ""
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-[#FFF5F2] dark:bg-orange-500/10 flex items-center justify-center text-[#FF7043] text-sm shrink-0">
-                          📚
-                        </div>
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-ds-sm border border-line bg-canvas text-ink-secondary" aria-hidden="true">
+                          <BookOpen className="h-4 w-4" />
+                        </span>
                         <div className="min-w-0">
-                          <p className="m-0 text-sm font-bold text-slate-800 dark:text-white truncate" title={b.name}>
+                          <p className="truncate text-ds-base font-semibold text-ink" title={b.name}>
                             {b.name}
                           </p>
-                          <p className="m-0 text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
+                          <p className="text-ds-xs text-ink-muted">
                             {b.class_level ? `Class ${b.class_level}` : "Batch"}
+                            {" · "}
+                            {b.student_count ?? 0} student{(b.student_count ?? 0) !== 1 ? "s" : ""}
                           </p>
                         </div>
                       </div>
-                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 bg-slate-200/75 dark:bg-slate-700/70 px-2.5 py-0.5 rounded-full shrink-0">
-                        {b.student_count ?? 0} student{(b.student_count ?? 0) !== 1 ? "s" : ""}
-                      </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-3 mt-2 border-t border-slate-200/60 dark:border-white/5">
-                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-line-subtle pt-3">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         {(b.subjects || []).slice(0, 2).map((s) => (
-                          <span
-                            key={s}
-                            className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300 truncate max-w-[120px]"
-                          >
+                          <Badge key={s} className="max-w-[120px] truncate">
                             {s}
-                          </span>
+                          </Badge>
                         ))}
                         {(b.subjects || []).length > 2 && (
-                          <span className="text-[10px] font-bold text-slate-400">
+                          <span className="text-ds-xs font-semibold text-ink-muted">
                             +{(b.subjects || []).length - 2}
                           </span>
                         )}
                         {b.isProctor && PROCTOR_UI_ENABLED && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 dark:bg-teal-500/10 dark:text-teal-300">
-                            Class teacher
-                          </span>
+                          <Badge tone="info">Class teacher</Badge>
                         )}
                       </div>
                       {clickable && (
-                        <span className="text-[11px] font-bold text-[#F4511E] dark:text-orange-400 shrink-0">
-                          Open →
+                        <span className="inline-flex shrink-0 items-center gap-1 text-ds-xs font-semibold text-ink-secondary group-hover:text-ink">
+                          Open <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </span>
                       )}
                     </div>
@@ -374,18 +321,14 @@ export default function InstituteTeacherPanel({
             </div>
             {batches.length > visibleBatchLimit && (
               <div className="flex justify-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => setVisibleBatchLimit((v) => v + 12)}
-                  className="px-4 py-1.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 transition-colors"
-                >
+                <Button variant="secondary" size="sm" onClick={() => setVisibleBatchLimit((v) => v + 12)}>
                   Show more batches ({batches.length - visibleBatchLimit} remaining)
-                </button>
+                </Button>
               </div>
             )}
           </div>
         )}
       </div>
-    </div>
+    </Card>
   );
 }

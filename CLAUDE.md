@@ -897,6 +897,20 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   (10 papers = ₹20 vs Starter ₹199) — owner to decide. 30 free agent questions are counted per month. JSX with an explicit
   type argument (`<X<T> …>`) breaks the dev server (lovable-tagger) though the build passes.
 
+- [x] Dashboard redesign P0–P2 + Part 2 checkpoint + B1/B2 (24–25 Dec, branch feat/dashboard-redesign, pushed 25 Dec
+  for review, not merged; frontend only, no migration).
+  Audit + scores + rollout plan + decisions: `docs/design-audit/README.md` (screenshots before/ after/ compare/,
+  rerun `CAPTURE_SET=after npx playwright test -c playwright.capture.config.ts`). Tokens `src/styles/tokens.css`
+  (landing values, rem; dark only under `.dashboard-root.dark`) wired into Tailwind (ink / canvas / surface / line /
+  cta / coral / status, text-ds-*, rounded-ds-*, shadow-ds-*); `cn()` taught the ds-* classes. Components
+  `src/components/ui/ds/` (AppShell/Sidebar/TopBar, Button, Card, StatTile, ActionTile, DataTable, Tabs, Modal,
+  Menu, Field, Badge, EmptyState, Skeleton) next to shadcn. Part 2: shadcn HSL theme = the tokens (no purple), accent palettes
+  (coral + 9, colour picker saved per user on the device), floating mic restyled, Home greeting + daily quote. Docs
+  `docs/design-system.md`. Landing moved onto tokens (pixel diff 0). Pilot: teacher shell + Home
+  (`src/components/teacher/home/TeacherHome.tsx`); other teacher tabs keep their old content inside the new shell.
+- Known after the redesign pilot: e2e on Node 24 needs `NODE_OPTIONS=--experimental-transform-types` (parameter
+  properties in two specs; `--no-experimental-strip-types` hangs). The e2e run rewrites committed screenshots
+  (classes-shots, ui-audit-shots) — `git checkout` them after. New Tailwind token colours take no opacity modifier.
 - [x] Build plan Phase 1 — metering (24 Dec, branch bugs in both repos, uncommitted; phases: `docs/BUILD_PHASES.md`).
   `70_entitlements_metering.sql` (+ rollback, NOT applied; 32 is superseded, never run it): entitlement_features +
   entitlements (plan → feature → monthly limit; -1 unlimited, 0 locked, NULL / no row = counted, not limited),

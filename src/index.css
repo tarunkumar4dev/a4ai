@@ -47,75 +47,87 @@
    Base design tokens (unchanged, just grouped)
 ---------------------------------------------------------------------------------- */
 @layer base {
+  /* shadcn/ui theme = the design tokens (src/styles/tokens.css), as HSL triplets because shadcn classes use
+     hsl(var(--x)) (that keeps bg-primary/90 etc. working). Each value is the token named next to it;
+     src/components/ui/ds/ds.test.ts checks they stay equal. No purple: primary is the landing's black CTA. */
   :root {
-    --background: 260 33% 98%;
-    --foreground: 222.2 84% 4.9%;
+    --background: 220 23.1% 97.5%;          /* --color-bg #F7F8FA */
+    --foreground: 0 0% 10.6%;               /* --color-text #1B1B1B */
 
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card: 0 0% 100%;                      /* --color-surface #FFFFFF */
+    --card-foreground: 0 0% 10.6%;
 
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover: 0 0% 100%;                   /* --color-surface-raised #FFFFFF */
+    --popover-foreground: 0 0% 10.6%;
 
-    --primary: 265 80% 52%;
-    --primary-foreground: 210 40% 98%;
+    --primary: 0 0% 6.7%;                   /* --color-primary #111111 */
+    --primary-foreground: 0 0% 100%;        /* --color-on-primary #FFFFFF */
 
-    --secondary: 260 20% 96%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 220 23.1% 97.5%;           /* --color-bg #F7F8FA */
+    --secondary-foreground: 0 0% 10.6%;
 
-    --muted: 260 20% 96%;
-    --muted-foreground: 215.4 16.3% 46%;
+    --muted: 220 23.1% 97.5%;               /* --color-bg #F7F8FA */
+    --muted-foreground: 214.7 9.3% 40.2%;   /* --color-text-secondary #5D6570 (5.9:1 on white) */
 
-    --accent: 260 20% 96%;
-    --accent-foreground: 222.2 47.4% 11.2%;
+    --accent: 220 23.1% 97.5%;              /* shadcn "accent" = hover surface: --color-surface-hover #F7F8FA */
+    --accent-foreground: 0 0% 10.6%;
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 73.7% 41.8%;           /* --color-danger #B91C1C */
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 265 80% 52%;
+    --border: 220 13% 91%;                  /* --color-border #E5E7EB */
+    --input: 220 13% 91%;
+    --ring: 0 0% 6.7%;                      /* --color-focus #111111 */
 
     --radius: 0.5rem;
 
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 240 5.3% 26.1%;
-    --sidebar-primary: 265 80% 52%;
-    --sidebar-primary-foreground: 0 0% 98%;
-    --sidebar-accent: 240 4.8% 95.9%;
-    --sidebar-accent-foreground: 240 5.9% 10%;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 214.7 9.3% 40.2%;
+    --sidebar-primary: 0 0% 6.7%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 220 23.1% 97.5%;
+    --sidebar-accent-foreground: 0 0% 10.6%;
     --sidebar-border: 220 13% 91%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --sidebar-ring: 0 0% 6.7%;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
+    --background: 0 0% 3.9%;                /* dark --color-bg #0A0A0A */
+    --foreground: 0 0% 96.1%;               /* dark --color-text #F5F5F5 */
 
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
+    --card: 0 0% 7.8%;                      /* dark --color-surface #141414 */
+    --card-foreground: 0 0% 96.1%;
 
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 0 0% 10.2%;                  /* dark --color-surface-raised #1A1A1A */
+    --popover-foreground: 0 0% 96.1%;
 
-    --primary: 265 80% 52%;
-    --primary-foreground: 210 40% 98%;
+    --primary: 0 0% 96.1%;                  /* dark --color-primary #F5F5F5 (inverted CTA) */
+    --primary-foreground: 0 0% 6.7%;        /* dark --color-on-primary #111111 */
 
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
+    --secondary: 0 0% 12.2%;                /* dark --color-surface-hover #1F1F1F */
+    --secondary-foreground: 0 0% 96.1%;
 
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
+    --muted: 0 0% 12.2%;
+    --muted-foreground: 0 0% 70.6%;         /* dark --color-text-secondary #B4B4B4 */
 
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
+    --accent: 0 0% 12.2%;
+    --accent-foreground: 0 0% 96.1%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 72.2% 50.6%;           /* #DC2626: white text 4.8:1 */
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 265 80% 52%;
+    --border: 0 0% 14.9%;                   /* #262626 ≈ dark --color-border on the dark canvas */
+    --input: 0 0% 14.9%;
+    --ring: 0 0% 96.1%;                     /* dark --color-focus #F5F5F5 */
+
+    --sidebar-background: 0 0% 7.8%;
+    --sidebar-foreground: 0 0% 70.6%;
+    --sidebar-primary: 0 0% 96.1%;
+    --sidebar-primary-foreground: 0 0% 6.7%;
+    --sidebar-accent: 0 0% 12.2%;
+    --sidebar-accent-foreground: 0 0% 96.1%;
+    --sidebar-border: 0 0% 14.9%;
+    --sidebar-ring: 0 0% 96.1%;
   }
 }
 
@@ -158,7 +170,7 @@
 /* Brand wordmark helper (kept from your code) */
 .logo {
   font-weight: 700;
-  color: theme("colors.zolvio.purple");
+  color: var(--color-text);
 }
 
 
@@ -182,23 +194,12 @@
   to { transform: rotate(360deg); }
 }
 
-/* a4ai Agent (src/components/voice/FloatingMic.tsx). Mounted globally on staff dashboards via
-   AskA4aiLauncher, so the animation keyframes + classes live here — not in a per-page <style> tag —
-   or the mic has no glow/ripple/wave on dashboards that don't inject customStyles (Teacher). */
-@keyframes agentPulseGlow {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(139, 53, 232, 0.45), 0 10px 24px -4px rgba(139, 53, 232, 0.4); }
-  50%      { box-shadow: 0 0 0 14px rgba(139, 53, 232, 0), 0 16px 32px -4px rgba(139, 53, 232, 0.6); }
-}
-@keyframes agentRippleRing {
-  0%   { transform: scale(0.85); opacity: 0.8; }
-  100% { transform: scale(1.65); opacity: 0; }
-}
+/* a4ai Agent (src/components/voice/FloatingMic.tsx): the listening bars. Mounted globally on staff dashboards via
+   AskA4aiLauncher, so the keyframes live here. (The purple glow / ripple animations were removed with the restyle.) */
 @keyframes agentWaveBar {
   0%, 100% { transform: scaleY(0.4); }
   50%      { transform: scaleY(1); }
 }
-.anim-agent-glow   { animation: agentPulseGlow 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
-.anim-agent-ripple { animation: agentRippleRing 2s cubic-bezier(0, 0.2, 0.8, 1) infinite; }
 .anim-agent-wave   { animation: agentWaveBar 0.9s ease-in-out infinite; transform-origin: center; }
 
 /* Mobile bottom-nav safe-area padding (Institute + HOD 5-slot dock). Keeps the nav content

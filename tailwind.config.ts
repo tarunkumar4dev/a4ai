@@ -19,8 +19,11 @@ export default {
     extend: {
       /* add Halenoir + keep your Apple/system stack */
       fontFamily: {
-        // Halenoir's file in public/fonts is empty (0 bytes); headlines use the self-hosted Plus Jakarta Sans.
-        halenoir: ['"Plus Jakarta Sans"', "ui-sans-serif", "system-ui", "sans-serif"],
+        // Halenoir's file in public/fonts is empty (0 bytes); headlines use the self-hosted Plus Jakarta Sans
+        // (--font-display in src/styles/tokens.css).
+        halenoir: ["var(--font-display)"],
+        // app UI font (design tokens): Plus Jakarta Sans + Devanagari faces + system fallback
+        ui: ["var(--font-sans)"],
         sans: [
           "-apple-system",
           "SF Pro Text",
@@ -80,18 +83,81 @@ export default {
           border: "hsl(var(--sidebar-border))",
           ring: "hsl(var(--sidebar-ring))",
         },
+        // Design tokens (src/styles/tokens.css, docs/design-system.md). Plain var() colours: no opacity
+        // modifiers (bg-ink/50 is not generated) — use the -subtle tokens instead.
+        ink: {
+          DEFAULT: "var(--color-text)",
+          secondary: "var(--color-text-secondary)",
+          muted: "var(--color-text-muted)",
+          faint: "var(--color-text-faint)",
+          inverse: "var(--color-text-inverse)",
+        },
+        canvas: "var(--color-bg)",
+        surface: {
+          DEFAULT: "var(--color-surface)",
+          raised: "var(--color-surface-raised)",
+          hover: "var(--color-surface-hover)",
+        },
+        line: {
+          DEFAULT: "var(--color-border)",
+          subtle: "var(--color-border-subtle)",
+          strong: "var(--color-border-strong)",
+        },
+        cta: {
+          DEFAULT: "var(--color-primary)",
+          hover: "var(--color-primary-hover)",
+          fg: "var(--color-on-primary)",
+        },
+        coral: {
+          DEFAULT: "var(--color-accent)",
+          strong: "var(--color-accent-strong)",
+          subtle: "var(--color-accent-subtle)",
+        },
+        status: {
+          success: "var(--color-success)",
+          "success-subtle": "var(--color-success-subtle)",
+          warning: "var(--color-warning)",
+          "warning-subtle": "var(--color-warning-subtle)",
+          danger: "var(--color-danger)",
+          "danger-subtle": "var(--color-danger-subtle)",
+          info: "var(--color-info)",
+          "info-subtle": "var(--color-info-subtle)",
+        },
+        focus: "var(--color-focus)",
+        // Teacher dashboard accent = the colour picker (tokens.css ACCENT block; coral by default). Landing and pricing
+        // keep `coral` (fixed brand). on = text on a brand fill.
+        brand: {
+          DEFAULT: "var(--accent-base)",
+          strong: "var(--accent-strong)",
+          soft: "var(--accent-soft)",
+          on: "var(--on-accent)",
+          "on-hero": "var(--on-accent-hero)",
+          solid: "var(--accent-solid)", // carries white small text (help bubble, chat bubbles)
+        },
+        // dashboard groups: Teach = brand, Students = blue, Tools = amber (sidebar icon, tile, page header)
+        students: {
+          DEFAULT: "var(--students-base)",
+          strong: "var(--students-strong)",
+          soft: "var(--students-soft)",
+        },
+        tools: {
+          DEFAULT: "var(--tools-base)",
+          strong: "var(--tools-strong)",
+          soft: "var(--tools-soft)",
+        },
+        // older names for the same landing colours, kept pointing at the tokens
         a4ai: {
-          coral: "#F95D6A",
-          "coral-deep": "#D93F4D",
-          "text-primary": "#1B1B1B",
-          "text-secondary": "#5D6570",
-          alt: "#F7F8FA",
-          border: "#E5E7EB",
-          cta: "#111111",
-          peach: "#FFF1EC",
-          mint: "#E8F6F1",
-          lavender: "#F0EDFF",
-          butter: "#FFF7E0",
+          coral: "var(--color-accent)",
+          "coral-deep": "var(--color-accent-strong)",
+          "text-primary": "var(--color-text)",
+          "text-secondary": "var(--color-text-secondary)",
+          alt: "var(--color-bg)",
+          border: "var(--color-border)",
+          cta: "var(--color-primary)",
+          peach: "var(--color-accent-subtle)",
+          mint: "var(--color-success-subtle)",
+          lavender: "var(--color-info-subtle)",
+          butter: "var(--color-warning-subtle)",
         },
         zolvio: {
           purple: "#7323E5",
@@ -146,6 +212,34 @@ export default {
         sm: "calc(var(--radius) - 4px)",
         "3xl": "1.5rem",
         "4xl": "2rem",
+        // design tokens
+        "ds-sm": "var(--radius-sm)",
+        "ds-md": "var(--radius-md)",
+        "ds-lg": "var(--radius-lg)",
+        "ds-full": "var(--radius-full)",
+      },
+
+      // design-token type scale (text-ds-xs … text-ds-3xl); Tailwind's own text-sm etc. are unchanged
+      fontSize: {
+        "ds-xs": ["var(--text-xs)", { lineHeight: "var(--leading-xs)" }],
+        "ds-sm": ["var(--text-sm)", { lineHeight: "var(--leading-sm)" }],
+        "ds-base": ["var(--text-base)", { lineHeight: "var(--leading-base)" }],
+        "ds-md": ["var(--text-md)", { lineHeight: "var(--leading-md)" }],
+        "ds-lg": ["var(--text-lg)", { lineHeight: "var(--leading-lg)" }],
+        "ds-xl": ["var(--text-xl)", { lineHeight: "var(--leading-xl)" }],
+        "ds-2xl": ["var(--text-2xl)", { lineHeight: "var(--leading-2xl)" }],
+        "ds-3xl": ["var(--text-3xl)", { lineHeight: "var(--leading-3xl)" }],
+        "ds-4xl": ["var(--text-4xl)", { lineHeight: "var(--leading-4xl)" }],
+      },
+      letterSpacing: {
+        "ds-tight": "var(--tracking-tight)",
+      },
+      transitionDuration: {
+        fast: "var(--duration-fast)",
+        normal: "var(--duration-normal)",
+      },
+      transitionTimingFunction: {
+        standard: "var(--ease-standard)",
       },
 
       keyframes: {
@@ -239,6 +333,10 @@ export default {
       },
 
       boxShadow: {
+        // design tokens
+        'ds-sm': "var(--shadow-sm)",
+        'ds-md': "var(--shadow-md)",
+        'ds-lg': "var(--shadow-lg)",
         'glass': "0 20px 50px rgba(15, 23, 42, 0.12)",
         'glass-lg': "0 30px 70px rgba(15, 23, 42, 0.22)",
         'glass-xl': "0 40px 80px rgba(15, 23, 42, 0.3)",
@@ -257,6 +355,8 @@ export default {
         'gradient-subject': 'linear-gradient(135deg, rgba(56, 189, 248, 0.9), rgba(37, 99, 235, 0.9))',
         'gradient-accent': 'linear-gradient(135deg, #8b5cf6 0%, #d946ef 100%)',
         'gradient-success': 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+        // dashboard hero: the pricing page's coral panel (mirrored), swapped by the colour picker
+        'brand-hero': 'var(--accent-hero)',
       },
 
       perspective: {

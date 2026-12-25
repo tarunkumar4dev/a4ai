@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { Award, CalendarCheck2, Clock, Gift, History, Lock, Medal, ShieldCheck, Sparkles, Target, Trophy } from "lucide-react";
 import { useCoins } from "@/context/CoinContext";
 import { buildAchievementsFromCount } from "@/lib/achievements";
+import { Skeleton } from "@/components/ui/ds";
 import { useContestFeed, FeedError } from "@/lib/contestFeed";
 import { COIN_EVENT_LABEL, COIN_RULES, PRACTICE_NON_REWARD_RULES, normalizeEventType } from "@/lib/coinRules";
 import { useAchievements, useStreakCalendar } from "@/lib/practiceApi";
@@ -45,6 +46,9 @@ export default function RewardsPage() {
 
   const practiceCoins = coinSummary?.practiceCoins ?? 0;
   const practiceSolved = coinSummary?.practiceSolved ?? 0;
+  // Badges only from real numbers: the server's achievements, or — if that call failed — the coin summary once it has
+  // loaded. Before either, a skeleton (the old fallback showed "0 solved · next: Bronze Scholar" for a moment).
+  const achReady = achievements.data != null || (achievements.isError && !isLoading);
   const achData = achievements.data ?? buildAchievementsFromCount(practiceSolved);
   const tz = getBrowserTimeZone();
   const streakData: StreakCalendarData | null =
@@ -131,11 +135,22 @@ export default function RewardsPage() {
         <SectionHeader
           id="practice-milestones-title"
           title="Achievement Badges"
-          count={`${achData.badges.filter((b) => b.unlocked).length}/${achData.badges.length}`}
+          count={achReady ? `${achData.badges.filter((b) => b.unlocked).length}/${achData.badges.length}` : undefined}
           dot="#168B59"
         />
         <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
-          <BadgeShowcase uniqueCorrectCount={achData.unique_correct_count} badges={achData.badges} />
+          {achReady ? (
+            <BadgeShowcase uniqueCorrectCount={achData.unique_correct_count} badges={achData.badges} />
+          ) : (
+            <div role="status" className="space-y-4" data-testid="badges-loading">
+              <span className="sr-only">Loading badges…</span>
+              <Skeleton className="h-10 w-2/3" />
+              <Skeleton className="h-16" />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-36" />)}
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
