@@ -7,6 +7,7 @@ import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerA
 import { copyScore, hasCopyPages, LINK_DAYS, parentContacts, prepareParentCopy, resendNote, type ParentContact, type PreparedCopy } from "./parentCopy";
 import { nameNeedsConfirm } from "./copyChecks";
 import { staleIssue } from "./keyReview";
+import { useParentProgress, type ParentStatus } from "./useParentProgress";
 
 const PAGE_SIZE = 50;
 const supportsFiles = () => {
@@ -42,10 +43,9 @@ function reserveChat() {
 type Ready = { key: string; result: PreparedCopy };
 type Task = { controller: AbortController; chat?: ReturnType<typeof reserveChat>; timer: number };
 
-export default function ParentCopiesDialog({ session, sheets, teacherId, allowManual, opened, onClose, stale, onResent }: {
+export default function ParentCopiesDialog({ session, sheets, teacherId, allowManual, memory, onClose, stale, onResent }: {
   session: CheckSession; sheets: CheckSheet[]; teacherId: string; allowManual: boolean;
-  /** Session-local progress only. No phone, link or PDF is written to browser storage. */
-  opened: Set<string>; onClose: () => void;
+  memory: Map<string, ParentStatus>; onClose: () => void;
   /** CHECKER_KEY_CONFIRM: copies graded with an older answer key (sheet id → changed questions). Not sent until
    *  the teacher checks them again or chooses, per copy, to send the old result as it is. */
   stale?: Map<string, string[]>;
@@ -65,7 +65,6 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
   const [failure, setFailure] = useState<{ id: string; message: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const active = useRef<Task | null>(null);
-  const [progress, setProgress] = useState(() => new Set(opened));
   const [sendOld, setSendOld] = useState<Set<string>>(() => new Set());
 
   const checked = useMemo(() => sheets.filter(s => isPublishable(s) && !!s.ai_result && !s.submission_id), [sheets]);
@@ -100,7 +99,7 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
     return () => clearTimeout(timer);
   }, [ready]);
 
-  const rows = useMemo(() => {
+  const roster = useMemo(() => {
     const paperMax = session.rubric ? countedTotal(session.rubric) : undefined;
     return checked.map(sheet => {
       const contact = sheet.student_id ? contacts?.get(sheet.student_id) : null;
@@ -114,19 +113,22 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
         : !hasCopyPages(sheet, teacherId) ? "Marked pages unavailable. Recheck this copy."
         : !typed && !contact ? "Student record unavailable."
         : !typed && !phone ? "Add a valid parent number in the student profile." : null;
-      const key = [fileMode ? "file" : "chat", sheet.id, sheet.checked_at, score?.total, score?.max, phone].join("/");
-      return { sheet, score, phone, contact, typed, issue, key, done: progress.has(key), resend: resendNote(sheet) };
+      const key = JSON.stringify([fileMode ? "file" : "chat", teacherId, session.id, session.title, sheet.id,
+        sheet.student_id, sheet.student_name, sheet.roll_no, sheet.checked_at, score?.total, score?.max, phone]);
+      return { sheet, score, phone, contact, typed, issue, key, resend: resendNote(sheet) };
     });
-  }, [checked, contacts, manual, teacherId, allowManual, progress, session, fileMode, stale, sendOld]);
+  }, [checked, contacts, manual, teacherId, allowManual, session, fileMode, stale, sendOld]);
+  const { progress, record, temporary, loaded } = useParentProgress(roster, memory, fileMode);
+  const rows = roster.map(row => ({ ...row, done: !row.resend && progress.has(row.key), sent: !row.resend && progress.get(row.key) === "sent" }));
   const needle = query.trim().toLowerCase();
   const visible = rows.filter(({ sheet, done }) => (!hideOpened || !done)
     && (!needle || `${sheet.student_name} ${sheet.roll_no || ""}`.toLowerCase().includes(needle)));
   const doneCount = rows.filter(r => r.done).length;
+  const sentCount = rows.filter(r => r.sent).length;
   const resendCount = rows.filter(r => r.resend && !r.done).length;
 
   function markOpened(key: string) {
-    opened.add(key);
-    setProgress(new Set(opened));
+    if (memory.get(key) !== "sent") record(key, "opened");
     setReady(null);
   }
 
@@ -148,7 +150,12 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
     try {
       const result = await prepareParentCopy(session, sheet, teacherId, phone, fileMode ? "file" : "whatsapp", controller.signal);
       if (controller.signal.aborted) return;
-      if (result.kind === "whatsapp") onResent?.(sheet.id);     // the new link is made: nothing owed any more
+      if (result.kind === "whatsapp" && resendNote(sheet)) {
+        // A revoked link can have the same score again. Discard the old confirmation
+        // even if opening the new link needs another tap (blocked popup).
+        record(key, null);
+        onResent?.(sheet.id);
+      }
       if (result.kind === "whatsapp" && chat?.open(result.href)) {
         markOpened(key);
       } else {
@@ -187,7 +194,7 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[300] bg-black/45" />
         <Dialog.Content className="fixed inset-x-0 bottom-0 z-[301] mx-auto flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white font-halenoir text-gray-900 shadow-xl sm:bottom-auto sm:top-1/2 sm:max-h-[86dvh] sm:-translate-y-1/2 sm:rounded-3xl">
-          <header className="space-y-3 border-b border-gray-200 px-4 py-4 sm:px-5">
+          <header className="max-h-[60dvh] shrink-0 space-y-2 overflow-y-auto border-b border-gray-200 px-4 py-3 sm:px-5">
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1">
                 <Dialog.Title className="text-lg font-extrabold">Send to parents</Dialog.Title>
@@ -207,7 +214,7 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
             )}
             <Dialog.Description className="text-xs leading-5 text-gray-600">
               {fileMode ? "Prepare one PDF, then tap Share PDF. Choose WhatsApp and verify the parent’s chat before sending."
-                : `WhatsApp opens with the score and checked PDF link. Confirm the chat and press Send there. Anyone with the link can open it for ${LINK_DAYS} days.`}
+                : `Check each chat and press Send in WhatsApp, then mark it sent here. Anyone with the PDF link can open it for ${LINK_DAYS} days.`}
             </Dialog.Description>
             <label className="ck-input ck-search flex items-center gap-2 px-3">
               <Search size={16} className="shrink-0 text-gray-500" />
@@ -216,10 +223,14 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
             </label>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-gray-600">
               <span aria-live="polite">{rows.length} checked · {doneCount} {fileMode ? "file shares" : "chats opened"}
+                {!fileMode && <> · {sentCount} marked sent</>}
                 {resendCount > 0 && <span className="text-amber-800"> · {resendCount} to send again</span>}</span>
               <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={hideOpened}
                 onChange={e => { setHideOpened(e.target.checked); setLimit(PAGE_SIZE); }} />{fileMode ? "Hide shared" : "Hide opened"}</label>
             </div>
+            {!fileMode && contacts && <p className={`text-xs ${temporary ? "text-amber-800" : "text-gray-500"}`}>
+                {temporary ? "Storage unavailable. Progress is temporary." : "Progress saved in this browser. No delivery receipts."}
+            </p>}
           </header>
           <div className="min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
             {loadError ? (
@@ -227,21 +238,25 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
             ) : !contacts ? <p role="status" className="py-6 text-center text-sm">Loading parent numbers…</p>
               : visible.length === 0 ? <p className="py-6 text-center text-sm">No students match this filter.</p>
               : <ul className="divide-y divide-gray-100" aria-label="Parents to message">
-                {visible.slice(0, limit).map(({ sheet: s, phone, issue, score, typed, key, done, contact, resend }) => {
+                {visible.slice(0, limit).map(({ sheet: s, phone, issue, score, typed, key, done, sent, contact, resend }) => {
                   const prepared = ready?.key === key ? ready.result : null;
                   const working = busy === s.id;
                   const action = "ck-btn min-h-11 shrink-0 px-3.5 text-xs sm:min-w-[135px]";
                   const label = `${s.student_name}'s parent`;
                   return (
                     <li key={s.id} className="py-3">
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <p className="break-words text-sm font-bold">{s.student_name}</p>
                           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-gray-600">
                             {s.roll_no && <span>Roll {s.roll_no}</span>}
                             {score && <strong className="text-gray-900">{score.total}/{score.max} · {score.percent}%</strong>}
                             {phone && <span>{maskParentPhone(phone)}</span>}
-                            {done && <span className="inline-flex items-center gap-1 font-bold text-emerald-700"><Check size={13} />{fileMode ? "Shared" : "Opened"}</span>}
+                            {done && <span className={`inline-flex items-center gap-1 font-bold ${sent || fileMode ? "text-emerald-700" : "text-blue-700"}`}>
+                              <Check size={13} />{fileMode ? "Shared" : sent ? "Marked sent" : "Opened"}
+                            </span>}
+                            {sent && <button type="button" className="px-1 py-1 font-semibold underline" disabled={!!busy}
+                              onClick={() => record(key, "opened")}>Undo</button>}
                           </p>
                           {contact && contact.name !== s.student_name && <p className="mt-1 text-xs text-amber-800">Parent on file for {contact.name}</p>}
                           {resend && !done && <p className="mt-1 text-xs font-bold text-amber-800">{resend}. The link sent earlier no longer opens.</p>}
@@ -251,13 +266,17 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
                           : prepared?.kind === "file" ?
                             <button disabled={!!busy} className={`${action} ck-btn-success`} onClick={() => void shareFile(s.id, key, prepared)}>Share PDF</button>
                             : <button className={`${action} ${done ? "ck-btn-secondary" : "ck-btn-success"}`}
-                              disabled={!!busy || !phone} aria-label={`${fileMode ? "Prepare PDF for" : "WhatsApp"} ${label}`}
+                              disabled={!!busy || !phone || !loaded(key)} aria-label={`${fileMode ? "Prepare PDF for" : "WhatsApp"} ${label}`}
                               onClick={() => phone && void prepare(s, phone, key)}>
                               {working ? <><Loader2 size={15} className="animate-spin" />Preparing…</>
                                 : fileMode ? <><FileText size={15} />Prepare PDF</>
                                 : <><MessageCircle size={15} />{done ? "Reopen" : resend ? "Send again" : "WhatsApp"}</>}
                             </button>)}
                       </div>
+                      {done && !sent && !fileMode && <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
+                        <button type="button" disabled={!!busy} className="ck-btn ck-btn-secondary min-h-10 px-3 text-xs"
+                          onClick={() => record(key, "sent")}>Mark sent</button>
+                      </div>}
                       {typed && !issue && <input type="tel" inputMode="tel" maxLength={20} autoComplete="off" disabled={!!busy}
                         className="ck-input mt-2" placeholder="Parent mobile (not saved)" aria-label={`Parent mobile for ${s.student_name}`}
                         value={manual[s.id] || ""} onChange={e => { setManual({ ...manual, [s.id]: e.target.value }); setReady(null); }} />}
