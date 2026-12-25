@@ -35,6 +35,7 @@ describe("leniency rule trail stays with the teacher", () => {
   });
 
   it("every rule the backend can record has a name for the teacher", () => {
-    expect(Object.keys(LENIENCY_RULE_NAME)).toEqual(["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9"]);
+    expect(Object.keys(LENIENCY_RULE_NAME)).toEqual(["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8",
+      "L1", "L2", "L3", "L4", "L5"]);
   });
 });

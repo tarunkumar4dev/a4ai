@@ -17,7 +17,7 @@ const LEVELS: { key: LeniencyLevel; label: string; text: string }[] = [
   { key: "standard", label: "Standard (CBSE)",
     text: "Method marks, error carried forward, a slip counted once, answers judged by meaning, benefit of the doubt on unclear writing." },
   { key: "lenient", label: "Lenient",
-    text: "Standard, plus: an answer whose idea is right but misses a detail gets full marks, and missing units cost nothing." },
+    text: "Marks wherever the work gives a fair reason: part of a step right earns part marks, formula and working both count, idea right with a detail missing gets full marks, the helpful reading is taken and halves round up. Blank, wrong or irrelevant answers still get nothing." },
 ];
 
 export default function CheckerLeniencySetting({ instituteId }: { instituteId: string }) {
