@@ -43,6 +43,7 @@ export interface KeyCheck {
   edited?: { from: string | null; to: string };
 }
 interface KeyLeafFields {
+  accepted_options?: string[]; ambiguity?: string;
   answer_type?: string; correct_option?: string; model_answer?: string;
   provenance?: KeyProvenance; key_check?: KeyCheck;
   split_basis?: "teacher_key" | "cbse_convention" | "estimate";
@@ -271,10 +272,10 @@ export async function keyVersions(sessionId: string): Promise<KeyVersion[]> {
   return error ? [] : (data as KeyVersion[]);
 }
 
-export interface KeyEdit { id: string; final_value?: string; final_index?: number; option?: string; points?: { id: string; marks: number }[] }
+export interface KeyEdit { accepted_options?: string[]; id: string; final_value?: string; final_index?: number; option?: string; points?: { id: string; marks: number }[] }
 /** Confirm the generated key, start with it as it is (still pinned for the whole class), or correct it. */
-export const saveAnswerKey = (sessionId: string, action: "confirm" | "skip" | "edit", baseVersion: number, edits: KeyEdit[] = []) =>
-  post(`/sessions/${sessionId}/key`, { action, base_version: baseVersion, edits }) as
+export const saveAnswerKey = (sessionId: string, action: "confirm" | "skip" | "edit" | "restore", baseVersion: number, edits: KeyEdit[] = [], restoreVersion?: number) =>
+  post(`/sessions/${sessionId}/key`, { action, base_version: baseVersion, edits, restore_version: restoreVersion }) as
     Promise<{ full_rubric: Rubric; key_pin: KeyPin; changed_questions: string[] }>;
 
 /** "Upload answer key photo instead": the teacher's key goes in the check's folder and the scheme is built again

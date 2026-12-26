@@ -1,12 +1,6 @@
 // src/components/checker/markedCopyLayout.ts
 // Where the red pen writes on a marked copy — pure functions (no canvas), so they can be tested with a fixture copy.
-// Rule (like a teacher checking in school): the circled marks of every answer are written AT the question's number
-// (page_index + y_start; margin or just above the "Ans 3)" label, found with an ink map of the page so the red pen
-// avoids the student's words), with a big tick / cross across the answer itself. The remark is written ON the answer,
-// right under its last written line (never in a side column); where the answer runs straight into the next one, the
-// marks get a numbered marker (①, ②) and the remark is written in full under the page ("Teacher's notes", a white
-// band added below the image). Nothing is cut short.
-
+// Keep every symbol outside the scan. Use page-specific notes for located deductions.
 import { effectiveMarks } from "./AiGradeBreakdown";
 import type { GradedQuestion } from "./AiGradeBreakdown";
 import { isClean } from "./reportLanguage";
@@ -44,6 +38,7 @@ export function wrapText(text: string, maxW: number, measure: Measure, font: str
 
 /** "(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6" — in Assignment mode uses qualitative ticks only. */
 export function subpartLine(q: GradedQuestion, assignmentMode = false): string | null {
+  if (q.review_required || q.teacher_marks != null && q.teacher_marks !== q.marks_awarded) return null;
   const subs = (q.has_subparts ? q.subpart_grades || [] : []).filter(s => s.counted !== false);
   if (subs.length < 2) return null;
   const label = (id: string) => {
@@ -62,7 +57,7 @@ export function subpartLine(q: GradedQuestion, assignmentMode = false): string |
 /** The teacher's note, else the reason marks were lost, else the question's feedback — in full. */
 export function questionComment(q: GradedQuestion): string | null {
   if (q.teacher_note?.trim()) return q.teacher_note.trim();
-  if (q.not_attempted || effectiveMarks(q) >= q.max_marks) return null;
+  if (q.teacher_marks != null || q.not_attempted || q.review_required || effectiveMarks(q) >= q.max_marks) return null;
   const counted = q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false) : [];
   const points = q.has_subparts ? counted.flatMap(s => s.points || []) : q.points || [];
   // The model's words, written on a copy the parent reads: each reason is checked on its own (reportLanguage.ts)
@@ -75,7 +70,10 @@ export function questionComment(q: GradedQuestion): string | null {
   return text && text !== "See sub-part feedback" ? text : null;
 }
 
+const pending = (q: GradedQuestion) => q.review_required && !q.review_released && q.teacher_marks == null;
+
 export function marksText(q: GradedQuestion, assignmentMode = false): string {
+  if (pending(q)) return "Q" + q.q_no + " Pending";
   if (q.not_attempted) return `Q${q.q_no} —`;
   const got = effectiveMarks(q);
   if (assignmentMode === true) {
@@ -235,20 +233,58 @@ export function answerEndSpot(g: InkGrid, fit: (width: number) => { lines: strin
   return null;
 }
 
-/** The big tick / cross a teacher draws across the answer itself (a see-through pen stroke, no backing). */
-function strokeSpot(g: InkGrid, startY: number, endY: number, chipH: number, pageW: number, taken: Rect[]): Rect | null {
-  const top = startY + chipH * 0.5;
-  // over the writing, not the blank paper after it: stop at the answer's last inked row
-  const last = inkBottomAt(g, top, endY);
-  const bottom = Math.min(endY - chipH * 0.15, last == null ? endY : last);   // the remark goes right below
-  const size = Math.min((bottom - top) * 0.85, pageW * 0.13);
-  if (size < chipH * 1.1) return null;                    // a one-line answer: the small tick by the marks is enough
-  const y = top + (bottom - top - size) / 2;
-  for (const f of [0.6, 0.45, 0.75, 0.3]) {
-    const r = { x: pageW * f - size / 2, y, w: size, h: size };
-    if (!taken.some(t => overlaps(r, t, 4))) return r;
+export interface StepMark {
+  question: string;
+  page: number;
+  box: [number, number, number, number];
+  tick: Tick;
+  comment: string;
+}
+
+/** Keep evidence on the page where it was read, even when the answer starts elsewhere. */
+export function stepsFor(questions: GradedQuestion[], pages: number): StepMark[] {
+  const steps: StepMark[] = [];
+  for (const q of questions) {
+    if (q.counted === false || q.not_attempted || q.teacher_marks != null || q.teacher_note ||
+        q.review_required || q.second_check?.agree === false || q.legibility_issue) continue;
+    for (const leaf of q.has_subparts ? q.subpart_grades || [] : [q]) {
+      if (leaf.counted === false || leaf.review_required || leaf.second_check?.agree === false) continue;
+      for (const p of leaf.points || []) {
+        if (!p.region || !p.evidence?.trim() || p.borderline || p.max_marks <= 0) continue;
+        const { page_index: page, bbox: box } = p.region;
+        if (!Number.isInteger(page) || page < 0 || page >= pages || !Array.isArray(box) || box.length !== 4 ||
+            !box.every(x => Number.isFinite(x) && x >= 0 && x <= 1000) ||
+            box[0] >= box[2] || box[1] >= box[3]) continue;
+        const full = p.marks_awarded === p.max_marks && p.verdict === "full";
+        const wrong = p.marks_awarded === 0 && p.verdict === "none";
+        const comment = !full && p.reason?.trim() && isClean(p.reason) ? p.reason.trim() : "";
+        // A missing component has no physical location. Never cross a nearby correct step.
+        const tick = p.error_type === "DEPENDENT_ERROR" ? "none" : full ? "full" :
+          wrong && p.verified && comment ? "zero" : "none";
+        steps.push({ question: q.q_no, page, box, tick, comment });
+      }
+    }
   }
-  return null;
+  return steps;
+}
+
+/** Symbols stay in a reserved strip outside the scan. A note can survive a missing or crowded anchor. */
+export function layoutSteps(steps: StepMark[], grid: InkGrid, w: number, h: number, size: number, first: number) {
+  const marks: { y: number; tick: Tick; marker: string; question: string }[] = [];
+  const notes: Note[] = [];
+  for (const step of [...steps].sort((a, b) => a.box[1] - b.box[1])) {
+    const [left, top, right, bottom] = step.box;
+    const box = { x: left * w / 1000, y: top * h / 1000, w: (right-left) * w / 1000, h: (bottom-top) * h / 1000 };
+    const y = box.y + (box.h - size) / 2;
+    const id = step.comment ? marker(first + notes.length) : "";
+    if (id) notes.push({ marker: id, q_no: step.question, text: step.comment });
+    const conflict = steps.some(other => other !== step && other.tick !== step.tick &&
+      other.tick !== "none" && step.tick !== "none" && other.box[0] < right && left < other.box[2] &&
+      other.box[1] < bottom && top < other.box[3]);
+    if (conflict || y < 0 || y + size > h || inkIn(grid, box) <= 0 || marks.some(m => Math.abs(m.y - y) < size * 1.2)) continue;
+    if (step.tick !== "none" || id) marks.push({ y, tick: step.tick, marker: id, question: step.question });
+  }
+  return { marks, notes };
 }
 
 // ── Marks on the page ───────────────────────────────────────────────
@@ -261,6 +297,7 @@ export const tickOf = (q: GradedQuestion): Tick => {
 };
 /** What the teacher writes next to an answer: "3/4" (or qualitative tick / "N.A." in Assignment mode). */
 export const chipText = (q: GradedQuestion, assignmentMode = false) => {
+  if (pending(q)) return "Pending";
   if (q.not_attempted) return "N.A.";
   if (assignmentMode === true) {
     const got = effectiveMarks(q);
@@ -274,26 +311,19 @@ export interface OnPage {
   chip: Rect & { ink: number };           // circled marks — always on the page, at the question's number
   text: string;                           // "3/4" (+ " ①" when the comment went to the notes)
   tick: Tick;
-  /** the big tick / cross across the answer; null → the small tick goes beside the marks instead */
-  stroke: Rect | null;
+
   /** sub-part marks (first `subLines` lines, small font) + comment, only on blank paper */
   block: (Rect & { ink: number; lines: string[]; subLines: number }) | null;
 }
 export interface Note { marker: string; q_no: string; text: string }
 export interface PageMarks { placed: OnPage[]; notes: Note[] }
 
-/**
- * Marks for every answer on one page, in answer order, the way a teacher marks a copy: the circled marks at the
- * question's number (teacherSpot — margin / above the "Ans 3)" label; to the right on the same line only when that is
- * all writing; the renderer puts a white backing under it if it must sit on ink), a big tick / cross across the
- * answer itself, and the comment only on near-blank paper between this answer and the next — otherwise marker + note.
- * `chipSize(text)` gives the chip's size for its text.
- */
+/** Reserve space for the score, then put any overflow in the notes band. */
 export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], o: {
   grid: InkGrid; pageW: number; pageH: number; top: number; bottom: number; pad: number;
   chipSize: (text: string) => { w: number; h: number };
   blockWidth: number; fonts: LayoutFonts; measure: Measure; firstMarker?: number; taken?: Rect[];
-  maxBlockInk?: number; assignmentMode?: boolean;
+  maxBlockInk?: number; assignmentMode?: boolean; steps?: StepMark[];
 }): PageMarks {
   const qs = [...questions].sort((a, b) => a.prefY - b.prefY);
   const taken: Rect[] = [...(o.taken || [])];
@@ -306,7 +336,8 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
   qs.forEach((q, i) => {
     const nextY = i + 1 < qs.length ? qs[i + 1].prefY : o.bottom;
     let text = chipText(q, Boolean(o.assignmentMode));
-    const comment = questionComment(q);
+    const located = (o.steps || []).filter(step => step.question === q.q_no && step.comment);
+    const comment = located.reduce((text, step) => text.replace(step.comment, "").trim(), questionComment(q) || "");
     const sub = subpartLine(q, Boolean(o.assignmentMode));
     const size = o.chipSize(`${text} ①`);           // room for a marker, whether or not it is needed
     const minY = Math.max(o.top, q.prefY - size.h * 0.6);
@@ -318,10 +349,8 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
       pageW: o.pageW, pad: o.pad, taken, gap: 0,
     }) ?? { x: o.pageW - o.pad - size.w, y: Math.min(Math.max(o.top, q.prefY), o.bottom - size.h), w: size.w, h: size.h, ink: 1 };
     taken.push(chip);
-    const tick = tickOf(q);
-    const stroke = tick === "none" ? null : strokeSpot(o.grid, q.prefY, nextY, size.h, o.pageW, taken);
-    if (stroke) taken.push(stroke);
-
+    // A score badge describes a whole question. It never implies an individual step was correct.
+    const tick = "none";
     let block: OnPage["block"] = null;
     const body = [sub, comment].filter(Boolean) as string[];
     if (body.length) {
@@ -344,7 +373,7 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
         notes.push({ marker: m, q_no: q.q_no, text: body.join(" — ") });
       }
     }
-    placed.push({ q_no: q.q_no, chip, text, tick, stroke, block });
+    placed.push({ q_no: q.q_no, chip, text, tick, block });
   });
   return { placed, notes };
 }
@@ -432,10 +461,10 @@ export function summaryRows(questions: GradedQuestion[], assignmentMode = false)
     const statusStr = q.not_attempted ? "—" : got >= q.max_marks ? "Correct" : got > 0 ? "Partial" : "Revise";
     return {
       q_no: q.q_no,
-      marks: isAsg ? statusStr : (q.not_attempted ? "—" : fmt(got)),
+      marks: pending(q) ? "—" : isAsg ? statusStr : (q.not_attempted ? "—" : fmt(got)),
       max: isAsg ? "" : fmt(q.max_marks),
       sub: subpartLine(q, isAsg),
-      comment: q.not_attempted ? "Not attempted" : questionComment(q) || (got >= q.max_marks ? "Correct" : ""),
+      comment: pending(q) ? "Pending" : q.not_attempted ? "Not attempted" : questionComment(q) || (got >= q.max_marks ? "Correct" : ""),
     };
   });
 }

@@ -21,6 +21,9 @@ export interface PointGrade {
   evidence: string;
   reason: string;
   borderline?: boolean;
+  region?: { page_index: number; bbox: [number, number, number, number] };
+  verified?: boolean;
+  error_type?: string;
 }
 
 /** How far a mark can be trusted (backend reliability.py) — deterministic, never 100. */
@@ -79,14 +82,19 @@ export function LeniencyRules({ info, plain }: { info?: LeniencyInfo; plain?: nu
 }
 
 export interface SubpartGrade {
+  legibility_issue?: boolean;
+  not_attempted?: boolean;
   sub_id: string;
   max_marks: number;
   marks_awarded: number;
   student_answer_summary: string;
+  independent_reading?: string;
+  alternatives?: string[];
   key_concepts_found: string[];
   key_concepts_missed: string[];
   feedback: string;
   points?: PointGrade[];
+  review_required?: boolean;
   needs_review?: boolean;
   review_reasons?: string[];
   counted?: boolean;
@@ -100,10 +108,14 @@ export interface SubpartGrade {
 }
 
 export interface GradedQuestion {
+  /** Local export state from the sheet's approval. Never written to grading data. */
+  review_released?: boolean;
   q_no: string;
   max_marks: number;
   marks_awarded: number;
   student_answer_summary: string;
+  independent_reading?: string;
+  alternatives?: string[];
   key_concepts_found: string[];
   key_concepts_missed: string[];
   feedback: string;
@@ -113,6 +125,7 @@ export interface GradedQuestion {
   has_subparts: boolean;
   subpart_grades: SubpartGrade[];
   points?: PointGrade[];
+  review_required?: boolean;
   needs_review?: boolean;
   review_reasons?: string[];
   counted?: boolean;
@@ -208,6 +221,7 @@ export const VERDICT_STYLE: Record<Verdict, { label: string; cls: string }> = {
 };
 
 export type AiResult = {
+  assessment_version?: { scheme: string; version: number; rules: string; paper?: string | null };
   graded_questions: GradedQuestion[];
   total_marks_awarded: number; max_marks: number; percentage: number;
   overall_remarks: string; needs_review_count?: number;
@@ -403,7 +417,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
 
       {editing && (
         <div className="px-3 pb-3 sm:px-6 flex flex-wrap items-center gap-2" onClick={e => e.stopPropagation()}>
-          <input type="number" inputMode="decimal" step="0.5" min={0} max={q.max_marks} value={draft} autoFocus
+          <input type="number" inputMode="decimal" step="0.25" min={0} max={q.max_marks} value={draft} autoFocus
             onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === "Enter" && save()}
             className="min-h-[40px] w-20 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1.5 text-base font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-gray-400 sm:text-sm" />
           <span className="text-xs text-gray-500">/ {q.max_marks}</span>
@@ -431,6 +445,16 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
           {!q.has_subparts && !isNotAttempted && (
             <div className="sm:ml-10"><LeniencyRules info={q.leniency} plain={q.plain_marks} /></div>
           )}
+          {onOverride && (q.has_subparts ? q.subpart_grades : [q]).map((leaf, index) => (
+            leaf.independent_reading || leaf.alternatives?.length ? (
+              <div key={index} className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900 sm:ml-10">
+                <strong>Check the handwriting {("sub_id" in leaf && leaf.sub_id) || ""}</strong>
+                <p>First reading · {leaf.student_answer_summary}</p>
+                {leaf.alternatives?.length ? <p>Possible readings · {leaf.alternatives.join(" / ")}</p> : null}
+                {leaf.independent_reading && <p>Second reading · {leaf.independent_reading}</p>}
+              </div>
+            ) : null
+          ))}
           {/* Sub-parts */}
           {q.has_subparts && q.subpart_grades.length > 0 && (
             <div className="space-y-2 sm:ml-10">
