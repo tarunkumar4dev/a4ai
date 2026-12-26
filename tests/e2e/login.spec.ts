@@ -178,19 +178,18 @@ test("Google as student: a new account becomes a student", async ({ page }) => {
   expect(a.count("auth/logout")).toBe(0);
 });
 
-test("first-time teacher: sign-in link by email, only for listed emails", async ({ page }) => {
-  const a = new Auth();
+test("first-time teacher: after a failed password, a sign-in link by email, only for listed emails", async ({ page }) => {
+  const a = new Auth({ wrongPassword: true });
   await a.install(page);
   await page.goto("/login?as=teacher");
-  await tab(page, "Email").click();
   const link = page.getByRole("button", { name: "Email me a sign-in link" });
-  await link.click();
-  await expect(page.locator("#login-error")).toHaveText("Enter your email above first.");
-  await page.getByLabel("Email", { exact: true }).fill("someone@rival.in");
+  await expect(link).toHaveCount(0);
+  await password(page, "teacher", "someone@rival.in");
+  await expect(page.locator("#login-error")).toHaveText("Wrong email or password. Try again.");
   await link.click();
   await expect(page.locator("#login-error")).toContainText("not on the a4ai teacher list");
   expect(a.count("auth/otp")).toBe(0);
-  await page.getByLabel("Email", { exact: true }).fill("Asha@school.in");
+  await password(page, "teacher", "Asha@school.in");
   await link.click();
   await expect(page.getByText("We sent a sign-in link to")).toBeVisible();
   expect(a.body("auth/otp")).toMatchObject({ email: "asha@school.in", create_user: true });

@@ -951,6 +951,20 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   - handle_new_user still links a student row to any new account with the same email while email auto-confirm is ON.
   - Creating a contest without a login is now 401 (it used to make an ownerless contest).
 
+- [x] Book a demo (26 Dec, branch test/WA). /contact = "Build your own 30-minute demo" (`src/pages/ContactPage.tsx`,
+  `src/components/demo/`): topics → day + time → details, a demo pass fills in beside it. Edge Function `book-demo` (GET taken times, POST
+  booking) saves to `demo_bookings` (`73_demo_bookings.sql` + rollback, applied on live 26 Dec) and sends 2 mails from the team's own Gmail (SMTP 465,
+  nodemailer; Supabase blocks 25 / 587): one to the team, one confirmation to the visitor. Results: mail_* / confirm_* columns. One demo per
+  slot (unique index), 3 per email / 6 per IP a day; after 100 requests a day visitors get no confirmation (Gmail stops at ~500 mails a day).
+  The visitor's mail never repeats typed text except a plain first name (else the form could send spam from our mailbox). Opening hours, topics, agenda and calendar links = ONE file used by page and server:
+  `supabase/functions/book-demo/rules.ts` (Mon to Sat, 10 AM to 6:30 PM IST, 2 h notice, 14 days) → redeploy function AND frontend after a change.
+  submit-contact is no longer called by the app. Teacher login: "Only teachers added by a4ai can sign in." + Book Demo; "Email me a sign-in link"
+  shows only after a failed try. Landing THEMES moved to `src/components/landing/themes.ts`.
+  Tests: `src/lib/demo.test.ts`, `supabase/tests/73_demo_bookings_test.py`, `tests/e2e/book-demo.spec.ts`.
+- [ ] Secret GMAIL_APP_PASSWORD (Edge Functions → Secrets) → `supabase functions deploy book-demo` → deploy frontend → one real test booking. Frontend before the function = visitors see "couldn't save" + an email link.
+- Known: changing the Google password deletes the App Password → mails stop (bookings are still saved, mail_error says why). The joining link
+  is sent by hand: the team mail has a one-tap "Add to Google Calendar and invite them".
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.
