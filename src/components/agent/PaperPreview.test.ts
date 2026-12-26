@@ -104,6 +104,38 @@ describe("PaperPreview: draft mode (no test_id)", () => {
   });
 });
 
+describe("PaperPreview: the Draft badge belongs to a paper that is not saved", () => {
+  const badge = () => host.querySelector('[data-testid="paper-draft-badge"]');
+
+  it("a saved paper (test_id) has no Draft badge anywhere in the preview", () => {
+    mount(paper({ test_id: "test-123" }), vi.fn());
+    expect(badge()).toBeNull();
+    expect(host.textContent).not.toContain("Draft");
+    expect(host.textContent).not.toContain("abhi final nahi");
+    expect(host.querySelector("h4")!.textContent).toBe("Class 10 Maths"); // the title is still there
+  });
+
+  it("an unsaved draft (no test_id) shows the badge, above the title", () => {
+    mount(paper());
+    expect(badge()!.textContent).toBe("Draft · abhi final nahi");
+    expect(badge()!.nextElementSibling!.tagName).toBe("H4");
+  });
+
+  it("a null or empty test_id is a draft too (a 1.5 backend sends none)", () => {
+    mount(paper({ test_id: null }));
+    expect(badge()!.textContent).toBe("Draft · abhi final nahi");
+    mount(paper({ test_id: "" }));
+    expect(badge()!.textContent).toBe("Draft · abhi final nahi");
+  });
+
+  it("the badge goes when the same paper is saved (draft -> test_id on re-render)", () => {
+    mount(paper());
+    expect(badge()).not.toBeNull();
+    mount(paper({ test_id: "test-123" }), vi.fn());
+    expect(badge()).toBeNull();
+  });
+});
+
 describe("PaperPreview: strings", () => {
   it("the CTA and hint strings never contain the word AI", () => {
     for (const l of ["hinglish", "en", "hi"] as const) {
