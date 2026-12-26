@@ -13,7 +13,7 @@ import MathText from "../MathText";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ArrowLeft, Trash2, BarChart3, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, ClipboardList, Download, Eye, EyeOff, FileText, FileUp, Gauge, KeyRound, Loader2, MessageCircle, Pencil, Plus, RotateCw, ScanSearch, Sparkles, Trophy, UserPlus, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Trash2, BarChart3, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, ClipboardList, Download, DownloadCloud, Eye, EyeOff, FileText, FileUp, Gauge, KeyRound, Loader2, MessageCircle, Pencil, Plus, RotateCw, ScanSearch, Send, Sparkles, Trophy, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
@@ -51,6 +51,7 @@ import { useEditDialog } from "./useEditDialog";
 import ActionsMenu, { type Action } from "./ActionsMenu";
 import { useMyScope } from "@/hooks/useMyScope";
 import { useBackToClose } from "@/hooks/useBackToClose";
+import { showBothActions, SEND_BOTH_TOOLTIP } from "./downloadBoth";
 
 const STATUS: Record<SheetStatus, { label: string; cls: string; dot: string; tone: string }> = {
   pending:  { label: "No copy",   cls: "bg-gray-100 text-gray-600 ring-1 ring-inset ring-gray-200",         dot: "bg-gray-400",    tone: "text-gray-500" },
@@ -614,6 +615,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     }
   }
 
+  /** "Download both" (advanced checks): the advanced report and the checked copy, one after the other. Each
+   *  download reuses downloadChecked, which shows its own progress / failure toast — so if one artifact can't
+   *  be made, the other is still downloaded and only the failing one reports an error. */
+  async function downloadBoth(s: CheckSheet) {
+    if (!session) return;
+    await downloadChecked(s, "report");
+    await downloadChecked(s, "marked");
+  }
+
   async function removeStudent(s: CheckSheet) {
     if (!(await ask({
       title: `Remove ${nameOf(s)} from this check?`,
@@ -637,6 +647,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
         label: pdfLabel[kind], icon: Download, disabled: downloading.has(`${s.id}/${kind}`),
         onSelect: () => void downloadChecked(s, kind),
       })),
+      // Advanced checks only (VITE_DOWNLOAD_BOTH=on). The whole check's report_level is "advanced" after an
+      // Upgrade to Advanced, so these follow the upgrade automatically. "Download both" reuses the two downloads
+      // above; "Send both to parents" is disabled until a function exists that sends BOTH to a parent.
+      showBothActions(session?.report_level, done) &&
+        { label: "Download both", icon: DownloadCloud,
+          disabled: downloading.has(`${s.id}/report`) || downloading.has(`${s.id}/marked`),
+          onSelect: () => void downloadBoth(s) },
+      showBothActions(session?.report_level, done) &&
+        { label: "Send both to parents", icon: Send, disabled: true, title: SEND_BOTH_TOOLTIP, onSelect: () => {} },
       done && { label: graceOf(s) ? `Change grace marks (+${graceOf(s)})` : "Give grace marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
       { label: "Edit name & roll no", icon: Pencil, onSelect: () => void editStudent(s) },
       s.status === "uploaded" && s.pages.length > 0 && { label: "Check this copy", icon: ScanSearch, onSelect: () => void enqueue([s.id]) },
