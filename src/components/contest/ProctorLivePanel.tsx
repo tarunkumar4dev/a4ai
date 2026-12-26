@@ -73,7 +73,7 @@ function Row({ a }: { a: ProctorAttempt }) {
   );
 }
 
-export default function ProctorLivePanel({ contestId, onClose }: { contestId: string; onClose?: () => void }) {
+export default function ProctorLivePanel({ contestId, startedAt, onClose }: { contestId: string; /** when the contest opened (ISO): right after it the first snapshot is held back */ startedAt?: string | null; onClose?: () => void }) {
   const [state, setState] = useState<ProctorFeedState | null>(null);
   const [feed, setFeed] = useState<ProctorFeed | null>(null);
 
@@ -82,7 +82,8 @@ export default function ProctorLivePanel({ contestId, onClose }: { contestId: st
     let f: ProctorFeed | null = null;
     setState(null);
     setFeed(null);
-    createAppProctorFeed(contestId).then((created) => {
+    const opened = startedAt ? Date.parse(startedAt) : NaN;
+    createAppProctorFeed(contestId, { contestStartedAt: Number.isNaN(opened) ? null : opened }).then((created) => {
       if (cancelled) return;
       f = created;
       f.subscribe(setState);
@@ -135,17 +136,23 @@ export default function ProctorLivePanel({ contestId, onClose }: { contestId: st
           </p>
         )}
 
+        {state?.countsLoading && (
+          <p className="text-sm text-gray-800 rounded-xl bg-white border border-gray-200 px-3 py-2 inline-flex items-center gap-2" role="status" data-testid="counts-loading">
+            <Loader2 size={14} className="animate-spin" /> Counts loading… Alerts that have come in are listed below.
+          </p>
+        )}
+
         {!state?.loaded && !state?.error && (
           <p className="text-sm text-gray-700 inline-flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Loading…</p>
         )}
 
-        {state?.loaded && attempts.length === 0 && !state.error && (
+        {state?.loaded && attempts.length === 0 && !state.error && !state.countsLoading && (
           <p className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-700">No students have started yet. They will appear here.</p>
         )}
 
         {attempts.length > 0 && (
           <>
-            <p className="text-xs text-gray-700 tabular-nums">{attempts.length} students · {flagged} with alerts</p>
+            {!state?.countsLoading && <p className="text-xs text-gray-700 tabular-nums">{attempts.length} students · {flagged} with alerts</p>}
             <ul className="space-y-2">
               {attempts.map((a) => <Row key={a.attempt_id} a={a} />)}
             </ul>

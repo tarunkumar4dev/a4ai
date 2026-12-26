@@ -12,6 +12,12 @@
 // When the socket comes back, or the page becomes visible again while the socket is down, it reads the full snapshot once
 // to fill the gap. A response with counts_included:false never replaces the attempts table; an older backend that ignores
 // the parameter sends the full response, which replaces the state as before.
+//
+// Many teacher tabs must not hit the server together while the students are starting (the start burst):
+//   - the 30 s snapshot of a tab is shifted by a random 0-10 s, chosen ONCE per session, so tabs do not line up;
+//   - when the contest started less than 60 s ago, the FIRST snapshot waits a random 0-30 s and only events are read
+//     meanwhile (state.countsLoading tells the panel to say so); a tab opened later is not held;
+//   - "Refresh" always reads the full snapshot at once (one tab, not a herd).
 // Alerts are signals for the teacher to review, not proof of anything: this file only counts them.
 //
 // Everything outside the logic (supabase, fetch, timers, page visibility) is injected, so the tests need no browser.
@@ -55,10 +61,15 @@ export interface ProctorFeedState {
   loaded: boolean;
   /** the last read failed; cleared by the next good read */
   error: string | null;
+  /** the first full snapshot is being held back (start burst): the rows come from events only for now */
+  countsLoading: boolean;
 }
 
 export const POLL_MS = 30_000;          // the full snapshot
 export const EVENTS_POLL_MS = 3_000;    // events only
+export const FULL_JITTER_MS = 10_000;   // each tab shifts its 30 s snapshot by 0..this, once per session
+export const HOLD_WINDOW_MS = 60_000;   // a contest that started less than this ago is in its start burst ...
+export const HOLD_MAX_MS = 30_000;      // ... and its first snapshot waits 0..this
 const MAX_LIVE_ALERTS = 500;
 
 // ── severity ──────────────────────────────────────────────
@@ -183,6 +194,11 @@ export interface ProctorFeedDeps {
   clearInterval?: (id: unknown) => void;
   pollMs?: number;
   eventsPollMs?: number;
+  /** when the contest opened (ms epoch): within HOLD_WINDOW_MS of it the first full snapshot is held back */
+  contestStartedAt?: number | null;
+  /** tests: 0..1 random numbers (the 30 s offset is drawn first, then the hold) and the clock */
+  random?: () => number;
+  now?: () => number;
 }
 
 export interface ProctorFeed {
@@ -200,12 +216,19 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
   const clearIv = deps.clearInterval ?? ((id) => globalThis.clearInterval(id as ReturnType<typeof setInterval>));
   const pollMs = deps.pollMs ?? POLL_MS;
   const eventsPollMs = deps.eventsPollMs ?? EVENTS_POLL_MS;
+  const random = deps.random ?? Math.random;
+  const nowMs = deps.now ?? (() => Date.now());
+  const fullOffsetMs = Math.floor(random() * FULL_JITTER_MS);   // once per session: this tab's place in the 30 s round
+  const holdMs = Math.floor(random() * HOLD_MAX_MS);            // used only in a start burst
 
   let started = false;
   let stopped = false;
   let socketUp = false;
   let timer: unknown = null;       // events only, every 3 s
-  let fullTimer: unknown = null;   // the full snapshot, every 30 s
+  let fullTimer: unknown = null;   // the full snapshot, every 30 s (after the first, which is 30 s + this tab's offset in)
+  let fullFirstTimer: ReturnType<typeof setTimeout> | null = null;
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;     // start burst: the first full snapshot is waiting
+  let countsPending = false;                                      // ... and no full snapshot has been applied yet
   let channel: ChannelLike | null = null;
   let offVisibility: (() => void) | null = null;
   let inFlight: Promise<void> | null = null;
@@ -225,7 +248,7 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
   const mode = (): ProctorMode => (socketUp ? "live" : deps.isVisible() ? "polling" : "paused");
 
   function compute(): ProctorFeedState {
-    return { attempts: sortBySeverity(mergeAlerts(base, live, snapshotKeys)), mode: mode(), loaded, error };
+    return { attempts: sortBySeverity(mergeAlerts(base, live, snapshotKeys)), mode: mode(), loaded, error, countsLoading: countsPending };
   }
   function emit() {
     cached = compute();
@@ -237,12 +260,28 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
     const want = started && !stopped && !socketUp && deps.isVisible();
     if (want && timer === null) {
       timer = setIv(() => { void refresh(false); }, eventsPollMs);
-      fullTimer = setIv(() => { void refresh(true); }, pollMs);
+      fullFirstTimer = setTimeout(() => {
+        fullFirstTimer = null;
+        void refresh(true);
+        fullTimer = setIv(() => { void refresh(true); }, pollMs);
+      }, pollMs + fullOffsetMs);
     }
-    if (!want && timer !== null) { clearIv(timer); clearIv(fullTimer); timer = null; fullTimer = null; }
+    if (!want && timer !== null) clearPolling();
+  }
+
+  function clearPolling() {
+    if (timer !== null) clearIv(timer);
+    if (fullTimer !== null) clearIv(fullTimer);
+    if (fullFirstTimer !== null) clearTimeout(fullFirstTimer);
+    timer = null; fullTimer = null; fullFirstTimer = null;
+  }
+  function cancelHold() {
+    if (holdTimer !== null) { clearTimeout(holdTimer); holdTimer = null; }
   }
 
   function applyFull(snap: ProctorSnapshot) {
+    countsPending = false;   // the counts are here: nothing to wait for any more
+    cancelHold();
     base = (snap.attempts || []).map(cloneAttempt);
     for (const e of snap.events || []) {
       const at = e.at ?? e.created_at;
@@ -320,14 +359,14 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
     socketUp = status === "SUBSCRIBED";
     syncTimer();
     // alerts sent while the socket was down are not replayed: read once to fill the gap
-    if (socketUp && !wasUp && loaded) void refresh();
+    if (socketUp && !wasUp && loaded) void refresh(holdTimer === null);   // (in a start burst: events only, the held snapshot is coming)
     emit();
   }
 
   function onVisibility() {
     if (stopped) return;
     syncTimer();
-    if (deps.isVisible() && !socketUp) void refresh();   // catch up at once, then the timer carries on
+    if (deps.isVisible() && !socketUp) void refresh(holdTimer === null);   // catch up at once, then the timer carries on
     emit();
   }
 
@@ -340,13 +379,22 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
       channel.on("broadcast", { event: "alert" }, onAlert);
       channel.subscribe((status) => onStatus(status));
       syncTimer();
-      void refresh();
+      const age = deps.contestStartedAt != null ? nowMs() - deps.contestStartedAt : Infinity;
+      if (age >= 0 && age < HOLD_WINDOW_MS) {
+        // the students are starting right now: no full snapshot yet, only events (rows appear from them)
+        countsPending = true;
+        holdTimer = setTimeout(() => { holdTimer = null; void refresh(true); }, holdMs);
+        void refresh(false);
+      } else {
+        void refresh();
+      }
       emit();
     },
     stop() {
       if (stopped) return;
       stopped = true;
-      if (timer !== null) { clearIv(timer); clearIv(fullTimer); timer = null; fullTimer = null; }
+      clearPolling();
+      cancelHold();
       if (offVisibility) { offVisibility(); offVisibility = null; }
       if (channel) { try { void deps.supabase.removeChannel(channel); } catch { /* already gone */ } channel = null; }
       listeners.clear();
@@ -358,7 +406,7 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    refresh: () => refresh(true),
+    refresh: () => { cancelHold(); return refresh(true); },   // always at once, even in a start burst
   };
 }
 
@@ -379,9 +427,10 @@ export async function fetchProctorSnapshot(contestId: string, since?: string, op
   return res.json();
 }
 
-export async function createAppProctorFeed(contestId: string): Promise<ProctorFeed> {
+export async function createAppProctorFeed(contestId: string, opts: { contestStartedAt?: number | null } = {}): Promise<ProctorFeed> {
   const { supabase } = await import("@/lib/supabaseClient");
   return createProctorFeed(contestId, {
+    contestStartedAt: opts.contestStartedAt ?? null,
     supabase: supabase as unknown as SupabaseLike,
     fetchSnapshot: fetchProctorSnapshot,
     isVisible: () => typeof document === "undefined" || document.visibilityState === "visible",

@@ -257,7 +257,7 @@ export default function MyContestsPage() {
               {c.contest_mode && live === c.contest_id && (
                 <div className="px-4 pb-4">
                   {/* the realtime policy compares the topic as text: always the lowercase uuid */}
-                  <ProctorLivePanel contestId={c.contest_id.toLowerCase()} onClose={() => setLive(null)} />
+                  <ProctorLivePanel contestId={c.contest_id.toLowerCase()} startedAt={c.scheduled_at} onClose={() => setLive(null)} />
                 </div>
               )}
               {open === c.contest_id && <Results contest={c} />}

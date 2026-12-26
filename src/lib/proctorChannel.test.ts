@@ -10,6 +10,7 @@ import {
   type ChannelLike,
   type ProctorAlert,
   type ProctorAttempt,
+  type ProctorFeedDeps,
   type ProctorSnapshot,
 } from "./proctorChannel";
 
@@ -89,7 +90,7 @@ describe("parseAlert", () => {
 
 // ── the feed ──
 
-function harness(snapshot: ProctorSnapshot = { attempts: [], events: [] }) {
+function harness(snapshot: ProctorSnapshot = { attempts: [], events: [] }, extra: Partial<ProctorFeedDeps> = {}) {
   let status: ((s: string) => void) | null = null;
   let onAlert: ((m: { payload?: unknown }) => void) | null = null;
   const channel: ChannelLike = {
@@ -105,6 +106,8 @@ function harness(snapshot: ProctorSnapshot = { attempts: [], events: [] }) {
     supabase,
     fetchSnapshot,
     isVisible: () => visible,
+    random: () => 0,      // no jitter, no hold, unless a test asks for it
+    ...extra,
     onVisibilityChange: (cb) => { visCb = cb; return offVis; },
   });
   return {
@@ -186,6 +189,129 @@ describe("createProctorFeed", () => {
     await vi.advanceTimersByTimeAsync(POLL_MS);                             // the next 30 s: the same again
     expect(h.fetchSnapshot.mock.calls.filter((c) => c[2]?.counts === false)).toHaveLength(20);
     expect(h.fetchSnapshot.mock.calls.filter((c) => c[2] === undefined)).toHaveLength(2);
+  });
+
+  // ── many teacher tabs, one server: jitter and the start-burst hold ──
+  const EVENT = { attempt_id: "a", student_name: "Asha", type: "face_away", at: "2026-12-24T10:00:00Z" };
+  const burstFetch = (calls: { t: number; full: boolean }[]) => async (_id: string, _since?: string, opts?: { counts?: boolean }) => {
+    const full = opts?.counts !== false;
+    calls.push({ t: Date.now(), full });
+    return full
+      ? { attempts: [att("a", { counts: { face_away: 1 }, last_event_at: EVENT.at }), att("b")], counts_included: true, events: [EVENT] } as ProctorSnapshot
+      : { attempts: [], counts_included: false, events: [EVENT] } as ProctorSnapshot;
+  };
+  const seq = (...v: number[]) => { let i = 0; return () => v[i++ % v.length]; };
+
+  it("two sessions draw different 0-10 s offsets for the 30 s snapshot, so their snapshots never coincide", async () => {
+    const t0 = Date.now();
+    const a: { t: number; full: boolean }[] = [], b: { t: number; full: boolean }[] = [];
+    const ha = harness(undefined, { random: seq(0.2, 0.5) });     // offset 2 s
+    const hb = harness(undefined, { random: seq(0.8, 0.5) });     // offset 8 s
+    ha.fetchSnapshot.mockImplementation(burstFetch(a));
+    hb.fetchSnapshot.mockImplementation(burstFetch(b));
+    ha.feed.start(); hb.feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(100_000);
+    const fullTimes = (c: { t: number; full: boolean }[]) => c.filter((x) => x.full && x.t > t0).map((x) => x.t - t0);
+    expect(fullTimes(a)).toEqual([32_000, 62_000, 92_000]);      // 30 s + this tab's offset, then every 30 s
+    expect(fullTimes(b)).toEqual([38_000, 68_000, 98_000]);
+    expect(fullTimes(a).filter((t) => fullTimes(b).includes(t))).toEqual([]);
+    // the 3 s events-only poll is not shifted
+    expect(a.filter((x) => !x.full).slice(0, 3).map((x) => x.t - t0)).toEqual([3000, 6000, 9000]);
+    // never more than 10 s, never negative, even at the extremes
+    for (const r of [0, 0.999999]) {
+      const h = harness(undefined, { random: seq(r, 0) });
+      const calls: { t: number; full: boolean }[] = [];
+      h.fetchSnapshot.mockImplementation(burstFetch(calls));
+      const start = Date.now();
+      h.feed.start();
+      await vi.advanceTimersByTimeAsync(41_000);
+      const first = calls.find((x) => x.full && x.t > start)!;
+      expect(first.t - start).toBeGreaterThanOrEqual(30_000);
+      expect(first.t - start).toBeLessThan(40_000);
+      h.feed.stop();
+    }
+  });
+
+  it("the offset is chosen once per session: a timer restart (hidden, shown) keeps it", async () => {
+    const calls: { t: number; full: boolean }[] = [];
+    const h = harness(undefined, { random: seq(0.5, 0.5) });     // offset 5 s
+    h.fetchSnapshot.mockImplementation(burstFetch(calls));
+    h.feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    h.setVisible(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const shown = Date.now();
+    h.setVisible(true);                                          // catch-up, then the schedule starts again
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(calls.filter((x) => x.full && x.t >= shown).map((x) => x.t - shown)).toEqual([0, 35_000]);   // 30 s + the SAME 5 s
+  });
+
+  it("a contest that started 10 s ago: the first snapshot waits (0-30 s), events are shown meanwhile, then the counts arrive", async () => {
+    const calls: { t: number; full: boolean }[] = [];
+    const t0 = Date.now();
+    const h = harness(undefined, { random: seq(0, 0.5), contestStartedAt: t0 - 10_000 });    // hold = 15 s
+    h.fetchSnapshot.mockImplementation(burstFetch(calls));
+    h.feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual([{ t: t0, full: false }]);                       // events only: no full snapshot at once
+    let s = h.feed.getState();
+    expect(s.countsLoading).toBe(true);
+    expect(s.loaded).toBe(true);
+    expect(s.attempts.map((r) => r.attempt_id)).toEqual(["a"]);            // the row comes from the event
+    expect(s.attempts[0].counts).toEqual({ face_away: 1 });
+    await vi.advanceTimersByTimeAsync(14_000);                             // t = 14 s: still holding, events-only polls go on
+    expect(calls.some((x) => x.full)).toBe(false);
+    expect(calls.filter((x) => !x.full).length).toBeGreaterThanOrEqual(4);
+    expect(h.feed.getState().countsLoading).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);                              // t = 15 s: the held snapshot goes
+    expect(calls.filter((x) => x.full).map((x) => x.t - t0)).toEqual([15_000]);
+    s = h.feed.getState();
+    expect(s.countsLoading).toBe(false);
+    expect(s.attempts.map((r) => r.attempt_id).sort()).toEqual(["a", "b"]);
+    expect(s.attempts.find((r) => r.attempt_id === "a")!.counts.face_away).toBe(1);   // not counted twice
+  });
+
+  it("a contest that started an hour ago (or has no start time) takes its snapshot at once", async () => {
+    for (const started of [Date.now() - 3_600_000, null, undefined]) {
+      const calls: { t: number; full: boolean }[] = [];
+      const h = harness(undefined, { random: seq(0, 0.9), contestStartedAt: started });
+      h.fetchSnapshot.mockImplementation(burstFetch(calls));
+      h.feed.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toEqual([{ t: Date.now(), full: true }]);
+      expect(h.feed.getState().countsLoading).toBe(false);
+      h.feed.stop();
+    }
+  });
+
+  it("Refresh bypasses the hold: the full snapshot is read at once, and the held one is not read again", async () => {
+    const calls: { t: number; full: boolean }[] = [];
+    const t0 = Date.now();
+    const h = harness(undefined, { random: seq(0, 0.5), contestStartedAt: t0 - 10_000 });    // hold = 15 s
+    h.fetchSnapshot.mockImplementation(burstFetch(calls));
+    h.feed.start();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls.some((x) => x.full)).toBe(false);
+    await h.feed.refresh();
+    expect(calls.filter((x) => x.full).map((x) => x.t - t0)).toEqual([5_000]);
+    expect(h.feed.getState().countsLoading).toBe(false);
+    expect(h.feed.getState().attempts.map((r) => r.attempt_id).sort()).toEqual(["a", "b"]);
+    await vi.advanceTimersByTimeAsync(20_000);                             // t = 25 s: the 15 s mark passed, no second full read
+    expect(calls.filter((x) => x.full)).toHaveLength(1);
+  });
+
+  it("a held start does not break the catch-up: a socket reconnect inside the hold reads events only", async () => {
+    const calls: { t: number; full: boolean }[] = [];
+    const h = harness(undefined, { random: seq(0, 0.5), contestStartedAt: Date.now() - 5_000 });
+    h.fetchSnapshot.mockImplementation(burstFetch(calls));
+    h.feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    h.socket("SUBSCRIBED");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.every((x) => !x.full)).toBe(true);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(calls.filter((x) => x.full)).toHaveLength(1);                   // the held snapshot still comes
   });
 
   it("a full read asked for while an events-only one is running is not lost (it runs right after)", async () => {

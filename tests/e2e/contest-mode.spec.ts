@@ -904,4 +904,34 @@ test.describe("teacher: live view", () => {
     // teacher-facing text never says "AI"
     await expect(proctored).not.toContainText(/\bAI\b/);
   });
+
+  test("start burst: a contest that opened 10 s ago holds the first full snapshot, shows events meanwhile, then the counts", async ({ page }) => {
+    test.setTimeout(60_000);
+    const be = new Backend();
+    // Math.random() = 0.1: this tab's 30 s offset is 1 s and its hold is 3 s
+    await page.addInitScript(() => { Math.random = () => 0.1; });
+    be.myContests = [{
+      contest_id: CID, title: "Proctored class test", subject: "Physics", class_grade: "10", short_code: CODE, share_link: `/contest/${CODE}`,
+      total_questions: 3, total_marks: 3, total_attempts: 0, duration_minutes: 30, answer_mode: "after_test", status: "active",
+      created_at: "2026-12-01T10:00:00Z", attempts_count: 0, scheduled_at: new Date(Date.now() - 10_000).toISOString(), expires_at: null,
+      results_published_at: null, contest_mode: true, single_device: true, face_check: true,
+    }];
+    await open(page, be, "teacher");
+    await page.goto("/contests/mine");
+    await page.getByTestId(`contest-${CODE}`).getByRole("button", { name: "Live view" }).click();
+    const panel = page.getByTestId("proctor-live-panel");
+    await expect(panel).toBeVisible();
+    // the first read is events only, the panel already shows the event's student and says the counts are on their way
+    await expect.poll(() => be.of(/\/proctor$/).length).toBeGreaterThan(0);
+    expect(be.of(/\/proctor$/)[0].query).toMatch(/counts=false/);
+    await expect(page.getByTestId("counts-loading")).toBeVisible();
+    await expect(page.getByTestId(`proctor-row-${AID}`)).toContainText("Asha Verma");
+    await expect(page.getByText("No students have started yet")).toHaveCount(0);
+    // after the hold the full snapshot arrives: the other student appears, the note goes
+    await expect(page.getByTestId("counts-loading")).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId("proctor-row-att-2")).toContainText("No alerts");
+    expect(be.of(/\/proctor$/).filter((c) => !/counts=false/.test(c.query)).length).toBeGreaterThanOrEqual(1);
+    await expect(page.getByTestId(`proctor-row-${AID}`)).toContainText("Left the tab · 1");   // the same event is not counted twice
+    await expect(panel).not.toContainText(/\bAI\b/);
+  });
 });
