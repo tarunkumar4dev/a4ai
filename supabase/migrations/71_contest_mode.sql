@@ -9,7 +9,7 @@
 --   contest_secrets          per-contest bundle key. Its own table because "Anyone can read active contests" exposes
 --                            every column of `contests` to anon. RLS on, no policy, no grant to anon / authenticated.
 --   contest_proctor_events   one row per proctoring event (tab hidden, face away, ...). Same lock-down.
---   contest_proctor_counts   per-attempt, per-type event totals for the live panel (service_role only)
+--   contest_proctor_counts   per-attempt, per-type event totals for the live panel, as ONE jsonb value (service_role only)
 --   contest_save_progress_v2 = v1 + "this device must still be the attempt's device" (single_device contests)
 --   contest_bump_attempts    one atomic `total_attempts = total_attempts + 1`
 --   realtime.messages policy a teacher may receive topic 'contest-proctor:<contest id>' only for their own contest
@@ -146,19 +146,29 @@ begin
 end
 $fn$;
 
--- 7b. contest_proctor_counts: the live panel's per-attempt, per-type totals in ONE grouped read ----------------------
--- The backend used to page through every event row (150k rows = 150 round trips) to count them.
+-- 7b. contest_proctor_counts: the live panel's per-attempt, per-type totals in ONE value ------------------------------
+-- The backend used to page through every event row (150k rows = 150 round trips) to count them. A table-returning
+-- function would give one row per (attempt, type) = ~24,000 rows at 3,000 students, and PostgREST caps every result
+-- at max-rows (1000), silently. So it returns ONE jsonb value:
+--   {"<attempt_id>": {"counts": {"<type>": n, ...}, "last_at": "<timestamptz>"}, ...}      '{}' when there are no events
+-- A return type cannot be changed with create or replace, hence the drop (the grants are given again in section 8).
+drop function if exists public.contest_proctor_counts(uuid);
 create or replace function public.contest_proctor_counts(p_contest_id uuid)
-returns table(attempt_id uuid, type text, n bigint, last_at timestamptz)
+returns jsonb
 language sql
 stable
 security definer
 set search_path to 'public'
 as $fn$
-  select e.attempt_id, e.type, count(*)::bigint, max(e.at)
-    from contest_proctor_events e
-   where e.contest_id = p_contest_id
-   group by e.attempt_id, e.type
+  select coalesce(jsonb_object_agg(g.attempt_id::text, jsonb_build_object('counts', g.counts, 'last_at', g.last_at)), '{}'::jsonb)
+    from (
+      select t.attempt_id, jsonb_object_agg(t.type, t.n) as counts, max(t.last_at) as last_at
+        from (select e.attempt_id, e.type, count(*) as n, max(e.at) as last_at
+                from contest_proctor_events e
+               where e.contest_id = p_contest_id
+               group by e.attempt_id, e.type) t
+       group by t.attempt_id
+    ) g
 $fn$;
 
 -- 8. Who may call them: the backend (service_role) only (v1 is not touched here: its grants stay as they are) ---------------------------------------------------------

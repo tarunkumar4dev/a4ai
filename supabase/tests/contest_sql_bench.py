@@ -285,7 +285,8 @@ def main():
         bench(conn, "live panel: newest 200 events", "select attempt_id, type, at, detail from contest_proctor_events where contest_id = %s order by at desc limit 200 offset 0", [(C1,)] * n)
         bench(conn, "live panel: newest 200 events since a time", "select attempt_id, type, at, detail from contest_proctor_events where contest_id = %s and at > now() - interval '1 minute' order by at desc limit 200 offset 0", [(C1,)] * n)
         # live panel counts: one grouped read (RPC) vs paging every event row
-        bench(conn, "live panel: counts per attempt and type (contest_proctor_counts RPC)", "select * from public.contest_proctor_counts(%s)", [(C1,)] * max(5, n // 6))
+        bench(conn, "live panel: counts per attempt and type (contest_proctor_counts RPC, ONE jsonb value)", "select public.contest_proctor_counts(%s)", [(C1,)] * max(5, n // 6))
+        counts_size = conn.execute("select length(v::text), (select count(*) from jsonb_object_keys(v)), (select count(*) from jsonb_each(v) e, jsonb_each(e.value -> 'counts') c) from (select public.contest_proctor_counts(%s) v) q", (C1,)).fetchone()
         bench(conn, "live panel: same counts, plain group by", "select attempt_id, type, count(*), max(at) from contest_proctor_events where contest_id = %s group by 1, 2", [(C1,)] * max(5, n // 6))
         # sweep of expired attempts
         sweep = "select * from contest_attempts where contest_id = %s and status = 'in_progress' and started_at < %s order by started_at limit 200"
@@ -300,6 +301,8 @@ def main():
               "Writes are rolled back after each run. `seq scan` lists relations read by a sequential scan.\n")
         table(["query", "plan", "seq scan", "exec ms", "wall p50", "wall p95", "n", "buffers hit/read"],
               [[r["name"], r["plan"], ", ".join(r["seq"]) or "none", f"{r['exec_ms']:.2f}", f"{r['p50']:.2f}", f"{r['p95']:.2f}", r["n"], f"{r['hit']}/{r['read']}"] for r in RESULTS])
+        print(f"contest_proctor_counts on {n_events} events: ONE value of {counts_size[0]:,} characters ({counts_size[0] / 1024:.0f} KiB as text) for {counts_size[1]:,} attempts / {counts_size[2]:,} (attempt, type) pairs "
+              f"(the table-returning draft was {counts_size[2]:,} rows, cut to 1000 by PostgREST).\n")
         print(f"Teacher live panel, every events page in a row ({n_pages} pages x 1000 rows): {full_scan_ms:.0f} ms (the backend does this once per 3 s per open teacher tab).\n")
         bad = [r["name"] for r in RESULTS if r["per_attempt"] and ("contest_attempts" in r["seq"] or "contest_proctor_events" in r["seq"])]
         print(f"**Per-attempt queries that seq-scan contest_attempts / contest_proctor_events: {len(bad)}** {bad if bad else ''}\n")

@@ -488,25 +488,47 @@ def test_bump(conn):
 
 
 def test_counts(conn):
-    print("contest_proctor_counts")
+    print("contest_proctor_counts (ONE jsonb value)")
     conn.execute(f"delete from contest_proctor_events where contest_id in ('{C1}', '{C2}', '{C3}')")
     conn.execute(f"""insert into contest_proctor_events (contest_id, attempt_id, type, at) values
         ('{C1}', '{A1}', 'tab_hidden', '2026-12-24 10:00:00+00'), ('{C1}', '{A1}', 'tab_hidden', '2026-12-24 10:05:00+00'),
         ('{C1}', '{A1}', 'face_away', '2026-12-24 10:03:00+00'), ('{C1}', '{A3}', 'tab_hidden', '2026-12-24 10:01:00+00'),
         ('{C3}', '{A4}', 'paste_blocked', '2026-12-24 11:00:00+00')""")
-    rows = svc(conn, "select jsonb_agg(jsonb_build_array(attempt_id, type, n, last_at) order by attempt_id, type) from public.contest_proctor_counts(%s)", (C1,))
-    got = {(r[0], r[1]): (r[2], r[3]) for r in rows}
-    report("counts and newest time per (attempt, type)", got == {
-        (A1, "tab_hidden"): (2, "2026-12-24T10:05:00+00:00"), (A1, "face_away"): (1, "2026-12-24T10:03:00+00:00"),
-        (A3, "tab_hidden"): (1, "2026-12-24T10:01:00+00:00")}, str(got))
-    report("another contest's events are not mixed in", all(r[0] != A4 for r in rows))
-    report("unknown contest -> no rows", svc(conn, "select count(*) from public.contest_proctor_counts(%s)", (GONE,)) == 0)
+    want = {A1: {"counts": {"tab_hidden": 2, "face_away": 1}, "last_at": "2026-12-24T10:05:00+00:00"},
+            A3: {"counts": {"tab_hidden": 1}, "last_at": "2026-12-24T10:01:00+00:00"}}
+    got = svc(conn, "select public.contest_proctor_counts(%s)", (C1,))
+    report("{attempt_id: {counts: {type: n}, last_at}} with the right numbers and newest time", got == want, str(got))
+    report("another contest's events are not mixed in", A4 not in got)
+    report("returns jsonb (one value, an object)", one(conn, f"select pg_get_function_result('{COUNTS_SIG}'::regprocedure)") == "jsonb"
+           and svc(conn, "select jsonb_typeof(public.contest_proctor_counts(%s))", (C1,)) == "object")
+    report("exactly one row comes back, however many attempts and types", svc(conn, "select count(*) from (select public.contest_proctor_counts(%s)) x", (C1,)) == 1)
+    report("an empty contest gives {} (not null)", svc(conn, "select public.contest_proctor_counts(%s)", (C2,)) == {}
+           and svc(conn, "select public.contest_proctor_counts(%s)", (GONE,)) == {})
     report("is security definer with search_path=public and STABLE", one(conn, f"select prosecdef and proconfig::text like '%search_path=public%' and provolatile = 's' from pg_proc where oid = '{COUNTS_SIG}'::regprocedure"))
     for role, uid in (("anon", None), ("authenticated", S), ("authenticated", T), ("authenticated", T2)):
-        ok, err, _ = as_role(conn, role, uid, "select count(*) from public.contest_proctor_counts(%s)", (C1,))
+        ok, err, _ = as_role(conn, role, uid, "select public.contest_proctor_counts(%s)", (C1,))
         report(f"{role} ({uid and uid[:2]}) is denied", not ok and err.startswith("42501"), str(err))
+    # the size the table-returning draft could not carry (PostgREST cuts every result at 1000 rows): 3,000 attempts x 8 types
+    conn.execute("insert into contests (id, teacher_id, subject, class_grade, short_code) values ('c9000000-0000-4000-8000-000000000009', null, 'Physics', '10', 'm1code09')")
+    conn.execute("""insert into contest_attempts (id, contest_id, student_id, status)
+                    select md5('big-a' || g)::uuid, 'c9000000-0000-4000-8000-000000000009', null, 'submitted' from generate_series(1, 3000) g""")
+    conn.execute("""insert into contest_proctor_events (contest_id, attempt_id, type, at)
+                    select 'c9000000-0000-4000-8000-000000000009', md5('big-a' || g)::uuid, t, '2026-12-24 12:00:00+00'::timestamptz + (g || ' seconds')::interval
+                      from generate_series(1, 3000) g,
+                           unnest(array['tab_hidden','window_blur','fullscreen_exit','camera_lost','face_away','face_back','multiple_faces','paste_blocked']) t""")
+    big = svc(conn, "select jsonb_build_array((select count(*) from jsonb_object_keys(v)), (select count(*) from jsonb_each(v) e, jsonb_each(e.value -> 'counts') c), length(v::text)) from (select public.contest_proctor_counts('c9000000-0000-4000-8000-000000000009') v) q")
+    report("3,000 attempts x 8 types (24,000 groups) come back in ONE value with 3,000 keys", big[0] == 3000 and big[1] == 24000, str(big))
+    conn.execute("delete from contests where id = 'c9000000-0000-4000-8000-000000000009'")
+    # a database that already has the older table-returning draft: re-applying replaces it (a return type cannot change in place)
+    conn.execute(f"drop function {COUNTS_SIG}")
+    conn.execute("create function public.contest_proctor_counts(p_contest_id uuid) returns table(attempt_id uuid, type text, n bigint, last_at timestamptz) language sql as $f$ select null::uuid, null::text, 0::bigint, null::timestamptz where false $f$")
     run_file(conn, MAIN)
-    report("re-apply is idempotent (same rows)", svc(conn, "select count(*) from public.contest_proctor_counts(%s)", (C1,)) == 3)
+    report("re-apply over the older table-returning draft replaces it", one(conn, f"select pg_get_function_result('{COUNTS_SIG}'::regprocedure)") == "jsonb"
+           and svc(conn, "select public.contest_proctor_counts(%s)", (C1,)) == want)
+    report("... and the grants are right again (service_role only)", not one(conn, f"select has_function_privilege('anon', '{COUNTS_SIG}', 'execute') or has_function_privilege('authenticated', '{COUNTS_SIG}', 'execute')")
+           and one(conn, f"select has_function_privilege('service_role', '{COUNTS_SIG}', 'execute')"))
+    run_file(conn, MAIN)
+    report("re-apply is idempotent (same value)", svc(conn, "select public.contest_proctor_counts(%s)", (C1,)) == want)
 
 
 def test_rollback(conn):
