@@ -251,4 +251,17 @@ export const hi: Dict = {
   "shortcut.fill": "सुझाव बिना भेजे बॉक्स में भरें",
   "shortcut.newline": "नई लाइन",
   "shortcut.close": "सुझाव / पैनल बंद करें",
+
+  "blueprint.confirm": "हाँ, पेपर बनाइए",
+  "blueprint.making": "पेपर बन रहा है",
+  "blueprint.chapter": "अध्याय {n} · {name}",
+  "blueprint.questions": { one: "{n} सवाल", other: "{n} सवाल" },
+  "blueprint.marks": "{n} अंक",
+  "blueprint.difficulty.easy": "आसान",
+  "blueprint.difficulty.medium": "मध्यम",
+  "blueprint.difficulty.hard": "कठिन",
+  "blueprint.difficulty.mixed": "मिला-जुला",
+  "ui.highlightGenerate": "ऊपर 'हाँ, पेपर बनाइए' दबाइए।",
+  "paper.editAndDownload": "एडिट करके डाउनलोड करें",
+  "paper.liveEditHint": "पेपर खुलेगा, वहीं सवाल बदल सकते हैं और डाउनलोड कर सकते हैं।",
 };

@@ -12,6 +12,7 @@ const TestGeneratorForm = lazy(() => import("@/components/TestGeneratorForm"));
 const TestBuilderPage = lazy(() => import("./TestBuilderPage"));
 const CopyChecker = lazy(() => import("@/components/checker/CopyChecker"));
 const ImportContestFromPdf = lazy(() => import("@/components/contest/ImportContestFromPdf"));
+const SavedTestEditor = lazy(() => import("@/components/SavedTestEditor"));
 
 const ToolTabFallback = () => (
   <div className="flex flex-col items-center justify-center py-20 gap-3 text-gray-500">
@@ -36,12 +37,14 @@ export default function TestGeneratorPage() {
 
   // ?tab=check opens "Check Answer Sheets"; &test=<id> starts a check for that saved test (Test History button)
   // ?tab=contest-pdf opens "Contest from PDF" (also linked from /contests)
+  // ?tab=ai&test=<id> opens that saved test in the paper editor (deep link, e.g. from the voice assistant)
   const [params, setParams] = useSearchParams();
   const [activeTab, setActiveTabState] = useState<Tab>(() => {
     const t = params.get("tab") as Tab | null;
     return t && TABS.includes(t) ? t : "ai";
   });
   const checkTestId = params.get("test");
+  const editTestId = activeTab === "ai" ? params.get("test") : null;
   const checkSessionId = params.get("session");
   const setActiveTab = (t: Tab) => {
     setActiveTabState(t);
@@ -51,6 +54,12 @@ export default function TestGeneratorPage() {
     next.delete("session");
     setParams(next, { replace: true });
   };
+
+  // A link followed while this page is already open (the voice assistant) changes ?tab=; follow it.
+  const urlTab = params.get("tab");
+  useEffect(() => {
+    setActiveTabState(urlTab && TABS.includes(urlTab as Tab) ? (urlTab as Tab) : "ai");
+  }, [urlTab]);
 
   // phones: the 4th tab sits off-screen in the scrolling tab bar — keep the active one visible
   const tabBar = useRef<HTMLDivElement>(null);
@@ -152,7 +161,12 @@ export default function TestGeneratorPage() {
         </div>
 
         <Suspense fallback={<ToolTabFallback />}>
-          {activeTab === "ai" ? (
+          {activeTab === "ai" && editTestId ? (
+            <SavedTestEditor
+              testId={editTestId}
+              onNewTest={() => { const n = new URLSearchParams(params); n.delete("test"); setParams(n, { replace: true }); }}
+            />
+          ) : activeTab === "ai" ? (
             <>
               {/* Guest Banner */}
               {isGuest && (

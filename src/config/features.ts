@@ -49,3 +49,11 @@ export function feesEnabledFor(instituteId: string | null | undefined,
   if (!s || !instituteId) return false;
   return s === "*" || s.split(",").map(x => x.trim().toLowerCase()).includes(instituteId.toLowerCase());
 }
+
+/**
+ * "Download both" / "Send both to parents" items in a checked student's ⋯ menu (Check Copies, advanced checks only).
+ * VITE_DOWNLOAD_BOTH = "on" to show them; anything else (unset) keeps the menu exactly as it is today.
+ * "Download both" reuses the existing per-student report + checked-copy downloads. "Send both to parents" is
+ * disabled ("Coming soon"): no existing function sends BOTH the report and the checked copy to a parent.
+ */
+export const DOWNLOAD_BOTH_ENABLED = String(import.meta.env.VITE_DOWNLOAD_BOTH ?? "off").toLowerCase() === "on";

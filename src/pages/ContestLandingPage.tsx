@@ -11,7 +11,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
 import { useCoins } from "@/context/CoinContext";
 import { supabase } from "@/lib/supabaseClient";
-import { resolveHomeRoute } from "@/lib/homeRoute";
+import { effectiveRole, resolveHomeRoute } from "@/lib/homeRoute";
 import { serverNow } from "@/lib/serverClock";
 import { phaseAt, startsAt, type FeedContest } from "@/lib/contestLifecycle";
 import {
@@ -127,7 +127,7 @@ export default function ContestLandingPage() {
   const { access } = useAccess();
   const { balance } = useCoins();
   const uid = user?.id ?? null;
-  const isStudent = (role || "").toLowerCase().trim() === "student";
+  const isStudent = effectiveRole(access, role) === "student";
   const home = resolveHomeRoute(access, role);
   const name = (user?.user_metadata?.full_name || user?.user_metadata?.name || user?.email?.split("@")[0] || "").trim();
 

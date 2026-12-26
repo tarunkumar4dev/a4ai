@@ -33,6 +33,51 @@ export interface CopyReliability {
   second_check?: { checked: number; agreed: number; disagreed: number };
 }
 
+/** CBSE leniency rules (backend CHECKER_LENIENCY=cbse): the marks the rules changed, with the rule's number. For the
+ *  teacher only — the parent's copy and the student's view never read it. */
+export interface LeniencyAdjustment { point: string; from: number; to: number; rules: string[]; notes: string[] }
+type LeniencyLevel = "strict" | "standard" | "lenient";
+export interface LeniencyInfo {
+  policy: "cbse"; version: number; level: LeniencyLevel; adjustments: LeniencyAdjustment[];
+  /** what each setting gives for this same reading of the answer */
+  by_level?: Record<LeniencyLevel, number>;
+}
+
+export const LENIENCY_RULE_NAME: Record<string, string> = {
+  R1: "Method marks", R2: "Error carried forward", R3: "Slip counted once", R4: "Alternative method",
+  R5: "Units", R6: "Formula miswritten, applied right", R7: "Benefit of the doubt", R8: "Never above the maximum",
+  L1: "Partial credit at every step", L2: "Formula and working both count", L3: "Idea right, detail missing",
+  L4: "The reading that helps the student", L5: "Rounded up to 0.5",
+};
+
+/** "Marking rules applied" — one line per changed marking point: rule, verdict marks → rule marks, and why. */
+export function LeniencyRules({ info, plain }: { info?: LeniencyInfo; plain?: number }) {
+  if (!info) return null;
+  const adj = info.adjustments || [];
+  const b = info.by_level;
+  const levelsDiffer = !!b && !(b.strict === b.standard && b.standard === b.lenient);
+  if (adj.length === 0 && !levelsDiffer) return null;
+  return (
+    <div className="mt-1 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
+      <p className="font-semibold">
+        Marking rules applied ({info.level}){plain != null && <span className="font-normal"> · {plain} from the answer alone</span>}
+      </p>
+      {b && levelsDiffer && (
+        <p className="mt-0.5">Strict {b.strict} · Standard {b.standard} · Lenient {b.lenient}</p>
+      )}
+      <ul className="mt-0.5 space-y-0.5">
+        {adj.map((a, i) => (
+          <li key={i}>
+            <span className="font-semibold">{a.rules.map(r => `${r} ${LENIENCY_RULE_NAME[r] || ""}`.trim()).join(" + ")}</span>
+            {" "}· point {a.point}: {a.from} → {a.to}
+            {a.notes && a.notes.length > 0 && <span className="text-sky-800/80 dark:text-sky-300/80"> — {a.notes.join("; ")}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export interface SubpartGrade {
   sub_id: string;
   max_marks: number;
@@ -50,6 +95,8 @@ export interface SubpartGrade {
   deduction_reason_missing?: boolean;
   reliability?: Reliability;
   second_check?: SecondCheck;
+  leniency?: LeniencyInfo;
+  plain_marks?: number;
 }
 
 export interface GradedQuestion {
@@ -78,11 +125,19 @@ export interface GradedQuestion {
   /** Set when the teacher changed this question's marks (marks_awarded stays the AI's). */
   teacher_marks?: number | null;
   teacher_note?: string | null;
+  /** CHECKER_TEACHER_EDIT (the edit-marks route): the AI's mark as it was before the teacher's FIRST edit,
+   *  and the teacher's own reason. The older per-question route writes teacher_note and no original_ai_marks,
+   *  so both pairs can appear on one copy. */
+  original_ai_marks?: number | null;
+  teacher_edit_reason?: string | null;
+  teacher_edited_at?: string | null;
   /** Red-pen overlay: which page image (0-based) and where on it (0=top, 1000=bottom). */
   page_index?: number | null;
   y_start?: number | null;
   reliability?: Reliability;
   second_check?: SecondCheck;
+  leniency?: LeniencyInfo;
+  plain_marks?: number;
 }
 
 // "Trust" labels, not reliability — a teacher reads them as "which of my own marks I should glance at
@@ -232,8 +287,13 @@ export function feedbackFromAi(r: AiResult): string {
 }
 
 /** onOverride: when given, each question gets a ✎ to change its marks (Check Copies only). */
-export function AiQuestionList({ questions, onOverride, onGiveToClass, givenToClass }: {
+export function AiQuestionList({ questions, onOverride, onGiveToClass, givenToClass, halfStep, showCheckedMarks }: {
   questions: GradedQuestion[]; onOverride?: OverrideFn;
+  /** Only accept marks in steps of 0.5, the way the edit-marks endpoint does. Off by default so the older
+   *  assignment flow (ReviewDrawer), whose endpoint has no such rule, keeps taking any number. */
+  halfStep?: boolean;
+  /** Show what the AI gave beside the teacher's box, so the teacher can see what they are changing. */
+  showCheckedMarks?: boolean;
   /** Give this question to the whole class (migration 56). Teacher-only; absent when the flag is off. */
   onGiveToClass?: (qNo: string, given: boolean) => void;
   /** Questions already given to the class, so the row shows it and offers to take it back. */
@@ -243,7 +303,7 @@ export function AiQuestionList({ questions, onOverride, onGiveToClass, givenToCl
     <div className="divide-y divide-gray-100 dark:divide-gray-800">
       {questions.map((q, i) => (
         <QuestionRow key={i} q={q} onOverride={onOverride} onGiveToClass={onGiveToClass}
-          given={!!givenToClass?.has(q.q_no)} />
+          given={!!givenToClass?.has(q.q_no)} halfStep={halfStep} showCheckedMarks={showCheckedMarks} />
       ))}
     </div>
   );
@@ -253,9 +313,10 @@ export function AiQuestionList({ questions, onOverride, onGiveToClass, givenToCl
 // QUESTION ROW
 // ═══════════════════════════════════════════════════════════════════════
 
-export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
+export function QuestionRow({ q, onOverride, onGiveToClass, given = false, halfStep, showCheckedMarks }: {
   q: GradedQuestion; onOverride?: OverrideFn;
   onGiveToClass?: (qNo: string, given: boolean) => void; given?: boolean;
+  halfStep?: boolean; showCheckedMarks?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -271,7 +332,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
   const startEdit = (e: React.MouseEvent) => {
     e.stopPropagation();
     setDraft(String(got));
-    setNote(q.teacher_note || "");
+    setNote(q.teacher_note || q.teacher_edit_reason || "");
     setEditError(null);
     setEditing(true);
   };
@@ -279,6 +340,9 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
   const save = async () => {
     const m = parseFloat(draft);
     if (Number.isNaN(m) || m < 0 || m > q.max_marks) return setEditError(`Enter 0 to ${q.max_marks}.`);
+    // Caught here so the teacher sees it next to the box instead of as a 400 from the server.
+    if (halfStep && Math.abs(m * 2 - Math.round(m * 2)) > 1e-9)
+      return setEditError("Use half marks only, like 1, 1.5 or 2.");
     setSaving(true);
     setEditError(null);
     try {
@@ -316,7 +380,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
         </span>
         {overridden && (
           <span className="text-[10px] font-bold text-blue-700 bg-blue-50 dark:bg-blue-900/40 dark:text-blue-300 rounded px-1.5 py-0.5 shrink-0"
-            title={q.teacher_note || "Changed by teacher"}>edited · was {q.marks_awarded}</span>
+            title={q.teacher_note || q.teacher_edit_reason || "Changed by teacher"}>edited · was {q.original_ai_marks ?? q.marks_awarded}</span>
         )}
         {given && (
           // Teacher-side only. The student's report carries no trace that this question was given.
@@ -358,6 +422,9 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
             onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === "Enter" && save()}
             className="min-h-[40px] w-20 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1.5 text-base font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-gray-400 sm:text-sm" />
           <span className="text-xs text-gray-500">/ {q.max_marks}</span>
+          {showCheckedMarks && (
+            <span className="text-xs text-gray-500 tabular-nums" title="What the checking gave">was {q.original_ai_marks ?? q.marks_awarded}</span>
+          )}
           <input value={note} onChange={e => setNote(e.target.value)} maxLength={500} placeholder="Note (optional)"
             className="min-h-[40px] flex-1 min-w-[140px] rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2.5 py-1.5 text-base focus:outline-none focus:ring-2 focus:ring-gray-400 sm:text-xs" />
           <button onClick={save} disabled={saving} className="ck-btn ck-btn-primary min-h-[40px] px-3.5 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-bold disabled:opacity-50">
@@ -370,14 +437,17 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
 
       {expanded && (
         <div className="px-3 pb-4 space-y-3 sm:px-6">
-          {overridden && q.teacher_note && (
-            <p className="text-xs text-blue-700 dark:text-blue-300 sm:ml-10">Teacher's note: {q.teacher_note}</p>
+          {overridden && (q.teacher_note || q.teacher_edit_reason) && (
+            <p className="text-xs text-blue-700 dark:text-blue-300 sm:ml-10">Teacher's note: {q.teacher_note || q.teacher_edit_reason}</p>
           )}
           {q.needs_review && q.review_reasons && q.review_reasons.length > 0 && (
             <p className="text-xs text-orange-600 dark:text-orange-300 sm:ml-10">Review: <MathText text={q.review_reasons.join(" · ")} /></p>
           )}
           {!q.has_subparts && !isNotAttempted && (
             <div className="sm:ml-10"><ReliabilityDetail r={q.reliability} sc={q.second_check} maxMarks={q.max_marks} /></div>
+          )}
+          {!q.has_subparts && !isNotAttempted && (
+            <div className="sm:ml-10"><LeniencyRules info={q.leniency} plain={q.plain_marks} /></div>
           )}
           {/* Sub-parts */}
           {q.has_subparts && q.subpart_grades.length > 0 && (
@@ -405,6 +475,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
                     {!uncounted && sp.second_check && !sp.second_check.agree && (
                       <div className="mt-1"><ReliabilityDetail sc={sp.second_check} maxMarks={sp.max_marks} /></div>
                     )}
+                    {!uncounted && <LeniencyRules info={sp.leniency} plain={sp.plain_marks} />}
                     {!uncounted && sp.points && sp.points.length > 0
                       ? <PointList points={sp.points} />
                       : !uncounted && sp.key_concepts_missed.length > 0 && (

@@ -249,4 +249,17 @@ export const en: Dict = {
   "shortcut.fill": "Fill suggestion without sending",
   "shortcut.newline": "New line",
   "shortcut.close": "Close suggestions / panel",
+
+  "blueprint.confirm": "Yes, make the paper",
+  "blueprint.making": "Making the paper",
+  "blueprint.chapter": "Ch {n} · {name}",
+  "blueprint.questions": { one: "{n} question", other: "{n} questions" },
+  "blueprint.marks": "{n} marks",
+  "blueprint.difficulty.easy": "Easy",
+  "blueprint.difficulty.medium": "Medium",
+  "blueprint.difficulty.hard": "Hard",
+  "blueprint.difficulty.mixed": "Mixed",
+  "ui.highlightGenerate": "Press 'Yes, make the paper' above.",
+  "paper.editAndDownload": "Edit and download",
+  "paper.liveEditHint": "The paper opens for editing: change questions there and download it.",
 };

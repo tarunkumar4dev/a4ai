@@ -5,11 +5,15 @@
 import type { components, operations } from "./api.gen";
 
 export type Schemas = components["schemas"];
-export const AGENT_CONTRACT_VERSION = "1.4";
+export const AGENT_CONTRACT_VERSION = "1.6";
 
 // ---- SSE events (contract) --------------------------------------------------------------------------
 /** Every event the backend can stream / store (MessageItem.events — the contract's own union). */
-export type ContractEvent = NonNullable<Schemas["MessageItem"]["events"]>[number];
+type RawContractEvent = NonNullable<Schemas["MessageItem"]["events"]>[number];
+// openapi-typescript marks fields with a server default as required; Blueprint.needs_confirmation (1.6, default false) is
+// absent on the wire from a 1.5 backend, so it is optional here (the parser fills false).
+export type ContractEvent = Exclude<RawContractEvent, { type: "blueprint" }>
+  | (Omit<Extract<RawContractEvent, { type: "blueprint" }>, "needs_confirmation"> & { needs_confirmation?: boolean });
 
 export type SessionEvent = Schemas["SessionStarted"];
 export type TextDelta = Schemas["TextDelta"];
@@ -20,7 +24,7 @@ export type ChartSeries = Schemas["ChartSeries"];
 export type Table = Schemas["Table"];
 export type Clarify = Schemas["Clarify"];
 export type ClarifyChip = Schemas["ClarifyChip"];
-export type Blueprint = Schemas["Blueprint"];
+export type Blueprint = Extract<ContractEvent, { type: "blueprint" }>;
 export type BlueprintSection = Schemas["BlueprintSection"];
 export type PaperPreview = Schemas["PaperPreview"];
 export type PreviewQuestion = Schemas["PreviewQuestion"];
@@ -67,6 +71,8 @@ export type CancelResponse = Schemas["CancelResponse"];
 export type ChatRequest = Omit<Schemas["ChatRequest"], "cancel_current" | "language"> & { cancel_current?: boolean; language?: Schemas["ChatRequest"]["language"] };
 /** 1.5: POST /agent/voice/chat — a chat message plus how the answer is spoken (tts "stream" = `audio` events). */
 export type VoiceChatOpts = Partial<Pick<Schemas["VoiceChatRequest"], "tts" | "speaker" | "pace">>;
+/** 1.6: a Confirm turn on a blueprint that `needs_confirmation`: `confirm_draft_id` (+ the teacher's `blueprint_edits`, max 6) replaces `message`. */
+export interface ConfirmDraft { session_id: string; confirm_draft_id: string; blueprint_edits?: BlueprintSection[] }
 export type SpeechAudioEvent = Extract<AgentEvent, { type: "audio" }>;
 export type ApproveRequest = Schemas["ApproveRequest"];
 export type SessionsQuery = NonNullable<operations["list_sessions_agent_sessions_get"]["parameters"]["query"]>;

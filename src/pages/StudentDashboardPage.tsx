@@ -34,6 +34,8 @@ import StaticSarthi from "@/components/chat/StaticSarthi";
 import { cn } from "@/lib/utils";
 import { loadMyTestMarks } from "@/lib/classTests";
 import { LatestTestMarks } from "@/components/student/TestMarksView";
+import { STUDENT_QUOTES } from "@/lib/dailyQuotes";
+import { useDailyQuote } from "@/hooks/useDailyQuote";
 
 const T = {
   en: {
@@ -77,6 +79,7 @@ export default function StudentDashboardPage() {
   const { uid, firstName, name, email } = useStudentShell();
   const [lang, setLang] = useState<Lang>("en");
   const t = T[lang];
+  const studentQuote = useDailyQuote(STUDENT_QUOTES);
   const { balance, earned, coinSummary, transactions } = useCoins();
   const profile = useStudentProfile(uid);
   const store = usePracticeProgress(uid);
@@ -269,6 +272,10 @@ export default function StudentDashboardPage() {
           {greeting(t)}{displayName ? `, ${displayName}` : ""}!
         </h1>
         <p className="mt-1 text-[14px] text-[#FBE3E5]">{t.ready}{profile.data?.school_name ? ` · ${profile.data.school_name}` : ""}</p>
+        {/* today's line for students (only the student list, src/lib/dailyQuotes.ts); changes at midnight IST */}
+        <p lang="en" className="mt-3 max-w-xl border-l-2 border-white/50 pl-2.5 text-[13px] leading-snug text-[#FBE3E5]" data-testid="student-quote">
+          <span className="sr-only">Today's thought: </span>{studentQuote}
+        </p>
       </HeroBanner>
 
       <section aria-labelledby="overview-title" className="mt-7">

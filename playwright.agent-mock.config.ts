@@ -12,7 +12,7 @@ const serve = `npx vite preview --mode e2e --outDir dist-e2e-agent --port ${PORT
 
 export default defineConfig({
   testDir: "tests/e2e",
-  testMatch: /agent-v2\.spec\.ts$/,
+  testMatch: /agent-(v2|voice-paper)\.spec\.ts$/,
   timeout: 120_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

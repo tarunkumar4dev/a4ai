@@ -897,6 +897,20 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   (10 papers = ₹20 vs Starter ₹199) — owner to decide. 30 free agent questions are counted per month. JSX with an explicit
   type argument (`<X<T> …>`) breaks the dev server (lovable-tagger) though the build passes.
 
+- [x] Dashboard redesign P0–P2 + Part 2 checkpoint + B1/B2 (24–25 Dec, branch feat/dashboard-redesign, pushed 25 Dec
+  for review, not merged; frontend only, no migration).
+  Audit + scores + rollout plan + decisions: `docs/design-audit/README.md` (screenshots before/ after/ compare/,
+  rerun `CAPTURE_SET=after npx playwright test -c playwright.capture.config.ts`). Tokens `src/styles/tokens.css`
+  (landing values, rem; dark only under `.dashboard-root.dark`) wired into Tailwind (ink / canvas / surface / line /
+  cta / coral / status, text-ds-*, rounded-ds-*, shadow-ds-*); `cn()` taught the ds-* classes. Components
+  `src/components/ui/ds/` (AppShell/Sidebar/TopBar, Button, Card, StatTile, ActionTile, DataTable, Tabs, Modal,
+  Menu, Field, Badge, EmptyState, Skeleton) next to shadcn. Part 2: shadcn HSL theme = the tokens (no purple), accent palettes
+  (coral + 9, colour picker saved per user on the device), floating mic restyled, Home greeting + daily quote. Docs
+  `docs/design-system.md`. Landing moved onto tokens (pixel diff 0). Pilot: teacher shell + Home
+  (`src/components/teacher/home/TeacherHome.tsx`); other teacher tabs keep their old content inside the new shell.
+- Known after the redesign pilot: e2e on Node 24 needs `NODE_OPTIONS=--experimental-transform-types` (parameter
+  properties in two specs; `--no-experimental-strip-types` hangs). The e2e run rewrites committed screenshots
+  (classes-shots, ui-audit-shots) — `git checkout` them after. New Tailwind token colours take no opacity modifier.
 - [x] Build plan Phase 1 — metering (24 Dec, branch bugs in both repos, uncommitted; phases: `docs/BUILD_PHASES.md`).
   `70_entitlements_metering.sql` (+ rollback, NOT applied; 32 is superseded, never run it): entitlement_features +
   entitlements (plan → feature → monthly limit; -1 unlimited, 0 locked, NULL / no row = counted, not limited),
@@ -916,6 +930,26 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - Known after Phase 1: teachers of a paying institute resolve to Free (plans are per user) → don't limit copies / modules
   before institute-pooled plans (Phase 2). Agent messages + PYQ are registered, not counted. Video quizzes don't write
   ai_events. The live DB was not checked (CLI not logged in). Free = 1 paper on the pricing page.
+
+- [x] Teacher list + new login (26 Dec, branch test/WA, uncommitted; backend worktree /home/Nitin/RAG-teacher-gate, branch
+  feat/teacher-access-gate, uncommitted). /login = Teacher / Student cards; /login?as=teacher|student = the form (student form unchanged).
+  Teachers and institute owners can only sign in, and only with an email / WhatsApp number in `teacher_access_list`. /signup = students only;
+  /select-role page deleted. `72_teacher_access_list.sql` (+ rollback, NOT applied): a list row is claimed by the first account that
+  PROVES the address (Google with that email, WhatsApp OTP, emailed link) — live has email auto-confirm ON, so an email on an account
+  proves nothing. get_my_access() has a last column `staff_access` (teacher | institute | none | verify | other_login; column missing = 72 not
+  applied = old behaviour). create_institute / join_institute_by_code / profiles.role check the list too. First fill = owners, active
+  members, paying users. account_type 'institute' = may create an institute.
+  One role rule = `effectiveRole` / `resolveHomeRoute` (src/lib/homeRoute.ts); every sign-in ends in `components/auth/FinishLogin.tsx`.
+  Backend `require_teacher` (app/core/auth.py) on test generator, modules, checker, contest / quiz creation: 403 when not on the list, a pass is
+  cached 60 s. New teacher tool = Depends(require_teacher). Tests: `supabase/tests/72_teacher_access_list_test.py`,
+  `tests/e2e/login.spec.ts` (17), backend `tests/unit/test_teacher_gate.py`.
+- [ ] Run 72: PREVIEW query at its top (who would lose access) → add the a4ai team + teachers to keep → 72 + VERIFY +
+  `notify pgrst, 'reload schema';` → deploy backend + frontend (any order) → test Google, WhatsApp and email link with real accounts.
+- Known after the teacher list:
+  - A teacher joining by institute code must be on the list first (no admin UI for the list yet, SQL only).
+  - NCERT question-bank endpoints stay public (student practice uses them); the JS bundle is downloadable by anyone.
+  - handle_new_user still links a student row to any new account with the same email while email auto-confirm is ON.
+  - Creating a contest without a login is now 401 (it used to make an ownerless contest).
 
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.

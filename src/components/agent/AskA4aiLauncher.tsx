@@ -109,7 +109,7 @@ export default function AskA4aiLauncher() {
       />
       <button ref={btn} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} data-testid="ask-a4ai"
         title={`Ask a4ai (${OPEN_SHORTCUT})`}
-        className="fixed bottom-20 right-4 z-[105] hidden sm:inline-flex h-11 items-center gap-2 rounded-full bg-primary px-4 font-halenoir text-sm font-semibold text-primary-foreground shadow-lg hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:bottom-24 sm:right-6">
+        className="fixed bottom-20 right-4 z-[45] hidden sm:inline-flex h-11 items-center gap-2 rounded-full bg-primary px-4 font-halenoir text-sm font-semibold text-primary-foreground shadow-lg hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:bottom-24 sm:right-6">
         <Sparkles aria-hidden="true" className="h-4 w-4" /> Ask a4ai
       </button>
       <AgentSheetFrame open={open} onOpenChange={setOpen} side="right" title={L.title} description={L.desc}

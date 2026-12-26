@@ -1,4 +1,4 @@
-// Runtime parsers for the a4ai Agent contract 1.3. TYPES come from ./types.ts (generated, ./api.gen.ts) and are
+// Runtime parsers for the a4ai Agent contract (1.6). TYPES come from ./types.ts (generated, ./api.gen.ts) and are
 // re-exported here so older imports keep working. Every parser is tolerant: bad rows are dropped, unknown event
 // types return null, missing optional lists become []. Outputs are the generated wire types themselves.
 import type {
@@ -52,8 +52,16 @@ export function parseAgentEvent(raw: unknown): AgentEvent | null {
       e.chips = arr<unknown>(e.chips).filter(isObj).filter((c) => typeof c.label === "string" && typeof c.value === "string")
         .slice(0, 5).map((c) => ({ label: c.label, value: c.value, hint: str(c.hint) }));
       break;
-    case "blueprint": e.sections = arr(e.sections); e.chapters = arr(e.chapters); break;
-    case "paper_preview": e.questions = arr(e.questions); break;
+    case "blueprint":
+      e.sections = arr(e.sections); e.chapters = arr(e.chapters);
+      // 1.6 fields: a 1.5 backend sends none of them → needs_confirmation false (generate straight away, as before)
+      e.needs_confirmation = e.needs_confirmation === true;
+      if ("draft_id" in e) e.draft_id = str(e.draft_id);
+      if ("question_count" in e) e.question_count = numOrNull(e.question_count);
+      if ("difficulty" in e) e.difficulty = str(e.difficulty);
+      if ("chapter_number" in e) e.chapter_number = numOrNull(e.chapter_number);
+      break;
+    case "paper_preview": e.questions = arr(e.questions); if ("test_id" in e) e.test_id = str(e.test_id); break;
     case "verification_summary": e.manual_review = arr(e.manual_review); e.duplicates = arr(e.duplicates); if (typeof e.rounds !== "number") e.rounds = 0; break;
     case "pending_approval":
       if (typeof e.approval_id !== "string") return null;
@@ -87,7 +95,7 @@ export function parseAgentEvent(raw: unknown): AgentEvent | null {
       e.ttfa_ms = numOrNull(e.ttfa_ms) ?? undefined;
       break;
     case "ui_action":
-      if (e.action !== "navigate" && e.action !== "highlight_confirm") return null;
+      if (e.action !== "navigate" && e.action !== "highlight_confirm" && e.action !== "highlight_generate") return null;
       // the key is only ever looked up in the registry copy; anything else is dropped there
       if (e.action === "navigate" && (typeof e.route_key !== "string" || !/^[a-z0-9_.]{1,64}$/.test(e.route_key))) return null;
       e.route_key = typeof e.route_key === "string" ? e.route_key : null;

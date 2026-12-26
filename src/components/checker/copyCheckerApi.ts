@@ -166,6 +166,13 @@ export interface CheckSheet {
    *  originally gave so they can be restored exactly. Teacher-side only — the student's report shows no
    *  trace. Missing on rows written before 56. */
   leniency_audit?: { sub_id: string; original_marks: number; adjusted_marks: number; undone_at?: string }[] | null;
+  /** Migration 70: a parent link that still worked was taken back because the copy changed after it was shared
+   *  (marks, grace, name, roll no, a re-check). Cleared by the server when a new link is made. Missing before 70. */
+  parent_link_revoked_at?: string | null;
+  parent_link_revoked_reason?: "marks" | "student" | null;
+  /** CHECKER_TEACHER_EDIT: a teacher has set at least one question's marks by hand. Missing until that
+   *  column's migration is run - the edit itself still lands, so never rely on it being there. */
+  teacher_edited?: boolean | null;
   advice: Record<string, unknown> | null; advice_status: AdviceStatus;
 }
 
@@ -224,6 +231,26 @@ const get = (path: string) => checkerFetch(`${API}${path}`, "GET");
  *  Set VITE_AMBIGUITY_LENIENCY=true (Vercel env, then redeploy) once the migration is in. */
 export const LENIENCY_ENABLED =
   String(import.meta.env.VITE_AMBIGUITY_LENIENCY ?? "false").toLowerCase() === "true";
+
+/** Mirrors CHECKER_TEACHER_EDIT on the server, which 404s PATCH /sheets/{id}/edit-marks when its own flag is
+ *  off; this one keeps the pencil from appearing meanwhile. Set VITE_TEACHER_EDIT=true (Vercel env, then
+ *  redeploy) once the server flag is on. Editing marks does NOT clear review_blocked: the teacher still has to
+ *  press Approve afterwards (only approve_checked_copy may clear it). */
+export const TEACHER_EDIT_ENABLED =
+  String(import.meta.env.VITE_TEACHER_EDIT ?? "false").toLowerCase() === "true";
+
+/** What the server sends back for one edited question (teacher_edit.apply_edit + _edit_marks). */
+export type MarkEdit = {
+  question_label: string; original_ai_marks: number; teacher_marks: number;
+  max_marks: number; new_total: number; teacher_edited: boolean;
+};
+
+/** One question's marks, set by the teacher. `reason` is optional and kept with the question.
+ *  The server validates: the question must exist (404), marks >= 0, <= that question's max, and in steps
+ *  of 0.5 (400 with a sentence to show). */
+export const editQuestionMarks = (sheetId: string, questionLabel: string, teacherMarks: number, reason?: string) =>
+  checkerFetch(`${API}/sheets/${sheetId}/edit-marks`, "PATCH",
+    { question_label: questionLabel, teacher_marks: teacherMarks, reason: reason?.trim() || null }) as Promise<MarkEdit>;
 
 export type LeniencyPlan = {
   sub_id: string; copies: number; approved: number; links_dropped: number;
@@ -362,17 +389,22 @@ export async function sessionJobs(sessionId: string): Promise<CheckJob[] | null>
 
 /** Grace marks on top of the AI's (the AI's own marks are not edited). The server (migration 47) keeps
  *  final_marks = AI marks + grace and refuses a total above the maximum. */
-export async function setGraceMarks(sheetId: string, grace: number): Promise<Pick<CheckSheet, "status" | "final_marks" | "grace_marks">> {
+type GraceSaved = Pick<CheckSheet, "status" | "final_marks" | "grace_marks" | "parent_link_revoked_at" | "parent_link_revoked_reason">;
+export async function setGraceMarks(sheetId: string, grace: number): Promise<GraceSaved> {
+  // "*", not a column list: the parent-link columns (migration 70) are read when they exist, and naming them
+  // before 70 is applied would fail the save
   const { data, error } = await supabase.from("check_sheets")
     .update({ grace_marks: grace, updated_at: new Date().toISOString() }).eq("id", sheetId)
-    .select("status, final_marks, grace_marks").single();
+    .select("*").single();
   if (error) {
     if (/grace_marks/.test(error.message || "") && /column|schema cache/i.test(error.message || "")) {
       throw new Error("Grace marks can't be saved yet — the server update for them is not live. Try again later.");
     }
     throw new Error(humanError(error));
   }
-  return data as Pick<CheckSheet, "status" | "final_marks" | "grace_marks">;
+  const row = data as CheckSheet;
+  return { status: row.status, final_marks: row.final_marks, grace_marks: row.grace_marks,
+    parent_link_revoked_at: row.parent_link_revoked_at, parent_link_revoked_reason: row.parent_link_revoked_reason };
 }
 
 /** Approve a copy the check held back (migration 55). The marks are not changed — the teacher is saying
