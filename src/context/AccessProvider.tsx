@@ -10,6 +10,9 @@ export interface AccessData {
   hod_department_ids: string[];
   proctor_section_ids: string[];
   teaching_batch_ids: string[];
+  /** 72: 'teacher' | 'institute' = on the a4ai team's teacher list; 'none' | 'verify' | 'other_login' = not (treated as
+   *  a student, see teacherRefusal). Missing until 72 is applied. */
+  staff_access?: string;
 }
 
 interface AccessState {

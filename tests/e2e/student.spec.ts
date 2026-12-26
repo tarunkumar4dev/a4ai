@@ -976,6 +976,7 @@ test.describe("student account routing", () => {
     // a person's browser: the login form asks automated browsers (navigator.webdriver) for a human check
     await page.addInitScript(() => Object.defineProperty(navigator, "webdriver", { get: () => false }));
     await page.goto("/login");
+    await page.getByRole("button", { name: /Student account/ }).click();
     await page.getByLabel(/^Email/).first().fill("asha@example.com");
     await page.getByLabel(/^Password/).first().fill("secret-pass-1");
     await page.waitForTimeout(2500); // the login form's bot check flags instant submits
@@ -992,7 +993,7 @@ test.describe("student account routing", () => {
     await page.goto("/student");
     await expect(page.getByText(/school, college or institute/)).toBeVisible();
     await page.getByRole("link", { name: "Create a student account" }).click();
-    await expect(page).toHaveURL(/\/signup$/);
+    await expect(page).toHaveURL(/\/signup\?role=student$/);
     await page.goto("/login");
     await page.getByRole("link", { name: "Open the student portal" }).click();
     await expect(page).toHaveURL(/\/student$/);

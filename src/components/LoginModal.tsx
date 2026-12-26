@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { X, Phone, Download, Share2, Save } from "lucide-react";
 import { normalizeIndianPhone, INVALID_PHONE_MESSAGE, OTP_SENT_MESSAGE, friendlyOtpError, rememberRedirectAfterLogin } from "@/lib/authHelpers";
 import OtpHelp from "@/components/auth/OtpHelp";
+import { rememberLoginAs } from "@/lib/teacherLogin";
 
 // Shared normaliser (same as Login/Signup pages); handleSendOTP validates first
 const formatPhoneForIndia = (phone: string): string => normalizeIndianPhone(phone) || phone.trim();
@@ -96,10 +97,6 @@ export default function LoginModal({ isOpen, onClose, action = "download", onLog
       });
       if (verifyError) throw verifyError;
       if (data.user) {
-        // Default role only for a brand-new account — never overwrite an existing user's role
-        if (!data.user.user_metadata?.role) {
-          await supabase.auth.updateUser({ data: { role: "teacher" } });
-        }
         setSuccess("Login successful!");
         setTimeout(() => {
           onLoginSuccess?.();
@@ -123,6 +120,7 @@ export default function LoginModal({ isOpen, onClose, action = "download", onLog
       } else {
         localStorage.removeItem("a4ai_redirect_after_login");
       }
+      rememberLoginAs("teacher"); // this modal only opens on teacher tools
 
       const { error: googleError } = await supabase.auth.signInWithOAuth({
         provider: "google",
@@ -226,7 +224,7 @@ export default function LoginModal({ isOpen, onClose, action = "download", onLog
           {/* Email — opens the full sign-in page; the current page is remembered and restored after login */}
           <button
             type="button"
-            onClick={() => { rememberRedirectAfterLogin(); onClose(); window.location.assign("/login"); }}
+            onClick={() => { rememberRedirectAfterLogin(); onClose(); window.location.assign("/login?as=teacher"); }}
             className="w-full py-4 border-2 border-slate-200 text-slate-700 font-bold rounded-2xl hover:border-indigo-400 hover:text-indigo-700 transition-all active:scale-[0.98]"
           >
             Sign in with email
