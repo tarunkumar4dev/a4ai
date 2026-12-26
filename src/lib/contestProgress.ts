@@ -135,6 +135,17 @@ export function createAwayTracker(onEpisode: (type: WarningType) => void, now: (
       away = true;
       onEpisode("window_blur");
     },
+    /**
+     * Left full screen (contest mode). Counts like a tab switch: one warning per away episode. Returns false when an
+     * episode is already running (e.g. Chrome leaves full screen when the tab is switched): the caller still reports
+     * the event, but no second warning is added for the same action.
+     */
+    fullscreenExit(): boolean {
+      if (away) return false;
+      away = true;
+      onEpisode("fullscreen_exit");
+      return true;
+    },
     back() { away = false; },
     get away() { return away; },
   };

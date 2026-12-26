@@ -185,6 +185,49 @@ async function submitNow(page: Page) {
   await page.getByRole("dialog").getByRole("button", { name: "Submit" }).click();
 }
 
+// ── a stand-in for the Fullscreen API (deterministic; one test below uses the real one) ──
+// modes: ok | refuse (every request is rejected) | refuse-reentry (the first request works, later ones are rejected) |
+// unsupported (no API at all, like iPhone Safari). Records, for every request, whether it ran while the tap's click event
+// was being dispatched (the user gesture) and whether the browser saw an active user activation.
+type FsMode = "ok" | "refuse" | "refuse-reentry" | "unsupported";
+type FsCall = { inClick: boolean; active: boolean };
+async function stubFullscreen(page: Page, mode: FsMode = "ok") {
+  await page.addInitScript((m) => {
+    const w = window as any;
+    w.__fs = { calls: [] as { inClick: boolean; active: boolean }[], exits: 0, mode: m };
+    let inClick = false;
+    window.addEventListener("click", () => { inClick = true; }, true);    // first on the way down ...
+    window.addEventListener("click", () => { inClick = false; });         // ... last on the way up (after the page's handlers)
+    let fsEl: Element | null = null;
+    const fire = () => document.dispatchEvent(new Event("fullscreenchange"));
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => fsEl });
+    Object.defineProperty(document, "fullscreenEnabled", { configurable: true, get: () => m !== "unsupported" });
+    if (m === "unsupported") {
+      delete (Element.prototype as any).requestFullscreen;
+    } else {
+      Element.prototype.requestFullscreen = function (this: Element) {
+        w.__fs.calls.push({ inClick, active: (navigator as any).userActivation?.isActive === true });
+        if (m === "refuse" || (m === "refuse-reentry" && w.__fs.calls.length > 1)) return Promise.reject(new TypeError("Permissions check failed"));
+        fsEl = this;
+        return new Promise<void>((res) => setTimeout(() => { fire(); res(); }, 0));
+      };
+    }
+    document.exitFullscreen = function () {
+      w.__fs.exits++;
+      fsEl = null;
+      return new Promise<void>((res) => setTimeout(() => { fire(); res(); }, 0));
+    };
+    w.__fsEscape = () => { fsEl = null; fire(); };      // the student presses Esc
+    w.__fsLoseSilently = () => { fsEl = null; };        // full screen gone, but the browser sent no event
+  }, mode);
+}
+const fsInfo = (page: Page) => page.evaluate(() => (window as any).__fs as { calls: FsCall[]; exits: number });
+const fsEscape = (page: Page) => page.evaluate(() => (window as any).__fsEscape());
+const hideTab = (page: Page) => page.evaluate(() => {
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+  document.dispatchEvent(new Event("visibilitychange"));
+});
+
 test.describe("contest mode", () => {
   test("shows this student's order; the answer goes back with its ORIGINAL label", async ({ page }) => {
     const be = new Backend();
@@ -236,6 +279,7 @@ test.describe("contest mode", () => {
     await expect(page.getByText(/Copy, paste, right-click and printing are blocked/)).toBeVisible();
     await expect(page.getByText(/face stays in view/)).toBeVisible();
     await expect(page.getByText(/Use one device only/)).toBeVisible();
+    await expect(page.getByText(/The test opens in full screen/)).toBeVisible();
     expect(be.bundles).toHaveLength(0);                 // waits 0-30 s first
     await page.clock.fastForward(31_000);
     await expect.poll(() => be.bundles.length).toBe(1);
@@ -389,6 +433,7 @@ test.describe("contest mode", () => {
     const origStart = be.start;
     be.start = (body, n) => { n_ = n - 1; return origStart(body, n); };
     page.on("dialog", (d) => d.accept());   // "Leave page?"
+    await stubFullscreen(page);
     await open(page, be);
     await startTest(page);
     expect(be.starts[0].body.session_token).toBeUndefined();   // first start: nothing stored yet
@@ -398,6 +443,8 @@ test.describe("contest mode", () => {
     await expect(page.getByTestId("timer")).toBeVisible();
     expect(be.starts).toHaveLength(2);
     expect(be.starts[1].body.session_token).toBe(TOKEN);
+    // the Continue tap went to full screen again (a reload leaves it): inside the tap
+    expect((await fsInfo(page)).calls).toEqual([{ inClick: true, active: true }]);
     await expect(page.getByTestId("session-replaced")).toHaveCount(0);
     await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 0/5");
     await expect(page.getByRole("button", { name: "I Understand, Continue Test" })).toHaveCount(0);
@@ -564,6 +611,196 @@ test.describe("contest mode", () => {
   });
 });
 
+test.describe("full screen (contest mode)", () => {
+  test("the Start tap enters full screen (inside the gesture) and the page stays there", async ({ page }) => {
+    const be = new Backend();
+    await stubFullscreen(page);
+    await open(page, be);
+    await startTest(page);
+    const fs = await fsInfo(page);
+    expect(fs.calls).toEqual([{ inClick: true, active: true }]);   // once, synchronously in the click, with a user activation
+    expect(await page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
+    await expect(page.getByTestId("fullscreen-overlay")).toHaveCount(0);
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 0/5");
+    expect(fs.exits).toBe(0);
+  });
+
+  test("leaving full screen: blocking overlay, fullscreen_exit reported, counted like a tab switch; returning hides it", async ({ page }) => {
+    const be = new Backend();
+    await stubFullscreen(page);
+    await open(page, be);
+    await startTest(page);
+
+    await fsEscape(page);                                     // Esc
+    const overlay = page.getByTestId("fullscreen-overlay");
+    await expect(overlay).toBeVisible();
+    await expect(overlay.getByRole("heading", { name: "Return to full screen to continue" })).toBeVisible();
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 1/5");
+    // an alert type: goes out at once, with the token, and the strict mock accepts the body
+    await expect.poll(() => be.eventList.filter((e) => e.type === "fullscreen_exit").length, { timeout: 8000 }).toBe(1);
+    expect(be.eventCalls[0].body.session_token).toBe(TOKEN);
+    expect(be.rejected).toEqual([]);
+    // the page is blocked: keyboard shortcuts do nothing behind the overlay
+    await page.keyboard.press("1");
+    await expect(page.getByRole("radio").nth(0)).toHaveAttribute("aria-checked", "false");
+
+    await overlay.getByRole("button", { name: "Return to full screen" }).click();
+    expect((await fsInfo(page)).calls).toHaveLength(2);       // the button asks again, from its own click
+    expect((await fsInfo(page)).calls[1]).toEqual({ inClick: true, active: true });
+    await expect(overlay).toHaveCount(0);
+    // the same warning screen as for a tab switch is underneath
+    await expect(page.getByText("Warning 1/5")).toBeVisible();
+    await expect(page.getByText(/You left full screen/)).toBeVisible();
+    await page.getByRole("button", { name: "I Understand, Continue Test" }).click();
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 1/5");
+    expect(be.eventList.filter((e) => e.type === "fullscreen_exit")).toHaveLength(1);   // returning is not an event
+
+    // a second exit is a second warning
+    await fsEscape(page);
+    await expect(overlay).toBeVisible();
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 2/5");
+    await expect.poll(() => be.eventList.filter((e) => e.type === "fullscreen_exit").length, { timeout: 8000 }).toBe(2);
+    // the test goes on after returning
+    await overlay.getByRole("button", { name: "Return to full screen" }).click();
+    await page.getByRole("button", { name: "I Understand, Continue Test" }).click();
+    await page.getByRole("radio").nth(1).click();
+    await expect(page.getByRole("radio").nth(1)).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("leaving the tab (Chrome leaves full screen with it) is ONE warning; the teacher gets both events", async ({ page }) => {
+    const be = new Backend();
+    await stubFullscreen(page);
+    await open(page, be);
+    await startTest(page);
+    await hideTab(page);                                      // tab_hidden: the warning
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 1/5");
+    await fsEscape(page);                                     // ... and full screen goes with it
+    await expect(page.getByTestId("fullscreen-overlay")).toBeVisible();
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 1/5");
+    await expect.poll(() => {
+      const types = new Set(be.eventList.map((e) => e.type));
+      return types.has("fullscreen_exit") && types.has("tab_hidden");
+    }, { timeout: 8000 }).toBe(true);
+    expect(be.rejected).toEqual([]);
+  });
+
+  test("an exit the browser sent no event for is caught on the next blur", async ({ page }) => {
+    const be = new Backend();
+    await stubFullscreen(page);
+    await open(page, be);
+    await startTest(page);
+    await page.evaluate(() => (window as any).__fsLoseSilently());
+    await expect(page.getByTestId("fullscreen-overlay")).toHaveCount(0);   // nothing has told the page yet
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(page.getByTestId("fullscreen-overlay")).toBeVisible();
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 1/5");
+    await expect.poll(() => be.eventList.some((e) => e.type === "fullscreen_exit"), { timeout: 8000 }).toBe(true);
+  });
+
+  test("submitting leaves full screen without a warning or an event", async ({ page }) => {
+    const be = new Backend();
+    await stubFullscreen(page);
+    await open(page, be);
+    await startTest(page);
+    await submitNow(page);
+    await expect.poll(() => be.submits.length).toBe(1);
+    await expect.poll(async () => (await fsInfo(page)).exits).toBe(1);
+    await expect(page.getByTestId("fullscreen-overlay")).toHaveCount(0);
+    await expect(page.getByText("Tab switches 0/5")).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(be.eventList.filter((e) => e.type === "fullscreen_exit")).toHaveLength(0);
+  });
+
+  test("another device takes over: the replaced screen leaves full screen", async ({ page }) => {
+    const be = new Backend();
+    be.events = { status: 409, body: { code: "SESSION_REPLACED", detail: "x" } };
+    await stubFullscreen(page);
+    await open(page, be);
+    await startTest(page);
+    await hideTab(page);                                      // an alert: the 409 comes back at once
+    await expect(page.getByText("This test is open on another device")).toBeVisible({ timeout: 10_000 });
+    await expect.poll(async () => (await fsInfo(page)).exits).toBe(1);
+    await expect(page.getByTestId("fullscreen-overlay")).toHaveCount(0);
+  });
+
+  test("start fails: the page does not stay in full screen", async ({ page }) => {
+    const be = new Backend();
+    be.start = () => ({ status: 401, body: { code: "LOGIN_REQUIRED", detail: "Login required" } });
+    await stubFullscreen(page);
+    await open(page, be);
+    await page.goto(`/contest/${CODE}`);
+    await page.getByRole("button", { name: "Start test" }).click();
+    await expect(page.getByText(/needs you to be logged in/)).toBeVisible();
+    expect((await fsInfo(page)).calls).toHaveLength(1);
+    await expect.poll(async () => (await fsInfo(page)).exits).toBe(1);
+    expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  });
+
+  test("the browser refuses full screen: the student is not blocked, nothing is reported", async ({ page }) => {
+    const be = new Backend();
+    await stubFullscreen(page, "refuse");
+    await open(page, be);
+    await startTest(page);
+    expect((await fsInfo(page)).calls).toHaveLength(1);       // it was asked for
+    await expect(page.getByTestId("fullscreen-overlay")).toHaveCount(0);
+    await fsEscape(page);                                     // nothing to leave
+    await page.getByRole("radio").nth(2).click();
+    await expect(page.getByRole("radio").nth(2)).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 0/5");
+    await page.waitForTimeout(6000);                          // longer than the 5 s event batch
+    expect(be.eventList.filter((e) => /fullscreen/.test(e.type))).toHaveLength(0);
+  });
+
+  test("no Fullscreen API at all (iPhone Safari): the test just works", async ({ page }) => {
+    const be = new Backend();
+    await stubFullscreen(page, "unsupported");
+    await open(page, be);
+    await startTest(page);
+    expect((await fsInfo(page)).calls).toHaveLength(0);
+    await expect(page.getByTestId("fullscreen-overlay")).toHaveCount(0);
+    await fsEscape(page);
+    await page.getByRole("radio").nth(0).click();
+    await expect(page.getByRole("radio").nth(0)).toHaveAttribute("aria-checked", "true");
+    await submitNow(page);
+    await expect.poll(() => be.submits.length).toBe(1);
+    expect((await fsInfo(page)).exits).toBe(0);
+  });
+
+  test("the way back is refused: the overlay goes away instead of locking the student in", async ({ page }) => {
+    const be = new Backend();
+    await stubFullscreen(page, "refuse-reentry");
+    await open(page, be);
+    await startTest(page);
+    await fsEscape(page);
+    const overlay = page.getByTestId("fullscreen-overlay");
+    await expect(overlay).toBeVisible();
+    await overlay.getByRole("button", { name: "Return to full screen" }).click();
+    await expect(overlay).toHaveCount(0);
+    expect((await fsInfo(page)).calls).toHaveLength(2);
+    await page.getByRole("button", { name: "I Understand, Continue Test" }).click();
+    await page.getByRole("radio").nth(1).click();
+    await expect(page.getByRole("radio").nth(1)).toHaveAttribute("aria-checked", "true");
+    await fsEscape(page);                                     // no longer watched
+    await expect(overlay).toHaveCount(0);
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 1/5");
+  });
+
+  test("the real Fullscreen API: Start enters, leaving shows the overlay (no stand-in)", async ({ page }) => {
+    const be = new Backend();
+    await open(page, be);
+    await startTest(page);
+    const entered = await page.evaluate(() => document.fullscreenElement === document.documentElement);
+    test.skip(!entered, "this browser build does not allow full screen here (it is then treated as unavailable)");
+    await page.evaluate(() => document.exitFullscreen());
+    await expect(page.getByTestId("fullscreen-overlay")).toBeVisible();
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 1/5");
+    await expect.poll(() => be.eventList.some((e) => e.type === "fullscreen_exit"), { timeout: 8000 }).toBe(true);
+    await page.getByTestId("fullscreen-overlay").getByRole("button", { name: "Return to full screen" }).click();
+    await expect(page.getByTestId("fullscreen-overlay")).toHaveCount(0);
+    expect(await page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
+  });
+});
+
 test.describe("ordinary contest (contest mode off): unchanged", () => {
   test("original order and letters, no session token, 2 s save, no proctor events, no bundle, no face code", async ({ page }) => {
     const be = new Backend();
@@ -572,13 +809,20 @@ test.describe("ordinary contest (contest mode off): unchanged", () => {
     be.start = () => ({ status: 200, body: oldStartBody() });
     const heavy: string[] = [];
     page.on("request", (r) => { if (/\/models\/face\/|faceWatch|faceDetector|blazeface|tfjs/.test(r.url())) heavy.push(r.url()); });
+    await stubFullscreen(page);
     await open(page, be);
     await page.goto(`/contest/${CODE}`);
     await expect(page.getByText(/This is a proctored contest/)).toHaveCount(0);
+    await expect(page.getByText(/full screen/i)).toHaveCount(0);
     await expect(page.getByText(/Stay on this page/)).toBeVisible();
     await page.getByRole("button", { name: "Start test" }).click();
     await expect(page.getByTestId("timer")).toBeVisible();
     expect(be.starts[0].body.bundle_version).toBeUndefined();
+    // no full screen at all: not asked for, not watched, nothing to leave
+    expect((await fsInfo(page)).calls).toHaveLength(0);
+    await fsEscape(page);
+    await expect(page.getByTestId("fullscreen-overlay")).toHaveCount(0);
+    await expect(page.getByTestId("tab-switches")).toHaveText("Tab switches: 0/5");
 
     await expect(page.getByText("Q. 1", { exact: true })).toBeVisible();
     await expect(page.getByText("First question about motion")).toBeVisible();
@@ -605,6 +849,8 @@ test.describe("ordinary contest (contest mode off): unchanged", () => {
     expect(be.eventCalls).toHaveLength(0);
     expect(be.bundles).toHaveLength(0);
     expect(heavy).toEqual([]);
+    expect((await fsInfo(page)).calls).toHaveLength(0);
+    expect((await fsInfo(page)).exits).toBe(0);
   });
 });
 

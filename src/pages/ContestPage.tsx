@@ -7,6 +7,7 @@ import { useParams } from "react-router-dom";
 import { Camera, CheckCircle2, Clock, FileText, Loader2, ShieldAlert } from "lucide-react";
 import { contestApi, ContestApiError, ContestData, ContestInfo, isSessionReplaced, notStartedTiming, startContest, startErrorMessage } from "@/lib/contestApi";
 import { prefetchBundle } from "@/lib/contestBundle";
+import { enterFullscreen, exitFullscreen, isFullscreen } from "@/lib/contestFullscreen";
 import ContestAttemptPage from "@/components/contest/ContestAttemptPage";
 import type { AttemptProgress } from "@/lib/contestProgress";
 import { CONTEST_FONT_STACK, CONTEST_NAVY, useContestFont } from "@/lib/contestFont";
@@ -57,7 +58,7 @@ export default function ContestPage() {
   /** contest mode / bundle version, also when /info answered "not started" (they may ride on that 403 body) */
   const [early, setEarly] = useState<{ contestMode: boolean; bundleVersion: string | null }>({ contestMode: false, bundleVersion: null });
   const [, setTick] = useState(0);
-  const [contestData, setContestData] = useState<(ContestData & { receivedAt: number }) | null>(null);
+  const [contestData, setContestData] = useState<(ContestData & { receivedAt: number; fullscreen?: boolean }) | null>(null);
   const [already, setAlready] = useState<{ score?: number | null; total_marks?: number; percentage?: number | null; attemptId?: string | null } | null>(null);
   const [alreadyBoard, setAlreadyBoard] = useState<LeaderboardResponse | null>(null);
   const [starting, setStarting] = useState(false);
@@ -163,6 +164,9 @@ export default function ContestPage() {
   const start = async () => {
     if (!shortCode || !canStart || startingRef.current) return;
     startingRef.current = true;
+    // contest mode: full screen has to be asked for here, inside the tap (before any await). A device that refuses it
+    // (iPhone Safari, a blocked permission) just goes on without; it is never stopped.
+    const fsTry = info?.contest_mode || early.contestMode ? enterFullscreen() : null;
     setStarting(true);
     setStartError(null);
     try {
@@ -178,8 +182,12 @@ export default function ContestPage() {
       writeMarker(shortCode, data.attempt_id);
       rememberContestId(shortCode, data.contest_id);
       handedOver.current = !!stream;
-      setContestData({ ...data, receivedAt: Date.now() });
+      // it was asked for at the tap: by now the answer is in (never wait more than 1.5 s for it)
+      const inFs = fsTry ? await Promise.race([fsTry, new Promise<boolean>((r) => setTimeout(() => r(isFullscreen()), 1500))]) : false;
+      if (inFs && !data.contest_mode) void exitFullscreen();
+      setContestData({ ...data, receivedAt: Date.now(), fullscreen: inFs && !!data.contest_mode });
     } catch (err: any) {
+      if (fsTry) void fsTry.then((ok) => { if (ok) void exitFullscreen(); });   // the attempt did not start: back to the normal page
       if (err instanceof ContestApiError && (err.code === "ALREADY_SUBMITTED" || err.status === 409) && !isSessionReplaced(err)) {
         const r = err.body?.result || err.detail?.result || err.body;
         setAlready({ score: r?.score, total_marks: r?.total_marks, percentage: r?.percentage, attemptId: err.body?.attempt_id || readMarker(shortCode) });
@@ -221,6 +229,7 @@ export default function ContestPage() {
           enableTabDetection: contestData.enable_tab_detection,
           maxWarnings: contestData.max_warnings,
           contestMode: !!contestData.contest_mode,
+          fullscreen: !!contestData.fullscreen,
           faceCheck: !!contestData.face_check,
           sessionToken: contestData.session_token ?? null,
           saveEveryS: contestData.save_every_s ?? null,
@@ -329,6 +338,7 @@ export default function ContestPage() {
             )}
             <p>• Copy, paste, right-click and printing are blocked. Each try is noted for your teacher.</p>
             {info.face_check && <p>• Your camera also checks that your face stays in view. If you look away or another person appears, your teacher is alerted. This is not counted as a tab switch.</p>}
+            <p>• The test opens in full screen. Leaving full screen counts as a tab switch: tap “Return to full screen” to carry on.</p>
             {info.single_device && <p>• Use one device only. If you open this test on another device, this one stops.</p>}
           </>
         )}

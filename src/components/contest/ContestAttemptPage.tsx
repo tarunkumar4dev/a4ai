@@ -27,6 +27,7 @@ import "katex/dist/katex.min.css";
 import { contestApi, ContestApiError, isSessionReplaced, type LeaderboardResponse, type SubmitResponse } from "@/lib/contestApi";
 import { applyOrder } from "@/lib/contestOrder";
 import { installLockdown } from "@/lib/contestLockdown";
+import { createFullscreenGuard, enterFullscreen, exitFullscreen, isFullscreen, onFullscreenChange, type FullscreenGuard } from "@/lib/contestFullscreen";
 import { createProctorReporter, type ProctorEvent, type ProctorReporter } from "@/lib/contestProctorEvents";
 import ContestResultCard from "@/components/contest/results/ContestResultCard";
 import { badgesFor, leaderboardHref, rankRows } from "@/lib/leaderboard";
@@ -148,6 +149,8 @@ interface ContestConfig {
   saveEveryS?: number | null;
   questionOrder?: string[] | null;
   optionOrder?: Record<string, string[]> | null;
+  /** the Start / Continue tap put the page in full screen: it has to stay there (leaving counts like a tab switch) */
+  fullscreen?: boolean;
 }
 
 interface StudentAnswer {
@@ -591,6 +594,8 @@ export const ContestAttemptPage = ({
   const [replaced, setReplaced] = useState(false);
   /** contest mode: the deadline passed, the auto-submit is waiting out its 0-20 s random delay */
   const [timeUp, setTimeUp] = useState(false);
+  /** contest mode: the page left full screen; blocked until it is back */
+  const [fsBlock, setFsBlock] = useState(false);
   const questionTimerRef = useRef<number>(0);
   const isSubmitting = submitPhase === "submitting";
 
@@ -615,6 +620,7 @@ export const ContestAttemptPage = ({
   const progressUnsupported = useRef(false);   // old backend: no PUT progress → local copy only
   const reporterRef = useRef<ProctorReporter | null>(null);   // contest mode: proctor events → /events
   const replacedRef = useRef(false);
+  const fsGuardRef = useRef<FullscreenGuard | null>(null);   // contest mode: watches full screen
   const timeUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** one proctor event (warning or alert) to the server; no-op outside contest mode */
   const proctor = (type: ProctorEvent["type"], detail?: ProctorEvent["detail"]) =>
@@ -634,6 +640,13 @@ export const ContestAttemptPage = ({
   const persistLocal = () =>
     saveLocal(config.attemptId, { ...snapshot(), updated_at: Date.now(), local_deadline: boot.localDeadline });
 
+  // the attempt is over (submitted / taken over by another device): stop watching full screen and leave it
+  const leaveFullscreen = () => {
+    fsGuardRef.current?.disarm();
+    setFsBlock(false);
+    if (config.fullscreen) void exitFullscreen();
+  };
+
   // ── Done: only when the server confirmed (submit, repeat submit, or a finalized progress save) ──
   const finishSubmitted = (result: Partial<SubmitResponse> | null) => {
     if (submittedRef.current) return;
@@ -643,6 +656,7 @@ export const ContestAttemptPage = ({
     if (timeUpTimerRef.current) clearTimeout(timeUpTimerRef.current);
     clearLocal(config.attemptId);
     camStreamRef.current?.getTracks().forEach((t) => t.stop());
+    leaveFullscreen();
     setSubmitResult(result && (result.score !== undefined || result.questions_with_answers || result.results_pending !== undefined) ? result : null);
     // for the "Zero tab switches" badge (students never get warning counts from the leaderboard)
     if (config.shortCode) { try { localStorage.setItem(`a4_contest_warnings_${config.shortCode}`, String(warningCountRef.current)); } catch { /* ignore */ } }
@@ -661,6 +675,7 @@ export const ContestAttemptPage = ({
     reporterRef.current?.stop();
     if (timeUpTimerRef.current) clearTimeout(timeUpTimerRef.current);
     camStreamRef.current?.getTracks().forEach((t) => t.stop());
+    leaveFullscreen();
     setCamStream(null);   // the face check follows the stream
     setShowWarning(false);
     setShowSubmitModal(false);
@@ -742,7 +757,51 @@ export const ContestAttemptPage = ({
   const addWarningRef = useRef(addWarning);
   addWarningRef.current = addWarning;
   const trackerRef = useRef(createAwayTracker((type) =>
-    addWarningRef.current(type, type === "tab_hidden" ? "You left the test page (another app or tab)." : "The test window lost focus. Do not switch windows.")));
+    addWarningRef.current(type, type === "tab_hidden" ? "You left the test page (another app or tab)."
+      : type === "fullscreen_exit" ? "You left full screen. Stay in full screen during the test."
+      : "The test window lost focus. Do not switch windows.")));
+
+  // ── Full screen (contest mode): entered at the Start tap; leaving it = a warning like a tab switch (one per away
+  //    episode: when Chrome leaves full screen because the tab was switched, that is ONE warning, both events are
+  //    reported), the event goes to the teacher, and the page is blocked until it is back. A device that never
+  //    went to full screen is never watched or blocked. ──
+  const onFsExit = () => {
+    if (submittedRef.current || replacedRef.current || unloadingRef.current) return;
+    setFsBlock(true);
+    if (!trackerRef.current.fullscreenExit()) proctor("fullscreen_exit");   // counted: addWarning reports it
+  };
+  const onFsEnter = () => { setFsBlock(false); trackerRef.current.back(); };
+  const fsExitRef = useRef(onFsExit);
+  fsExitRef.current = onFsExit;
+  const fsEnterRef = useRef(onFsEnter);
+  fsEnterRef.current = onFsEnter;
+  useEffect(() => {
+    if (!config.fullscreen) return;
+    const g = createFullscreenGuard({ isFullscreen: () => isFullscreen(), onExit: () => fsExitRef.current(), onEnter: () => fsEnterRef.current() });
+    fsGuardRef.current = g;
+    g.arm();   // only if the page is in full screen right now
+    // fullscreenchange says it; blur / focus / visibility re-read the real state, so an exit whose event was missed is caught too
+    const check = () => g.check();
+    const off = onFullscreenChange(check);
+    window.addEventListener("blur", check);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      off();
+      window.removeEventListener("blur", check);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+      g.disarm();
+      if (fsGuardRef.current === g) fsGuardRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // the button is a user gesture: full screen is asked for right in its click
+  const returnToFullscreen = async () => {
+    const ok = await enterFullscreen();
+    if (ok) fsGuardRef.current?.check();
+    else { fsGuardRef.current?.disarm(); trackerRef.current.back(); setFsBlock(false); }   // refused: never block the student
+  };
 
   // ── Local copy on every change + server sync ──
   useEffect(() => {
@@ -893,7 +952,11 @@ export const ContestAttemptPage = ({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      setTimeout(() => { if (!mountedRef.current) camStreamRef.current?.getTracks().forEach((t) => t.stop()); }, 0);
+      setTimeout(() => {
+        if (mountedRef.current) return;
+        camStreamRef.current?.getTracks().forEach((t) => t.stop());
+        if (config.fullscreen) void exitFullscreen();   // left the page: no full screen on the next one
+      }, 0);
     };
   }, []);
 
@@ -1049,7 +1112,7 @@ export const ContestAttemptPage = ({
   // 1–4 picks an option, ←/→ moves (desktop); never while typing or a dialog is open
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandlerRef.current = (e: KeyboardEvent) => {
-    if (isSubmitted || showSubmitModal || showWarning || submitPhase !== "idle" || cameraLost) return;
+    if (isSubmitted || showSubmitModal || showWarning || submitPhase !== "idle" || cameraLost || fsBlock) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.isContentEditable)) return;
@@ -1425,6 +1488,20 @@ export const ContestAttemptPage = ({
               onNavigate={(idx) => { goToQuestion(idx); setShowMobileNav(false); }}
             />
             <PaletteLegend />
+          </div>
+        </div>
+      )}
+
+      {/* ── Left full screen (contest mode): blocking until it is back ── */}
+      {fsBlock && !isSubmitted && !isSubmitting && (
+        <div className="fixed inset-0 z-[170] flex items-center justify-center bg-black/85 p-4" role="alertdialog" aria-modal="true"
+          aria-labelledby="fs-title" data-testid="fullscreen-overlay"
+          onKeyDown={(e) => { if (e.key === "Tab") e.preventDefault(); }}>
+          <div className="bg-white rounded-xl p-7 max-w-sm w-full text-center space-y-4">
+            <Maximize size={36} className="mx-auto text-amber-600" aria-hidden />
+            <h3 id="fs-title" className="text-lg font-bold text-gray-900">Return to full screen to continue</h3>
+            <p className="text-sm text-gray-700">This test must stay in full screen. Leaving it counts as a tab switch. The timer is still running.</p>
+            <button autoFocus onClick={returnToFullscreen} className={`w-full min-h-[48px] text-white font-bold text-sm rounded-lg ${FOCUS}`} style={{ background: NAVY }}>Return to full screen</button>
           </div>
         </div>
       )}

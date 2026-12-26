@@ -172,6 +172,32 @@ describe("contest mode timing", () => {
   });
 });
 
+describe("away tracker: leaving full screen", () => {
+  it("counts one episode, like a tab switch, and ignores the blur-suppression window", () => {
+    const seen: string[] = [];
+    let t = 1000;
+    const tr = createAwayTracker((type) => seen.push(type), () => t);
+    tr.suppress(5000);
+    expect(tr.fullscreenExit()).toBe(true);
+    expect(seen).toEqual(["fullscreen_exit"]);
+    expect(tr.away).toBe(true);
+    expect(tr.fullscreenExit()).toBe(false);   // still the same episode
+    expect(seen).toHaveLength(1);
+  });
+  it("is the same episode as a tab switch in either order (no second warning), and counts again after back()", () => {
+    const seen: string[] = [];
+    const tr = createAwayTracker((type) => seen.push(type));
+    tr.hidden();
+    expect(tr.fullscreenExit()).toBe(false);   // Chrome leaves full screen when the tab is hidden
+    tr.back();
+    expect(tr.fullscreenExit()).toBe(true);
+    tr.hidden();                               // swallowed: the exit episode is running
+    tr.back();
+    tr.blur();
+    expect(seen).toEqual(["tab_hidden", "fullscreen_exit", "window_blur"]);
+  });
+});
+
 describe("session token storage", () => {
   it("keeps the token per contest, clears it, and never throws when storage is blocked", () => {
     expect(loadSessionToken("c1")).toBeNull();
