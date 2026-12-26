@@ -1,8 +1,8 @@
-"""Local check for 71_contest_mode.sql (+ rollback) on a throw-away Postgres (never the live DB).
+"""Local check for 73_contest_mode.sql (+ rollback) on a throw-away Postgres (never the live DB).
 
     python -m venv <short folder OUTSIDE the repo, e.g. %TEMP%/m1pg>
     <that folder>/Scripts/pip install pgserver "psycopg[binary]"
-    <that folder>/Scripts/python supabase/tests/71_contest_mode_test.py
+    <that folder>/Scripts/python supabase/tests/73_contest_mode_test.py
 
 Baseline = the live state read on 24 Dec 2026: contests (26 columns) / contest_attempts (24) / contest_questions with RLS and
 their policies, contest_save_progress (v1) with its body verbatim and EXECUTE for postgres + service_role only, Supabase's
@@ -24,7 +24,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 MIG = pathlib.Path(__file__).resolve().parents[1] / "migrations"
-MAIN, ROLLBACK = "71_contest_mode.sql", "71_contest_mode_rollback.sql"
+MAIN, ROLLBACK = "73_contest_mode.sql", "73_contest_mode_rollback.sql"
 
 T = "11111111-1111-4111-8111-111111111111"    # teacher (owns C1, C3)
 T2 = "44444444-4444-4444-8444-444444444444"   # another teacher (owns C2)
@@ -225,7 +225,7 @@ def strip(d):
 
 
 def state(conn):
-    """A fingerprint of everything 71 creates (to prove applying twice changes nothing)."""
+    """A fingerprint of everything 73 creates (to prove applying twice changes nothing)."""
     return (
         one(conn, "select count(*) from information_schema.columns where table_schema = 'public' and table_name in ('contests','contest_attempts')"),
         one(conn, "select count(*) from pg_indexes where schemaname = 'public' and tablename in ('contest_attempts','contest_secrets','contest_proctor_events')"),
@@ -265,7 +265,7 @@ def test_apply(conn):
     report("device_switches int not null default 0", cols["device_switches"] == ("integer", "NO", "0"))
     report("counts are nullable ints", all(cols[c][:2] == ("integer", "YES") for c in ("correct_count", "wrong_count", "left_count")))
     report("v1 is untouched (same name, same 6 args, still exists)", one(conn, f"select to_regprocedure('{V1_SIG}') is not null"))
-    report("v1 ACL is exactly what it was before 71", v1_acl(conn) == acl_before, f"{acl_before} -> {v1_acl(conn)}")
+    report("v1 ACL is exactly what it was before 73", v1_acl(conn) == acl_before, f"{acl_before} -> {v1_acl(conn)}")
 
 
 def test_lockdown(conn):
@@ -305,11 +305,11 @@ def test_lockdown(conn):
         report(f"{name}: has_function_privilege anon/authenticated false, service_role true",
                not one(conn, f"select has_function_privilege('anon', '{sig}', 'execute') or has_function_privilege('authenticated', '{sig}', 'execute')")
                and one(conn, f"select has_function_privilege('service_role', '{sig}', 'execute')"))
-    # v1 is not 71's to manage: whatever its ACL is, re-running leaves it alone
+    # v1 is not 73's to manage: whatever its ACL is, re-running leaves it alone
     conn.execute(f"grant execute on function {V1_SIG} to anon")
     odd = v1_acl(conn)
     run_file(conn, MAIN)
-    report("re-running 71 does not touch v1's ACL (even an odd one)", v1_acl(conn) == odd, f"{odd} -> {v1_acl(conn)}")
+    report("re-running 73 does not touch v1's ACL (even an odd one)", v1_acl(conn) == odd, f"{odd} -> {v1_acl(conn)}")
     conn.execute(f"revoke execute on function {V1_SIG} from anon")
     report("v1 ACL back to baseline", v1_acl(conn) == conn._acl_before, str(v1_acl(conn)))
     for sig in (V2_SIG, BUMP_SIG, COUNTS_SIG):
@@ -428,7 +428,7 @@ def test_guard(conn):
     except psycopg.Error as e:
         msg = str(e)
     conn.execute("rollback")
-    report("apply aborts on duplicates with a clear message", msg.startswith("71:") or "more than one in_progress" in msg, msg[:120])
+    report("apply aborts on duplicates with a clear message", msg.startswith("73:") or "more than one in_progress" in msg, msg[:120])
     report("... and creates nothing (no index, v2, bump, policy, secrets table)",
            one(conn, "select to_regclass('public.contest_attempts_one_active_per_student') is null")
            and one(conn, f"select to_regprocedure('{V2_SIG}') is null and to_regprocedure('{BUMP_SIG}') is null and to_regprocedure('{COUNTS_SIG}') is null")
@@ -533,8 +533,8 @@ def test_counts(conn):
 
 def test_rollback(conn):
     print("rollback keeps data, re-apply works")
-    # test_guard already rolled back once (its _rb_71 tables are empty leftovers): clear them so names are predictable
-    conn.execute("drop table contest_secrets_rb_71, contest_proctor_events_rb_71")
+    # test_guard already rolled back once (its _rb_73 tables are empty leftovers): clear them so names are predictable
+    conn.execute("drop table contest_secrets_rb_73, contest_proctor_events_rb_73")
     conn.execute(f"insert into contest_secrets (contest_id, bundle_key) values ('{C3}', 'c2VjcmV0') on conflict do nothing")
     conn.execute(f"insert into contest_proctor_events (contest_id, attempt_id, type, at, detail) values ('{C3}', '{A4}', 'device_switch', now(), '{{\"k\": 1}}')")
     secrets = one(conn, "select count(*) from contest_secrets")
@@ -543,7 +543,7 @@ def test_rollback(conn):
     run_file(conn, ROLLBACK)
     run_file(conn, ROLLBACK)                      # re-runnable
     report("v2 and bump are gone", one(conn, f"select to_regprocedure('{V2_SIG}') is null and to_regprocedure('{BUMP_SIG}') is null and to_regprocedure('{COUNTS_SIG}') is null"))
-    report("v1 ACL is exactly what it was before 71 (after rollback)", v1_acl(conn) == conn._acl_before, f"{conn._acl_before} -> {v1_acl(conn)}")
+    report("v1 ACL is exactly what it was before 73 (after rollback)", v1_acl(conn) == conn._acl_before, f"{conn._acl_before} -> {v1_acl(conn)}")
     report("v1 is still there and still service_role only", one(conn, f"select to_regprocedure('{V1_SIG}') is not null")
            and not one(conn, f"select has_function_privilege('anon', '{V1_SIG}', 'execute') or has_function_privilege('authenticated', '{V1_SIG}', 'execute')")
            and one(conn, f"select has_function_privilege('service_role', '{V1_SIG}', 'execute')"))
@@ -552,19 +552,19 @@ def test_rollback(conn):
     report("proctor-event indexes gone", one(conn, "select count(*) from pg_indexes where indexname like 'contest_proctor_events_%_idx'") == 0)
     report("new columns kept (data-safe)", one(conn, "select count(*) from information_schema.columns where table_name = 'contest_attempts' and column_name in ('device_session_hash','device_switches','correct_count')") == 3)
     report("tables renamed, not dropped", one(conn, "select to_regclass('public.contest_secrets') is null and to_regclass('public.contest_proctor_events') is null")
-           and one(conn, "select to_regclass('public.contest_secrets_rb_71') is not null and to_regclass('public.contest_proctor_events_rb_71') is not null"))
-    report("secrets rows kept", one(conn, "select count(*) from contest_secrets_rb_71") == secrets)
-    report("event rows kept", one(conn, "select count(*) from contest_proctor_events_rb_71") == events)
+           and one(conn, "select to_regclass('public.contest_secrets_rb_73') is not null and to_regclass('public.contest_proctor_events_rb_73') is not null"))
+    report("secrets rows kept", one(conn, "select count(*) from contest_secrets_rb_73") == secrets)
+    report("event rows kept", one(conn, "select count(*) from contest_proctor_events_rb_73") == events)
     report("renamed tables are still locked (RLS on, no anon/authenticated grant)",
-           one(conn, "select bool_and(relrowsecurity) from pg_class where relname in ('contest_secrets_rb_71','contest_proctor_events_rb_71')")
-           and one(conn, "select count(*) from information_schema.role_table_grants where table_name in ('contest_secrets_rb_71','contest_proctor_events_rb_71') and grantee in ('anon','authenticated')") == 0)
-    ok, err, _ = as_role(conn, "authenticated", T, "select count(*) from contest_secrets_rb_71")
+           one(conn, "select bool_and(relrowsecurity) from pg_class where relname in ('contest_secrets_rb_73','contest_proctor_events_rb_73')")
+           and one(conn, "select count(*) from information_schema.role_table_grants where table_name in ('contest_secrets_rb_73','contest_proctor_events_rb_73') and grantee in ('anon','authenticated')") == 0)
+    ok, err, _ = as_role(conn, "authenticated", T, "select count(*) from contest_secrets_rb_73")
     report("authenticated still cannot read the kept secrets", not ok)
 
     run_file(conn, MAIN)                          # re-apply over the renamed leftovers
     report("re-apply: fresh empty tables", one(conn, "select count(*) from contest_secrets") == 0 and one(conn, "select count(*) from contest_proctor_events") == 0)
-    report("re-apply: old data still in the _rb_71 tables", one(conn, "select count(*) from contest_secrets_rb_71") == secrets
-           and one(conn, "select count(*) from contest_proctor_events_rb_71") == events)
+    report("re-apply: old data still in the _rb_73 tables", one(conn, "select count(*) from contest_secrets_rb_73") == secrets
+           and one(conn, "select count(*) from contest_proctor_events_rb_73") == events)
     report("re-apply: unique index, indexes, functions, policy are back", one(conn, "select to_regclass('public.contest_attempts_one_active_per_student') is not null")
            and one(conn, "select count(*) from pg_indexes where tablename = 'contest_proctor_events'") == 4
            and one(conn, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{BUMP_SIG}') is not null and to_regprocedure('{COUNTS_SIG}') is not null")
@@ -574,12 +574,12 @@ def test_rollback(conn):
     ok, rows, _ = as_role(conn, "authenticated", T, "select count(*) from realtime.messages", settings={"realtime.topic": f"contest-proctor:{C1}"})
     report("re-apply: teacher still receives their topic", ok and rows[0][0] >= 1, str(rows))
     # restoring the keys, as the rollback file's comment tells the owner to
-    conn.execute("insert into public.contest_secrets (contest_id, bundle_key, created_at) select contest_id, bundle_key, created_at from public.contest_secrets_rb_71 on conflict do nothing")
+    conn.execute("insert into public.contest_secrets (contest_id, bundle_key, created_at) select contest_id, bundle_key, created_at from public.contest_secrets_rb_73 on conflict do nothing")
     report("the documented restore statement works", one(conn, "select count(*) from contest_secrets") == secrets)
 
     time.sleep(1.1)
-    run_file(conn, ROLLBACK)                      # second rollback: rb_71 names are taken
-    n = one(conn, "select count(*) from pg_class where relkind = 'r' and (relname like 'contest_secrets_rb_71%' or relname like 'contest_proctor_events_rb_71%')")
+    run_file(conn, ROLLBACK)                      # second rollback: rb_73 names are taken
+    n = one(conn, "select count(*) from pg_class where relkind = 'r' and (relname like 'contest_secrets_rb_73%' or relname like 'contest_proctor_events_rb_73%')")
     report("second rollback keeps both generations (timestamped names), nothing lost", n == 4, f"{n} tables")
     run_file(conn, MAIN)
     report("final re-apply works", one(conn, f"select to_regprocedure('{V2_SIG}') is not null"))
@@ -587,7 +587,7 @@ def test_rollback(conn):
 
 
 def test_no_v1():
-    """A database where contest_save_progress (v1) does not exist: 71 must still apply, twice, and not create v1."""
+    """A database where contest_save_progress (v1) does not exist: 73 must still apply, twice, and not create v1."""
     print("v1 absent: migration applies")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp2:
         srv2 = pgserver.get_server(tmp2, cleanup_mode="delete")
@@ -600,7 +600,7 @@ def test_no_v1():
                 applied = True
             except psycopg.Error as e:
                 applied, err = False, str(e).splitlines()[0]
-            report("71 applies (twice) without v1", applied, "" if applied else err)
+            report("73 applies (twice) without v1", applied, "" if applied else err)
             report("v2 and bump exist, v1 was not created", one(c2, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{BUMP_SIG}') is not null and to_regprocedure('{COUNTS_SIG}') is not null")
                    and v1_acl(c2) is None)
             run_file(c2, ROLLBACK)
@@ -608,9 +608,11 @@ def test_no_v1():
         srv2.cleanup()
 
 
-# ── the neighbours: 67_key_confirm.sql and 70_entitlements_metering.sql (other features, same database) ──────────────
+# ── the neighbours: 67_key_confirm, 70_entitlements_metering, 71_checker_leniency, 72_teacher_access_list (same database) ──
 # What they need that BASELINE does not have: the billing tables of 20261001200000_payment_pipeline.sql (as in
-# 70_entitlements_test.py) and the Check Copies tables 67_key_confirm.sql reads / alters.
+# 70_entitlements_test.py), the Check Copies tables 67_key_confirm.sql reads / alters, and what 71 / 72 read: institutes,
+# institute_members, profiles, the auth tables and the live get_my_access() / a4_is_inst_admin().
+# (70_parent_link_revoke_columns.sql needs migrations 52 / 55 and only touches check_sheets / parent_pdf_links: not loaded.)
 NEIGHBOUR_STUBS = """
 create table public.plans (id uuid primary key default gen_random_uuid(), slug text unique not null, display_name text,
   test_limit integer, price_paise integer not null default 0, price_yearly_paise integer, features jsonb default '[]',
@@ -638,11 +640,22 @@ create table public.check_sessions (id uuid primary key default gen_random_uuid(
   rubric jsonb, rubric_status text, assignment_id uuid, source text, key_paths text[],
   created_at timestamptz default now(), updated_at timestamptz default now());
 create table public.check_sheets (id uuid primary key default gen_random_uuid(), session_id uuid references public.check_sessions(id));
-create table public.institutes (id uuid primary key default gen_random_uuid(), owner_id uuid);
+create table public.institutes (id uuid primary key default gen_random_uuid(), owner_id uuid, is_active boolean default true, updated_at timestamptz default now());
 create table public.institute_members (user_id uuid, institute_id uuid, status text);
+create table public.profiles (id uuid primary key, role text);
+alter table auth.users add column email text, add column phone text, add column phone_confirmed_at timestamptz,
+  add column raw_user_meta_data jsonb, add column encrypted_password text;
+create table auth.identities (user_id uuid, provider text, identity_data jsonb);
+create table auth.sessions (id uuid primary key, user_id uuid);
+create function auth.role() returns text language sql stable as $$ select nullif(current_setting('request.jwt.claim.role', true), '') $$;
+create function public.a4_is_inst_admin(p_institute uuid) returns boolean language sql stable as $$ select true $$;
+create function public.get_my_access() returns table (institute_id uuid, institute_name text, primary_role text, home_route text,
+  hod_department_ids uuid[], proctor_section_ids uuid[], teaching_batch_ids uuid[]) language sql stable
+  as $$ select null::uuid, null::text, 'none'::text, '/dashboard'::text, '{}'::uuid[], '{}'::uuid[], '{}'::uuid[] $$;
 """
-NEIGHBOUR_FILES = ["20261001200000_payment_pipeline.sql", "44_ai_events_telemetry.sql", "67_key_confirm.sql", "70_entitlements_metering.sql"]
-NEIGHBOUR_ROLLBACKS = ["70_entitlements_metering_rollback.sql", "67_key_confirm_rollback.sql"]
+NEIGHBOUR_FILES = ["20261001200000_payment_pipeline.sql", "44_ai_events_telemetry.sql", "67_key_confirm.sql", "70_entitlements_metering.sql",
+                   "71_checker_leniency.sql", "72_teacher_access_list.sql"]
+NEIGHBOUR_ROLLBACKS = ["72_teacher_access_list_rollback.sql", "71_checker_leniency_rollback.sql", "70_entitlements_metering_rollback.sql", "67_key_confirm_rollback.sql"]
 
 # everything in `public` that is NOT a contest object (functions with a hash of their body and ACL, relations with their ACL,
 # columns, policies, triggers, indexes)
@@ -679,9 +692,9 @@ select concat_ws(chr(10),
 
 
 def test_neighbours():
-    """71 next to 67_key_confirm and 70_entitlements_metering: no shared object, and each side survives the other's
+    """73 next to 67_key_confirm, 70_entitlements_metering, 71_checker_leniency and 72_teacher_access_list: no shared object, and each side survives the other's
     apply / rollback / re-apply unchanged (in either order)."""
-    print("neighbours: 67_key_confirm + 70_entitlements_metering")
+    print("neighbours: 67_key_confirm + 70_entitlements_metering + 71_checker_leniency + 72_teacher_access_list")
     other = lambda c: one(c, OTHER_SNAPSHOT)
     mine = lambda c: one(c, CONTEST_SNAPSHOT)
 
@@ -692,26 +705,26 @@ def test_neighbours():
         c.execute(NEIGHBOUR_STUBS)
         return srv, c
 
-    # ── order 1: 67_key_confirm and 70 first, then 71 ──
+    # ── order 1: 67, 70, 71 and 72 first, then 73 ──
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         srv, c = fresh(tmp)
         try:
             for f in NEIGHBOUR_FILES:
                 run_file(c, f)
-            report("payment pipeline, 44, 67_key_confirm and 70 apply on the contest baseline", one(c, "select to_regprocedure('public.a4_reserve_usage(uuid, text, text, boolean)') is not null and to_regprocedure('public.checker_key_confirm_stage()') is not null"))
+            report("payment pipeline, 44, 67, 70, 71 and 72 apply on the contest baseline", one(c, "select to_regprocedure('public.a4_reserve_usage(uuid, text, text, boolean)') is not null and to_regprocedure('public.checker_key_confirm_stage()') is not null and to_regprocedure('public.a4_checker_leniency(uuid)') is not null and to_regprocedure('public.a4_claim_staff_access()') is not null"))
             o0 = other(c)
             report("the non-contest snapshot really holds their objects (so equality means something)",
-                   all(w in o0 for w in ("a4_reserve_usage", "check_key_versions", "checker_settings", "entitlements", "a4_paper_limit_from_plan", "usage_reservations")), o0[:200])
-            report("before 71 there is no contest-mode object", one(c, f"select to_regprocedure('{V2_SIG}') is null and to_regclass('public.contest_secrets') is null"))
+                   all(w in o0 for w in ("a4_reserve_usage", "check_key_versions", "checker_settings", "entitlements", "a4_paper_limit_from_plan", "usage_reservations", "checker_leniency", "teacher_access_list", "a4_claim_staff_access", "a4_my_access_base", "a4_require_listed_staff")), o0[:200])
+            report("before 73 there is no contest-mode object", one(c, f"select to_regprocedure('{V2_SIG}') is null and to_regclass('public.contest_secrets') is null"))
             try:
                 run_file(c, MAIN)
                 run_file(c, MAIN)
                 ok, err = True, ""
             except psycopg.Error as e:
                 ok, err = False, str(e).splitlines()[0]
-            report("71 applies (twice) after them", ok, err)
-            report("71 changed nothing of 67_key_confirm / 70 (functions, bodies, ACLs, tables, columns, policies, triggers, indexes)", other(c) == o0)
-            report("71's objects are all there", one(c, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{BUMP_SIG}') is not null and to_regprocedure('{COUNTS_SIG}') is not null and to_regclass('public.contest_secrets') is not null and to_regclass('public.contest_proctor_events') is not null"))
+            report("73 applies (twice) after them", ok, err)
+            report("73 changed nothing of 67 / 70 / 71 / 72 (functions, bodies, ACLs, tables, columns, policies, triggers, indexes)", other(c) == o0)
+            report("73's objects are all there", one(c, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{BUMP_SIG}') is not null and to_regprocedure('{COUNTS_SIG}') is not null and to_regclass('public.contest_secrets') is not null and to_regclass('public.contest_proctor_events') is not null"))
             # the three features side by side
             c.execute(f"insert into contests (id, teacher_id, subject, class_grade, short_code) values ('{C1}', null, 'Physics', '10', 'nbcode01')")
             report("contest functions work next to the others", svc(c, "select public.contest_bump_attempts(%s)", (C1,)) == 1
@@ -720,20 +733,20 @@ def test_neighbours():
                    and one(c, "select count(*) from entitlement_features") >= 7)
 
             run_file(c, ROLLBACK)
-            report("71's rollback changed nothing of 67_key_confirm / 70", other(c) == o0)
+            report("73's rollback changed nothing of 67 / 70 / 71 / 72", other(c) == o0)
             run_file(c, MAIN)
-            report("71 re-applies after its rollback; the others are still untouched", other(c) == o0
+            report("73 re-applies after its rollback; the others are still untouched", other(c) == o0
                    and one(c, f"select to_regprocedure('{V2_SIG}') is not null and to_regprocedure('{COUNTS_SIG}') is not null"))
             m2 = mine(c)
-            report("the contest snapshot really holds 71's objects",
+            report("the contest snapshot really holds 73's objects",
                    all(w in m2 for w in ("contest_proctor_counts", "contest_save_progress_v2", "contest_secrets", "device_session_hash", "contest_proctor_teacher_receive")), m2[:200])
 
-            # the other direction: roll the neighbours back while 71 stays applied
+            # the other direction: roll the neighbours back while 73 stays applied
             for f in NEIGHBOUR_ROLLBACKS:
                 run_file(c, f)
-            report("rolling back 70 and 67_key_confirm leaves every contest object as it was", mine(c) == m2)
-            report("... and they are gone", one(c, "select to_regprocedure('public.a4_reserve_usage(uuid, text, text, boolean)') is null and to_regprocedure('public.checker_key_confirm_stage()') is null and to_regclass('public.check_key_versions') is null"))
-            for f in ("67_key_confirm.sql", "70_entitlements_metering.sql"):
+            report("rolling back 72, 71, 70 and 67 leaves every contest object as it was", mine(c) == m2)
+            report("... and they are gone", one(c, "select to_regprocedure('public.a4_reserve_usage(uuid, text, text, boolean)') is null and to_regprocedure('public.checker_key_confirm_stage()') is null and to_regclass('public.check_key_versions') is null and to_regprocedure('public.a4_checker_leniency(uuid)') is null and to_regprocedure('public.a4_claim_staff_access()') is null"))
+            for f in NEIGHBOUR_FILES[2:]:
                 run_file(c, f)
             report("re-applying them leaves every contest object as it was", mine(c) == m2)
             report("... and brings back the same non-contest state as the first time", other(c) == o0)
@@ -741,7 +754,7 @@ def test_neighbours():
             c.close()
             srv.cleanup()
 
-    # ── order 2: 71 first, the neighbours after ──
+    # ── order 2: 73 first, the neighbours after ──
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         srv, c = fresh(tmp)
         try:
@@ -749,8 +762,8 @@ def test_neighbours():
             m0 = mine(c)
             for f in NEIGHBOUR_FILES:
                 run_file(c, f)
-            report("order 2: 71 first, then the payment pipeline, 44, 67_key_confirm and 70: all apply", one(c, "select to_regprocedure('public.a4_reserve_usage(uuid, text, text, boolean)') is not null and to_regprocedure('public.checker_key_confirm_stage()') is not null"))
-            report("order 2: the neighbours changed nothing of 71", mine(c) == m0)
+            report("order 2: 73 first, then the payment pipeline, 44, 67, 70, 71 and 72: all apply", one(c, "select to_regprocedure('public.a4_reserve_usage(uuid, text, text, boolean)') is not null and to_regprocedure('public.checker_key_confirm_stage()') is not null and to_regprocedure('public.a4_checker_leniency(uuid)') is not null and to_regprocedure('public.a4_claim_staff_access()') is not null"))
+            report("order 2: the neighbours changed nothing of 73", mine(c) == m0)
         finally:
             c.close()
             srv.cleanup()

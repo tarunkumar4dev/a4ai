@@ -1,8 +1,10 @@
--- 71_contest_mode.sql — schema for Contest mode (2-3k students at once): per-contest switches, one active device per
+-- 73_contest_mode.sql — schema for Contest mode (2-3k students at once): per-contest switches, one active device per
 -- student, a proctor event log, an encryption key per contest, atomic counters, live-proctor realtime access.
--- (The plan called this 66; 66 was taken on main by 66_roll_no_per_class.)
+-- (Numbered 73: 66-72 are taken on main: 66 roll_no_per_class, 67 key_confirm, 70 entitlements_metering and
+-- parent_link_revoke_columns, 71 checker_leniency, 72 teacher_access_list. None of them touches the objects below.)
 --
--- What it adds (nothing existing is changed or removed; contest_save_progress v1 stays exactly as it is):
+-- What it adds (additive only: new columns, tables, functions, one policy and one unique index; no existing column, row,
+-- policy or function is changed or removed, no data is deleted, and contest_save_progress v1 is not touched):
 --   contests          + contest_mode, shuffle_questions, shuffle_options, single_device, face_check (bool, default false)
 --   contest_attempts  + device_session_hash, device_session_at, device_switches, correct_count, wrong_count, left_count
 --                     + unique (contest_id, student_id) where status = 'in_progress'  (one running attempt per student)
@@ -17,7 +19,7 @@
 -- Everything is called by the backend with the service_role key; the browser never calls these functions.
 -- The unique index is guarded: if a student already has two in_progress attempts in one contest the script stops
 -- with a message and changes NOTHING (it never deletes rows). Fix the rows, then run it again.
--- Re-runnable. Rollback: 71_contest_mode_rollback.sql (renames the two new tables, never drops data).
+-- Re-runnable. Rollback: 73_contest_mode_rollback.sql (renames the two new tables, never drops data).
 -- After it: notify pgrst, 'reload schema';  (done at the end of this file too).
 
 begin;
@@ -32,7 +34,7 @@ begin
      group by contest_id, student_id
     having count(*) > 1) d;
   if v_n > 0 then
-    raise exception '71: % (contest, student) pair(s) have more than one in_progress attempt; the one-active-attempt unique index cannot be built. Nothing was changed. List them with: select contest_id, student_id, count(*) from public.contest_attempts where status = ''in_progress'' and student_id is not null group by 1, 2 having count(*) > 1;', v_n;
+    raise exception '73: % (contest, student) pair(s) have more than one in_progress attempt; the one-active-attempt unique index cannot be built. Nothing was changed. List them with: select contest_id, student_id, count(*) from public.contest_attempts where status = ''in_progress'' and student_id is not null group by 1, 2 having count(*) > 1;', v_n;
   end if;
 end $$;
 
@@ -185,7 +187,7 @@ grant execute on function public.contest_proctor_counts(uuid) to service_role;
 do $$
 begin
   if to_regclass('realtime.messages') is null then
-    raise notice '71: realtime.messages not found; the realtime policy was skipped';
+    raise notice '73: realtime.messages not found; the realtime policy was skipped';
     return;
   end if;
   execute 'drop policy if exists contest_proctor_teacher_receive on realtime.messages';
