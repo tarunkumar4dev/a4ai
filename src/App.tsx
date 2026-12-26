@@ -22,7 +22,8 @@ import { FontSizeProvider } from "@/context/FontSizeContext";
 import { CoinProvider } from "@/context/CoinContext";
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
 import { AccessProvider, useAccess } from "@/context/AccessProvider";
-import { resolveHomeRoute } from "@/lib/homeRoute";
+import { effectiveRole, resolveHomeRoute } from "@/lib/homeRoute";
+import FinishLogin from "@/components/auth/FinishLogin";
 import { RoleRoute } from "@/components/routing/RoleRoute";
 import { useIdleLogout } from "@/hooks/useIdleLogout";
 import { toast } from "sonner";
@@ -70,7 +71,6 @@ const ContactPage = lazy(() => import("./pages/ContactPage"));
 
 
 /* ---------- Lazy Auth & App Pages ---------- */
-const RoleSelectionPage = lazy(() => import("./pages/RoleSelectionPage"));
 const LoginPage = lazy(() => import("./pages/LoginPage"));
 const SignupPage = lazy(() => import("./pages/SignupPage"));
 const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage"));
@@ -235,12 +235,11 @@ const NotFound = () => (
 
 /* ---------- Auth Gates ---------- */
 
-/** Blocks auth pages (login/signup) if already logged in — redirects to role dashboard */
+/** Login / signup: the moment there is a session (just signed in, or already was), FinishLogin takes over */
 function AuthGateForAuthPages({ children }: { children: ReactNode }) {
-  const { loading, session, role } = useAuth();
-  const { access, loading: accessLoading } = useAccess();
-  if (loading || (session && accessLoading)) return <LoadingScreen />;
-  if (session) return <Navigate to={resolveHomeRoute(access, role)} replace />;
+  const { loading, session } = useAuth();
+  if (loading) return <LoadingScreen />;
+  if (session) return <FinishLogin />;
   return <>{children}</>;
 }
 
@@ -252,10 +251,10 @@ function RoleAuthGate({ children, allowedRoles }: { children: ReactNode; allowed
   if (loading || (session && accessLoading)) return <LoadingScreen />;
   if (!session) return <Navigate to="/login" replace />;
 
-  const userRole = (role || "teacher").toLowerCase().trim();
+  const userRole = effectiveRole(access, role);
   const normalizedAllowed = allowedRoles.map((r) => r.toLowerCase().trim());
   if (!normalizedAllowed.includes(userRole)) {
-    toast.error(`Access denied. You are registered as a ${role || "teacher"}.`);
+    toast.error(`Access denied. You are registered as a ${userRole}.`);
     return <Navigate to={resolveHomeRoute(access, role)} replace />;
   }
 
@@ -270,6 +269,9 @@ function DashboardRedirect() {
   const targetRole = (role || "teacher").toLowerCase().trim();
   return <Navigate to={`/${targetRole}/dashboard`} replace />;
 }
+
+/** Any teacher-side role. RoleRoute sends students to their dashboard and visitors to the teacher login. */
+const STAFF: Parameters<typeof RoleRoute>[0]["allow"] = ["admin", "hod", "proctor", "teacher"];
 
 /* ---------- Idle Logout ---------- */
 function IdleLogoutManager() {
@@ -385,7 +387,7 @@ const App = () => {
                       <Route path="/hod/dashboard" element={<Navigate to={HOD_ENABLED ? "/hod" : "/dashboard"} replace />} /> 
                       <Route path="/q/:slug" element={<CommunityQuizPlayPage />} />
                       <Route path="/institute/students/:studentId" element={<RoleRoute allow={['admin', 'hod', 'proctor', 'teacher']}><StudentProfilePage /></RoleRoute>} />
-                      <Route path="/join-institute" element={<PrivateRoute><JoinInstitutePage /></PrivateRoute>} />
+                      <Route path="/join-institute" element={<RoleRoute allow={STAFF}><JoinInstitutePage /></RoleRoute>} />
                       <Route path="/features" element={<FeaturesPage />} />
                       <Route path="/student" element={<StudentPortalPage />} />
                       <Route path="/s/:token" element={<AssignmentLinkRoute />} />
@@ -398,7 +400,7 @@ const App = () => {
                       <Route path="/payment" element={<PaymentPage />} />
                       <Route path="/careers" element={<CareersPage />} />
                       <Route path="/privacy" element={<PrivacyPolicyPage />} />
-                      <Route path="/dashboard/test-builder" element={<TestBuilderPage />} />
+                      <Route path="/dashboard/test-builder" element={<RoleRoute allow={STAFF}><TestBuilderPage /></RoleRoute>} />
                       <Route path="/terms" element={<TermsPage />} />
                       <Route path="/cookies" element={<CookiePolicyPage />} />
                       <Route path="/resources" element={<ResourcesHome />} />
@@ -419,7 +421,8 @@ const App = () => {
                       {/*  AUTH ROUTES                                  */}
                       {/* ============================================ */}
                       <Route path="/auth/callback" element={<AuthCallback />} />
-                      <Route path="/select-role" element={<RoleSelectionPage />} />
+                      {/* nobody picks a role any more: the teacher list decides (72_teacher_access_list.sql) */}
+                      <Route path="/select-role" element={<Navigate to="/login" replace />} />
                       <Route path="/login" element={<AuthGateForAuthPages><LoginPage /></AuthGateForAuthPages>} />
                       <Route path="/forgot" element={<ForgotPasswordPage />} />
                       {/* not behind AuthGateForAuthPages: the recovery link signs the user in */}
@@ -468,13 +471,13 @@ const App = () => {
                       {/* ============================================ */}
                       {/*  SHARED PROTECTED ROUTES (any logged-in user) */}
                       {/* ============================================ */}
-                      <Route path="/dashboard/test-generator" element={<TestGeneratorPage />} />
+                      <Route path="/dashboard/test-generator" element={<RoleRoute allow={STAFF}><TestGeneratorPage /></RoleRoute>} />
                       
                       {/* ── Old checker pages → one checker: Test Generator → "Check Copies" tab ── */}
                       <Route path="/dashboard/test-checker" element={<Navigate to="/dashboard/test-generator?tab=check" replace />} />
                       <Route path="/dashboard/assignment-checker" element={<Navigate to="/dashboard/test-generator?tab=check" replace />} />
 
-                      <Route path="/dashboard/analytics" element={<PrivateRoute><AnalyticsPage /></PrivateRoute>} />
+                      <Route path="/dashboard/analytics" element={<RoleRoute allow={STAFF}><AnalyticsPage /></RoleRoute>} />
                       <Route path="/quiz" element={<PrivateRoute><QuizPage /></PrivateRoute>} />
 
                       {/* Practice & PYQ Routes */}
@@ -499,24 +502,24 @@ const App = () => {
                       <Route path="/dashboard/flashcards/class/:class/subject/:subject" element={<LegacySubjectRedirect />} />
 
                       {/* Others */}
-                      <Route path="/students" element={<PrivateRoute><StudentsPage /></PrivateRoute>} />
+                      <Route path="/students" element={<RoleRoute allow={STAFF}><StudentsPage /></RoleRoute>} />
                       <Route path="/notes" element={<PrivateRoute><NotesPage /></PrivateRoute>} />
                       <Route path="/settings" element={<PrivateRoute><SettingsPage /></PrivateRoute>} />
 
                       <Route path="/agent" element={<Navigate to="/dashboard?tab=agent" replace />} />
                       {/* Contests */}
                       <Route path="/contests" element={<PrivateRoute><ContestLandingPage /></PrivateRoute>} />
-                      <Route path="/contests/create" element={<PrivateRoute><CreateContestPage /></PrivateRoute>} />
-                      <Route path="/contests/mine" element={<PrivateRoute><MyContestsPage /></PrivateRoute>} />
+                      <Route path="/contests/create" element={<RoleRoute allow={STAFF}><CreateContestPage /></RoleRoute>} />
+                      <Route path="/contests/mine" element={<RoleRoute allow={STAFF}><MyContestsPage /></RoleRoute>} />
                       {/* the old join page listed hard-coded sample contests; joining by code lives on /contests now */}
                       <Route path="/contests/join" element={<Navigate to="/contests?join=1" replace />} />
                       <Route path="/contests/live/:contestId" element={<PrivateRoute><ContestLivePage /></PrivateRoute>} />
                       <Route path="/contests/leaderboard" element={<PrivateRoute><LeaderboardRoute /></PrivateRoute>} />
                       <Route path="/leaderboard" element={<PrivateRoute><LeaderboardPage /></PrivateRoute>} />
-                      <Route path="/contests/preview/:contestId" element={<PrivateRoute><ContestPreviewPage /></PrivateRoute>} />
+                      <Route path="/contests/preview/:contestId" element={<RoleRoute allow={STAFF}><ContestPreviewPage /></RoleRoute>} />
                       <Route path="/contest/:shortCode" element={<PrivateRoute><ContestPage /></PrivateRoute>} />
                       <Route path="/mega-contest/:contestId" element={<PrivateRoute><MegaContestLivePage /></PrivateRoute>} />
-                      <Route path="/admin/contest/:contestId/questions" element={<PrivateRoute><AdminAddQuestions /></PrivateRoute>} />
+                      <Route path="/admin/contest/:contestId/questions" element={<RoleRoute allow={STAFF}><AdminAddQuestions /></RoleRoute>} />
                       <Route path="/rewards" element={<PrivateRoute><RewardsPage /></PrivateRoute>} />
                       {/* the old coin shop listed hard-coded vouchers and minted coins in the browser */}
                       <Route path="/coinshop" element={<Navigate to="/rewards" replace />} />
@@ -533,7 +536,7 @@ const App = () => {
                       <Route path="/dashboard/student" element={<Navigate to="/student/dashboard" replace />} />
                       <Route path="/dashboard/teacher" element={<Navigate to="/teacher/dashboard" replace />} />
                       <Route path="/dashboard/institute" element={<Navigate to="/institute/dashboard" replace />} />
-                      <Route path="/role-selection" element={<Navigate to="/select-role" replace />} />
+                      <Route path="/role-selection" element={<Navigate to="/login" replace />} />
                       <Route path="/dashboard/students" element={<Navigate to="/students" replace />} />
                       <Route path="/dashboard/notes" element={<Navigate to="/notes" replace />} />
                       <Route path="/dashboard/settings" element={<Navigate to="/settings" replace />} />

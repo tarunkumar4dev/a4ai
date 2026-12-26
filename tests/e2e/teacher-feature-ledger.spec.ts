@@ -198,7 +198,7 @@ test.describe("desktop", () => {
     await page.getByRole("button", { name: /account menu/i }).click();
     await page.getByRole("menuitem", { name: "Log out" }).click();
     await expect(page).toHaveURL(/\/login$/);
-    await expect(page.getByRole("heading", { name: "Sign In" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: "Welcome to a4ai!" })).toBeVisible({ timeout: 30_000 });
     await test.step("login page is coral after log out", async () => expect(await accentOf(page)).toBeNull());
 
     // the same teacher signs in again → their colour is back

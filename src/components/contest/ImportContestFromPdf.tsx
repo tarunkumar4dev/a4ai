@@ -11,6 +11,8 @@ import LoginModal from "@/components/LoginModal";
 import { CreateContestModal } from "./CreateContestModal";
 import { supabase } from "@/lib/supabaseClient";
 import { isoDate } from "@/lib/localDate";
+import { useAccess } from "@/context/AccessProvider";
+import { effectiveRole } from "@/lib/homeRoute";
 import { useAuth } from "@/providers/AuthProvider";
 import { useGuestAccess } from "@/hooks/useGuestAccess";
 import {
@@ -101,7 +103,9 @@ function statusText(phase: Phase, job: ImportJob | null, elapsedMs: number): str
 }
 
 export default function ImportContestFromPdf() {
-  const { role } = useAuth();
+  const { role: signupRole } = useAuth();
+  const { access } = useAccess();
+  const role = effectiveRole(access, signupRole);
   const { gateAction, showLoginModal, setShowLoginModal } = useGuestAccess();
   const stored = useMemo(readStore, []);
   const [phase, setPhase] = useState<Phase>(stored?.draft ? "review" : stored?.jobId ? "processing" : stored ? "starting" : "pick");

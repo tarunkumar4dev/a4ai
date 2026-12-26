@@ -5,7 +5,7 @@ import { AlertTriangle } from "lucide-react";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
 import { useCoins } from "@/context/CoinContext";
-import { resolveHomeRoute } from "@/lib/homeRoute";
+import { effectiveRole, resolveHomeRoute } from "@/lib/homeRoute";
 import { StudentNav } from "./StudentNav";
 import { BTN_PRIMARY_MD } from "./ui";
 import { cn } from "@/lib/utils";
@@ -22,7 +22,7 @@ export function useStudentShell() {
     name,
     firstName: name.split(/\s+/)[0] || "",
     email: user?.email ?? null,
-    isStudent: (role || "").toLowerCase().trim() === "student",
+    isStudent: effectiveRole(access, role) === "student",
     home: resolveHomeRoute(access, role),
     balance,
   };
