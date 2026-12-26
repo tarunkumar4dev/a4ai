@@ -5,9 +5,13 @@
 //      payload {attempt_id, student_name, type, at}   (only the contest's teacher can receive it)
 //   2. REST GET /api/v1/contests/{contest_id}/proctor?since=ISO  ->  {attempts:[...], events:[...]}
 //
-// REST is read once when the feed opens. After that it is polled every 30 s ONLY while the page is visible AND
-// the socket is down (a socket that is up needs no polling; a hidden page needs no work). When the socket comes
-// back, or the page becomes visible again while the socket is down, it reads once to fill the gap.
+// REST is read once when the feed opens (the FULL snapshot: per-attempt counts + events). After that, ONLY while the
+// page is visible AND the socket is down (a socket that is up needs no polling; a hidden page needs no work):
+//   every 3 s   events only (GET ...?counts=false): small; the new events are merged into what is on screen
+//   every 30 s  the full snapshot again (the per-attempt counts are big at 3,000 students: ~0.7 MB; the server caches them)
+// When the socket comes back, or the page becomes visible again while the socket is down, it reads the full snapshot once
+// to fill the gap. A response with counts_included:false never replaces the attempts table; an older backend that ignores
+// the parameter sends the full response, which replaces the state as before.
 // Alerts are signals for the teacher to review, not proof of anything: this file only counts them.
 //
 // Everything outside the logic (supabase, fetch, timers, page visibility) is injected, so the tests need no browser.
@@ -31,7 +35,14 @@ export interface ProctorAttempt {
 
 export interface ProctorSnapshot {
   attempts: ProctorAttempt[];
-  events?: Array<{ attempt_id: string; type: string; at?: string; created_at?: string }>;
+  events?: Array<{ attempt_id: string; student_name?: string | null; type: string; at?: string; created_at?: string; detail?: unknown }>;
+  /** false: events only, `attempts` is empty and must NOT replace the table. Absent or true: the full snapshot. */
+  counts_included?: boolean;
+}
+
+export interface SnapshotOptions {
+  /** false: events only (no per-attempt counts) */
+  counts?: boolean;
 }
 
 /** live: socket up. polling: socket down, page visible. paused: socket down, page hidden. */
@@ -46,7 +57,8 @@ export interface ProctorFeedState {
   error: string | null;
 }
 
-export const POLL_MS = 30_000;
+export const POLL_MS = 30_000;          // the full snapshot
+export const EVENTS_POLL_MS = 3_000;    // events only
 const MAX_LIVE_ALERTS = 500;
 
 // ── severity ──────────────────────────────────────────────
@@ -163,13 +175,14 @@ export interface SupabaseLike {
 export interface ProctorFeedDeps {
   supabase: SupabaseLike;
   /** GET /proctor. `since` is the newest event time already seen (undefined on the first read). */
-  fetchSnapshot: (contestId: string, since?: string) => Promise<ProctorSnapshot>;
+  fetchSnapshot: (contestId: string, since?: string, opts?: SnapshotOptions) => Promise<ProctorSnapshot>;
   isVisible: () => boolean;
   /** calls cb when the page is shown or hidden; returns the unsubscribe */
   onVisibilityChange: (cb: () => void) => () => void;
   setInterval?: (fn: () => void, ms: number) => unknown;
   clearInterval?: (id: unknown) => void;
   pollMs?: number;
+  eventsPollMs?: number;
 }
 
 export interface ProctorFeed {
@@ -178,7 +191,7 @@ export interface ProctorFeed {
   stop(): void;
   getState(): ProctorFeedState;
   subscribe(listener: (s: ProctorFeedState) => void): () => void;
-  /** read REST now (the panel's "Refresh") */
+  /** read REST now (the panel's "Refresh"): the full snapshot */
   refresh(): Promise<void>;
 }
 
@@ -186,14 +199,18 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
   const setIv = deps.setInterval ?? ((fn, ms) => globalThis.setInterval(fn, ms));
   const clearIv = deps.clearInterval ?? ((id) => globalThis.clearInterval(id as ReturnType<typeof setInterval>));
   const pollMs = deps.pollMs ?? POLL_MS;
+  const eventsPollMs = deps.eventsPollMs ?? EVENTS_POLL_MS;
 
   let started = false;
   let stopped = false;
   let socketUp = false;
-  let timer: unknown = null;
+  let timer: unknown = null;       // events only, every 3 s
+  let fullTimer: unknown = null;   // the full snapshot, every 30 s
   let channel: ChannelLike | null = null;
   let offVisibility: (() => void) | null = null;
   let inFlight: Promise<void> | null = null;
+  let inFlightFull = true;
+  let pendingFull: Promise<void> | null = null;   // a full read asked for while an events-only one was running
 
   let base: ProctorAttempt[] = [];
   let snapshotKeys = new Set<string>();
@@ -218,30 +235,61 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
   /** the timer runs iff the feed is open AND the page is visible AND the socket is down */
   function syncTimer() {
     const want = started && !stopped && !socketUp && deps.isVisible();
-    if (want && timer === null) timer = setIv(() => { void refresh(); }, pollMs);
-    if (!want && timer !== null) { clearIv(timer); timer = null; }
+    if (want && timer === null) {
+      timer = setIv(() => { void refresh(false); }, eventsPollMs);
+      fullTimer = setIv(() => { void refresh(true); }, pollMs);
+    }
+    if (!want && timer !== null) { clearIv(timer); clearIv(fullTimer); timer = null; fullTimer = null; }
   }
 
-  function refresh(): Promise<void> {
+  function applyFull(snap: ProctorSnapshot) {
+    base = (snap.attempts || []).map(cloneAttempt);
+    for (const e of snap.events || []) {
+      const at = e.at ?? e.created_at;
+      snapshotKeys.add(alertKey({ attempt_id: e.attempt_id, type: e.type, at }));
+      if (at && (!since || ts(at) > ts(since))) since = at;
+    }
+    for (const a of base) if (a.last_event_at && (!since || ts(a.last_event_at) > ts(since))) since = a.last_event_at;
+    // live alerts the snapshot now contains are dropped; the rest stay on top of it
+    live = live.filter((al) => {
+      if (snapshotKeys.has(alertKey(al))) return false;
+      const row = base.find((b) => b.attempt_id === al.attempt_id);
+      return !(row && ts(al.at) <= ts(row.last_event_at));
+    });
+  }
+
+  /** events only: the table on screen stays; the new events are counted on top of it (like live alerts) */
+  function applyEvents(snap: ProctorSnapshot) {
+    for (const e of snap.events || []) {
+      const at = e.at ?? e.created_at;
+      const al = parseAlert({ attempt_id: e.attempt_id, student_name: e.student_name, type: e.type, at });
+      if (!al) continue;
+      const key = alertKey(al);
+      if (!snapshotKeys.has(key) && !live.some((x) => alertKey(x) === key)) live.push(al);
+      if (at && (!since || ts(at) > ts(since))) since = at;
+    }
+    if (live.length > MAX_LIVE_ALERTS) live = live.slice(-MAX_LIVE_ALERTS);
+  }
+
+  /** full = the whole snapshot (first read, every 30 s, "Refresh", catch-up); otherwise events only */
+  function refresh(full = true): Promise<void> {
     if (stopped) return Promise.resolve();
-    if (inFlight) return inFlight;
+    if (inFlight) {
+      if (full && !inFlightFull) {
+        // an events-only read is running and a full one was asked for: it goes right after (the full one is never lost)
+        if (!pendingFull) pendingFull = inFlight.then(() => { pendingFull = null; return refresh(true); });
+        return pendingFull;
+      }
+      return inFlight;
+    }
+    inFlightFull = full;
     inFlight = (async () => {
       try {
-        const snap = await deps.fetchSnapshot(contestId, since);
+        const snap = await (full ? deps.fetchSnapshot(contestId, since) : deps.fetchSnapshot(contestId, since, { counts: false }));
         if (stopped) return;
-        base = (snap.attempts || []).map(cloneAttempt);
-        for (const e of snap.events || []) {
-          const at = e.at ?? e.created_at;
-          snapshotKeys.add(alertKey({ attempt_id: e.attempt_id, type: e.type, at }));
-          if (at && (!since || ts(at) > ts(since))) since = at;
-        }
-        for (const a of base) if (a.last_event_at && (!since || ts(a.last_event_at) > ts(since))) since = a.last_event_at;
-        // live alerts the snapshot now contains are dropped; the rest stay on top of it
-        live = live.filter((al) => {
-          if (snapshotKeys.has(alertKey(al))) return false;
-          const row = base.find((b) => b.attempt_id === al.attempt_id);
-          return !(row && ts(al.at) <= ts(row.last_event_at));
-        });
+        // counts_included:false = events only. Absent / true (also an older backend that ignores the parameter) = full.
+        if (snap.counts_included === false) applyEvents(snap);
+        else applyFull(snap);
         error = null;
       } catch (e) {
         if (stopped) return;
@@ -298,7 +346,7 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
     stop() {
       if (stopped) return;
       stopped = true;
-      if (timer !== null) { clearIv(timer); timer = null; }
+      if (timer !== null) { clearIv(timer); clearIv(fullTimer); timer = null; fullTimer = null; }
       if (offVisibility) { offVisibility(); offVisibility = null; }
       if (channel) { try { void deps.supabase.removeChannel(channel); } catch { /* already gone */ } channel = null; }
       listeners.clear();
@@ -310,16 +358,19 @@ export function createProctorFeed(contestId: string, deps: ProctorFeedDeps): Pro
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    refresh,
+    refresh: () => refresh(true),
   };
 }
 
 // ── defaults wired to the app (the panel uses these) ──────
 
 /** GET /api/v1/contests/{id}/proctor[?since=ISO] with the teacher's token. */
-export async function fetchProctorSnapshot(contestId: string, since?: string): Promise<ProctorSnapshot> {
+export async function fetchProctorSnapshot(contestId: string, since?: string, opts?: SnapshotOptions): Promise<ProctorSnapshot> {
   const [{ getBackendApiBase }, { getAuthHeaders }] = await Promise.all([import("@/lib/apiBase"), import("@/lib/contestApi")]);
-  const qs = since ? `?since=${encodeURIComponent(since)}` : "";
+  const q: string[] = [];
+  if (since) q.push(`since=${encodeURIComponent(since)}`);
+  if (opts?.counts === false) q.push("counts=false");   // events only; the default (true) is the full snapshot
+  const qs = q.length ? `?${q.join("&")}` : "";
   const res = await fetch(`${getBackendApiBase()}/v1/contests/${encodeURIComponent(contestId)}/proctor${qs}`, {
     headers: await getAuthHeaders(),
     cache: "no-store",

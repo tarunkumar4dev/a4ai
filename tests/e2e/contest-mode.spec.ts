@@ -160,10 +160,18 @@ class Backend {
       }
       if (/\/submit$/.test(path)) return send(this.submit);
       if (/\/leaderboard$/.test(path)) return send({ status: 200, body: { contest_id: CID, title: "Contest mode test", total_attempts: 0, attempts: [] } });
-      if (/\/proctor$/.test(path)) return send({ status: 200, body: { contest_id: path.split("/")[0], attempts: [
-        { attempt_id: AID, student_name: "Asha Verma", status: "in_progress", warning_count: 1, device_switches: 0, last_event_at: "2026-12-24T10:05:00+00:00", counts: { tab_hidden: 1 } },
-        { attempt_id: "att-2", student_name: null, status: "submitted", warning_count: 0, device_switches: 0, last_event_at: null, counts: {} },
-      ], events: [{ attempt_id: AID, student_name: "Asha Verma", type: "tab_hidden", at: "2026-12-24T10:05:00+00:00", detail: null }] } });
+      if (/\/proctor$/.test(path)) {
+        // GET /proctor?since=ISO&counts=false: counts=false -> attempts [] and counts_included false (events only);
+        // the default is the full snapshot with counts_included true
+        const events = [{ attempt_id: AID, student_name: "Asha Verma", type: "tab_hidden", at: "2026-12-24T10:05:00+00:00", detail: null }];
+        if (url.searchParams.get("counts") === "false") {
+          return send({ status: 200, body: { contest_id: path.split("/")[0], attempts: [], counts_included: false, events } });
+        }
+        return send({ status: 200, body: { contest_id: path.split("/")[0], counts_included: true, attempts: [
+          { attempt_id: AID, student_name: "Asha Verma", status: "in_progress", warning_count: 1, device_switches: 0, last_event_at: "2026-12-24T10:05:00+00:00", counts: { tab_hidden: 1 } },
+          { attempt_id: "att-2", student_name: null, status: "submitted", warning_count: 0, device_switches: 0, last_event_at: null, counts: {} },
+        ], events } });
+      }
       if (path === "my") return send({ status: 200, body: { contests: this.myContests } });
       return send({ status: 404, body: { detail: "unmocked " + path } });
     });
@@ -884,6 +892,13 @@ test.describe("teacher: live view", () => {
     await expect(page.getByTestId(`proctor-row-${AID}`)).toContainText("Asha Verma");
     await expect(page.getByTestId("proctor-row-att-2")).toContainText("Student");
     await expect(page.getByTestId("proctor-row-att-2")).toContainText("No alerts");
+    // the first read is the full snapshot (no counts param); then events only every 3 s, which must not wipe the table
+    expect(be.of(/\/proctor$/)[0].query).not.toMatch(/counts=/);
+    await expect.poll(() => be.of(/\/proctor$/).some((c) => /counts=false/.test(c.query)), { timeout: 10_000 }).toBe(true);
+    await expect.poll(() => be.of(/\/proctor$/).filter((c) => /counts=false/.test(c.query)).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+    await expect(page.getByTestId(`proctor-row-${AID}`)).toContainText("Left the tab · 1");   // the boundary event is not counted twice
+    await expect(page.getByTestId("proctor-row-att-2")).toContainText("No alerts");           // still there
+    await expect(page.getByTestId("proctor-live-panel")).toContainText("Updating every few seconds");
     await page.getByRole("button", { name: "Close live view" }).first().click();
     await expect(page.getByTestId("proctor-live-panel")).toHaveCount(0);
     // teacher-facing text never says "AI"

@@ -1,7 +1,7 @@
 // src/components/contest/ProctorLivePanel.tsx — the teacher's live view of a running contest.
 // Students sorted by what to look at first (more than one face, looking away, device switch, left tab / full screen,
 // camera lost, others), then by the most recent alert. Alerts arrive over a private realtime channel; if it is down the
-// panel reads the server every 30 s while this page is visible (see src/lib/proctorChannel.ts).
+// panel reads the server (events every 3 s, the full table every 30 s) while this page is visible (see src/lib/proctorChannel.ts).
 // Mount it to open it, unmount it to close it: the channel and the timer are released on unmount.
 // Alerts are signals for the teacher to review, not proof that a student did anything wrong.
 import { useCallback, useEffect, useState } from "react";
@@ -34,7 +34,7 @@ export function typeLabel(type: string): string {
 
 const MODE_UI: Record<ProctorMode, { dot: string; text: string; label: string }> = {
   live: { dot: "bg-emerald-500 animate-pulse", text: "text-emerald-800", label: "Live" },
-  polling: { dot: "bg-amber-500", text: "text-amber-900", label: "Updating every 30 seconds" },
+  polling: { dot: "bg-amber-500", text: "text-amber-900", label: "Updating every few seconds" },
   paused: { dot: "bg-gray-400", text: "text-gray-700", label: "Paused while this page is hidden" },
 };
 

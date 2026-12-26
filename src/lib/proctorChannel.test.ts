@@ -97,7 +97,7 @@ function harness(snapshot: ProctorSnapshot = { attempts: [], events: [] }) {
     subscribe: vi.fn((cb) => { status = cb as (s: string) => void; return channel; }),
   };
   const supabase = { channel: vi.fn(() => channel), removeChannel: vi.fn() };
-  const fetchSnapshot = vi.fn(async (_id: string, _since?: string) => snapshot);
+  const fetchSnapshot = vi.fn(async (_id: string, _since?: string, _opts?: { counts?: boolean }) => snapshot);
   let visible = true;
   let visCb: (() => void) | null = null;
   const offVis = vi.fn();
@@ -170,16 +170,108 @@ describe("createProctorFeed", () => {
     expect(h.fetchSnapshot).toHaveBeenCalledTimes(1);
   });
 
-  it("polls every 30 s while the socket is down and the page is visible", async () => {
+  it("cadence while the socket is down and the page is visible: events only every 3 s, the full snapshot every 30 s", async () => {
     const h = harness();
     h.feed.start();
     await vi.advanceTimersByTimeAsync(0);
-    expect(h.fetchSnapshot).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(POLL_MS);
-    expect(h.fetchSnapshot).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(POLL_MS);
-    expect(h.fetchSnapshot).toHaveBeenCalledTimes(3);
+    expect(h.fetchSnapshot).toHaveBeenCalledTimes(1);                       // first load: the full snapshot
+    expect(h.fetchSnapshot.mock.calls[0][2]).toBeUndefined();
+    h.fetchSnapshot.mockClear();
+    await vi.advanceTimersByTimeAsync(POLL_MS);                             // 30 s
+    const eventsOnly = h.fetchSnapshot.mock.calls.filter((c) => c[2]?.counts === false);
+    const full = h.fetchSnapshot.mock.calls.filter((c) => c[2] === undefined);
+    expect(eventsOnly).toHaveLength(10);
+    expect(full).toHaveLength(1);
     expect(h.feed.getState().mode).toBe("polling");
+    await vi.advanceTimersByTimeAsync(POLL_MS);                             // the next 30 s: the same again
+    expect(h.fetchSnapshot.mock.calls.filter((c) => c[2]?.counts === false)).toHaveLength(20);
+    expect(h.fetchSnapshot.mock.calls.filter((c) => c[2] === undefined)).toHaveLength(2);
+  });
+
+  it("a full read asked for while an events-only one is running is not lost (it runs right after)", async () => {
+    const h = harness({ attempts: [att("a", { counts: { face_away: 1 }, last_event_at: "2026-12-24T10:00:00Z" })] });
+    let release: (() => void) | null = null;
+    h.feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    h.fetchSnapshot.mockClear();
+    h.fetchSnapshot.mockImplementationOnce(() => new Promise((res) => { release = () => res({ attempts: [], counts_included: false, events: [] }); }));
+    await vi.advanceTimersByTimeAsync(3000);                                // events-only read starts and hangs
+    expect(h.fetchSnapshot).toHaveBeenCalledTimes(1);
+    const full = h.feed.refresh();                                          // "Refresh" while it is running
+    expect(h.fetchSnapshot).toHaveBeenCalledTimes(1);
+    release!();
+    await full;
+    expect(h.fetchSnapshot).toHaveBeenCalledTimes(2);
+    expect(h.fetchSnapshot.mock.calls[1][2]).toBeUndefined();               // the second one is the full read
+  });
+
+  it("an events-only answer (counts_included: false) keeps the attempts table and counts the new events on top", async () => {
+    const snaps: ProctorSnapshot[] = [
+      { attempts: [att("a", { counts: { face_away: 1 }, last_event_at: "2026-12-24T10:00:00Z" }), att("b")], events: [{ attempt_id: "a", type: "face_away", at: "2026-12-24T10:00:00Z" }], counts_included: true },
+      { attempts: [], counts_included: false, events: [
+        { attempt_id: "a", student_name: "A", type: "tab_hidden", at: "2026-12-24T10:01:00Z", detail: null },
+        { attempt_id: "b", student_name: "B", type: "multiple_faces", at: "2026-12-24T10:01:30Z", detail: { faces: 2 } },
+        { attempt_id: "z", student_name: "Zed", type: "camera_lost", at: "2026-12-24T10:02:00Z", detail: null },
+      ] },
+      { attempts: [], counts_included: false, events: [{ attempt_id: "a", student_name: "A", type: "tab_hidden", at: "2026-12-24T10:01:00Z" }] },   // the boundary event again
+    ];
+    const h = harness();
+    h.fetchSnapshot.mockImplementation(async () => snaps.shift() as ProctorSnapshot);
+    h.feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.feed.getState().attempts).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(3000);                                // events only
+    const rows = Object.fromEntries(h.feed.getState().attempts.map((r) => [r.attempt_id, r]));
+    expect(Object.keys(rows).sort()).toEqual(["a", "b", "z"]);              // the table was NOT wiped; z is a new attempt
+    expect(rows.a.counts).toEqual({ face_away: 1, tab_hidden: 1 });
+    expect(rows.b.counts).toEqual({ multiple_faces: 1 });
+    expect(rows.z).toMatchObject({ student_name: "Zed", counts: { camera_lost: 1 } });
+    expect(h.feed.getState().error).toBeNull();
+    await vi.advanceTimersByTimeAsync(3000);                                // the same event comes back: not counted twice
+    expect(h.feed.getState().attempts.find((r) => r.attempt_id === "a")!.counts).toEqual({ face_away: 1, tab_hidden: 1 });
+  });
+
+  it("the next events-only read asks only for events after the newest one seen", async () => {
+    const h = harness({ attempts: [att("a", { last_event_at: "2026-12-24T10:00:00Z" })], events: [], counts_included: true });
+    h.feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    h.fetchSnapshot.mockClear();
+    h.fetchSnapshot.mockResolvedValueOnce({ attempts: [], counts_included: false, events: [{ attempt_id: "a", type: "face_away", at: "2026-12-24T10:03:00Z" }] });
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(h.fetchSnapshot.mock.calls[0][1]).toBe("2026-12-24T10:00:00Z");
+    expect(h.fetchSnapshot.mock.calls[1][1]).toBe("2026-12-24T10:03:00Z");
+  });
+
+  it("the full snapshot (30 s) replaces the counts, and drops the events it already contains", async () => {
+    const snaps: ProctorSnapshot[] = [
+      { attempts: [att("a")], events: [], counts_included: true },
+      { attempts: [], counts_included: false, events: [{ attempt_id: "a", student_name: "A", type: "face_away", at: "2026-12-24T10:01:00Z" }] },
+      { attempts: [att("a", { counts: { face_away: 1 }, last_event_at: "2026-12-24T10:01:00Z" })], counts_included: true, events: [] },
+    ];
+    const h = harness();
+    h.fetchSnapshot.mockImplementation(async () => snaps.shift() as ProctorSnapshot);
+    h.feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(h.feed.getState().attempts[0].counts.face_away).toBe(1);
+    await h.feed.refresh();                                                 // the full read: it contains that event
+    expect(h.feed.getState().attempts[0].counts.face_away).toBe(1);         // once, not twice
+  });
+
+  it("an older backend that ignores counts=false sends the full response: it replaces the state as before", async () => {
+    const snaps: ProctorSnapshot[] = [
+      { attempts: [att("a", { counts: { face_away: 1 }, last_event_at: "2026-12-24T10:00:00Z" })] },
+      { attempts: [att("a", { counts: { face_away: 2 }, last_event_at: "2026-12-24T10:02:00Z" }), att("b")] },   // no counts_included at all
+    ];
+    const h = harness();
+    h.fetchSnapshot.mockImplementation(async () => snaps.shift() as ProctorSnapshot);
+    h.feed.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(3000);                                // an events-only ask, answered with everything
+    const rows = h.feed.getState().attempts;
+    expect(rows.map((r) => r.attempt_id).sort()).toEqual(["a", "b"]);
+    expect(rows.find((r) => r.attempt_id === "a")!.counts.face_away).toBe(2);
   });
 
   it("stops polling while hidden, and catches up once when shown again", async () => {
@@ -193,8 +285,10 @@ describe("createProctorFeed", () => {
     h.setVisible(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(h.fetchSnapshot).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(POLL_MS);
-    expect(h.fetchSnapshot).toHaveBeenCalledTimes(3);
+    expect(h.fetchSnapshot.mock.calls[1][2]).toBeUndefined();               // the catch-up is the full snapshot
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(h.fetchSnapshot).toHaveBeenCalledTimes(3);                       // then the 3 s events-only polling carries on
+    expect(h.fetchSnapshot.mock.calls[2][2]).toEqual({ counts: false });
   });
 
   it("stops polling when the socket comes up, and reads once to fill the gap", async () => {
@@ -207,7 +301,7 @@ describe("createProctorFeed", () => {
     await vi.advanceTimersByTimeAsync(POLL_MS * 3);
     expect(h.fetchSnapshot).toHaveBeenCalledTimes(2);
     h.socket("CLOSED");
-    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await vi.advanceTimersByTimeAsync(3000);
     expect(h.fetchSnapshot).toHaveBeenCalledTimes(3);
   });
 
@@ -232,7 +326,7 @@ describe("createProctorFeed", () => {
     h.feed.start();
     await vi.advanceTimersByTimeAsync(0);
     h.fetchSnapshot.mockRejectedValueOnce(new Error("boom"));
-    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await vi.advanceTimersByTimeAsync(3000);
     const s = h.feed.getState();
     expect(s.error).toBe("boom");
     expect(s.attempts).toHaveLength(1);
