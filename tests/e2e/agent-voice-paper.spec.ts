@@ -18,13 +18,16 @@ const user = { id: USER, aud: "authenticated", role: "authenticated", email: "te
 const session = { access_token: jwt, refresh_token: "r1", token_type: "bearer", expires_in: 3600, expires_at: exp, user };
 const access = { institute_id: "inst-1", institute_name: "MSIT", primary_role: "teacher", home_route: "/dashboard", hod_department_ids: [], proctor_section_ids: [], teaching_batch_ids: ["b-1"] };
 
-// The request as the teacher says it. The mock adapter keys on "paper banao" (the real agent understands the sentence alone).
-const ASK = "Class 10 Maths, Chapter 3, 20 questions, medium difficulty paper banao";
-
+// Each language sends its own sentence: class 10, Maths, chapter 3, 20 questions, medium. The mock agent reads all three
+// (src/lib/agent/mockPaperRequest.ts); the blueprint it shows is checked in the panel language (header + section rows).
+const CHAPTER = "Pair of Linear Equations in Two Variables";
 const LANGS = [
-  { lang: "hinglish", confirm: "Haan, paper banao", bubble: "Haan, paper banao", edit: "Edit karke download karein", highlight: null },
-  { lang: "en", confirm: "Yes, make the paper", bubble: "Yes, make the paper", edit: "Edit and download", highlight: null },
-  { lang: "hi", confirm: "हाँ, पेपर बनाइए", bubble: "हाँ, पेपर बनाइए", edit: "एडिट करके डाउनलोड करें", highlight: null },
+  { lang: "hinglish", ask: "class 10 maths ka teesra chapter, 20 question ka medium paper bana do", head: [`Ch 3 · ${CHAPTER}`, "20 sawaal", "Medium", "50 marks"],
+    confirm: "Haan, paper banao", bubble: "Haan, paper banao", edit: "Edit karke download karein" },
+  { lang: "en", ask: "Make a Class 10 Maths paper: Chapter 3, 20 questions, medium difficulty", head: [`Ch 3 · ${CHAPTER}`, "20 questions", "Medium", "50 marks"],
+    confirm: "Yes, make the paper", bubble: "Yes, make the paper", edit: "Edit and download" },
+  { lang: "hi", ask: "दसवीं कक्षा गणित अध्याय तीन, बीस प्रश्न, मध्यम कठिनाई का पेपर बनाओ", head: [`अध्याय 3 · ${CHAPTER}`, "20 सवाल", "मध्यम", "50 अंक"],
+    confirm: "हाँ, पेपर बनाइए", bubble: "हाँ, पेपर बनाइए", edit: "एडिट करके डाउनलोड करें" },
 ] as const;
 
 const savedPaper = (id: string) => ({
@@ -79,12 +82,17 @@ for (const L of LANGS) {
     await page.goto("/dashboard?tab=agent");
     await expect(page.getByTestId("agent-workspace")).toBeVisible({ timeout: 30_000 });
     const input = chat(page).getByRole("combobox");
-    await input.fill(ASK);
+    await input.fill(L.ask);
     await input.press("Enter");
 
     // 1. the blueprint card, with the confirm button in the panel language
     const blueprint = chat(page).getByTestId("blueprint");
     await expect(blueprint).toBeVisible({ timeout: 30_000 });
+    // what the request named is in the card: Class 10 Mathematics, chapter 3, 20 questions, medium, 10 + 5 + 5 questions = 50 marks
+    await expect(blueprint.locator("header h4")).toHaveText("Blueprint · Class 10 Mathematics");
+    for (const piece of L.head) await expect(blueprint.locator("header p")).toContainText(piece);
+    for (const [sec, n] of [["A", "10"], ["B", "5"], ["C", "5"]]) await expect(blueprint.getByLabel(`Section ${sec} questions`)).toHaveValue(n);
+    await expect(blueprint.getByTestId("blueprint-total")).toContainText("Total 50 / 50");
     const confirm = blueprint.getByRole("button", { name: L.confirm });
     await expect(confirm).toBeEnabled();
     // 2. nothing is generated before the click: no paper, no navigation, no saved-paper request
@@ -109,6 +117,7 @@ for (const L of LANGS) {
     const paper = chat(page).getByTestId("paper-preview");
     await expect(paper).toBeVisible({ timeout: 30_000 });
     await expect(paper.getByTestId("paper-live-hint")).toBeVisible();
+    await expect(paper.getByTestId("paper-draft-badge")).toHaveCount(0); // a saved paper is not a "Draft"
     expect(page.url()).not.toContain("test-generator");
     await paper.getByRole("button", { name: L.edit }).click();
     await expect(page).toHaveURL(new URL(`/dashboard/test-generator?tab=ai&test=${id}`, page.url()).href);
