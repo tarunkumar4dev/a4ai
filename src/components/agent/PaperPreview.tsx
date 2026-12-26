@@ -86,8 +86,9 @@ export function PaperPreview({ ev, ctx, disabled, onSend, onPrefill, onOpenEdito
 }) {
   const { t } = useAgentT();
   const [keyOpen, setKeyOpen] = useState(false);
-  // A live paper is already saved: the per-question agent actions would not change it, so the menu is hidden
-  // and the teacher edits and downloads in the editor instead.
+  // A live paper is already saved (`test_id` = the saved test, contract 1.6): the per-question agent actions would not
+  // change it, so the menu is hidden and the teacher edits and downloads in the editor instead. The "Draft" badge is
+  // only for a paper that is not saved (a 1.5 backend, or an old chat), never for a saved one.
   const testId = typeof ev.test_id === "string" && ev.test_id ? ev.test_id : null;
   const sections: { name: string; qs: { q: PreviewQuestion; n: number }[] }[] = [];
   ev.questions.forEach((q, i) => {
@@ -104,8 +105,10 @@ export function PaperPreview({ ev, ctx, disabled, onSend, onPrefill, onOpenEdito
   return (
     <article className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card text-card-foreground" data-testid="paper-preview">
       <header className="border-b border-border px-4 pb-4 pt-3 text-center sm:px-6">
-        <p className="text-left"><span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Draft · abhi final nahi</span></p>
-        <h4 className="mt-2 text-base font-semibold">{ev.title}</h4>
+        {testId ? null : (
+          <p className="text-left" data-testid="paper-draft-badge"><span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Draft · abhi final nahi</span></p>
+        )}
+        <h4 className={`${testId ? "" : "mt-2 "}text-base font-semibold`}>{ev.title}</h4>
         {classLine ? <p className="mt-0.5 text-sm text-muted-foreground">{classLine}</p> : null}
         <div className="mt-3 flex items-center justify-between border-t border-border pt-2 text-xs font-medium sm:text-sm">
           <span>Time: {durationLabel(ev.duration_min)}</span>
