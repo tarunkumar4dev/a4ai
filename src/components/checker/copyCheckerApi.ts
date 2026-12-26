@@ -170,6 +170,9 @@ export interface CheckSheet {
    *  (marks, grace, name, roll no, a re-check). Cleared by the server when a new link is made. Missing before 70. */
   parent_link_revoked_at?: string | null;
   parent_link_revoked_reason?: "marks" | "student" | null;
+  /** CHECKER_TEACHER_EDIT: a teacher has set at least one question's marks by hand. Missing until that
+   *  column's migration is run - the edit itself still lands, so never rely on it being there. */
+  teacher_edited?: boolean | null;
   advice: Record<string, unknown> | null; advice_status: AdviceStatus;
 }
 
@@ -228,6 +231,26 @@ const get = (path: string) => checkerFetch(`${API}${path}`, "GET");
  *  Set VITE_AMBIGUITY_LENIENCY=true (Vercel env, then redeploy) once the migration is in. */
 export const LENIENCY_ENABLED =
   String(import.meta.env.VITE_AMBIGUITY_LENIENCY ?? "false").toLowerCase() === "true";
+
+/** Mirrors CHECKER_TEACHER_EDIT on the server, which 404s PATCH /sheets/{id}/edit-marks when its own flag is
+ *  off; this one keeps the pencil from appearing meanwhile. Set VITE_TEACHER_EDIT=true (Vercel env, then
+ *  redeploy) once the server flag is on. Editing marks does NOT clear review_blocked: the teacher still has to
+ *  press Approve afterwards (only approve_checked_copy may clear it). */
+export const TEACHER_EDIT_ENABLED =
+  String(import.meta.env.VITE_TEACHER_EDIT ?? "false").toLowerCase() === "true";
+
+/** What the server sends back for one edited question (teacher_edit.apply_edit + _edit_marks). */
+export type MarkEdit = {
+  question_label: string; original_ai_marks: number; teacher_marks: number;
+  max_marks: number; new_total: number; teacher_edited: boolean;
+};
+
+/** One question's marks, set by the teacher. `reason` is optional and kept with the question.
+ *  The server validates: the question must exist (404), marks >= 0, <= that question's max, and in steps
+ *  of 0.5 (400 with a sentence to show). */
+export const editQuestionMarks = (sheetId: string, questionLabel: string, teacherMarks: number, reason?: string) =>
+  checkerFetch(`${API}/sheets/${sheetId}/edit-marks`, "PATCH",
+    { question_label: questionLabel, teacher_marks: teacherMarks, reason: reason?.trim() || null }) as Promise<MarkEdit>;
 
 export type LeniencyPlan = {
   sub_id: string; copies: number; approved: number; links_dropped: number;
