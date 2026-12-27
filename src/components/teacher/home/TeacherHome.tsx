@@ -74,7 +74,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
     { label: "Video to quiz", icon: Video, onClick: () => p.onNavigate("/teacher/community-quiz/new") },
     { label: "PDF to contest", icon: FileUp, onClick: () => p.onNavigate("/dashboard/test-generator?tab=contest-pdf") },
     { label: "Host a contest", icon: Trophy, onClick: () => p.onNavigate("/contests") },
-    { label: "Worksheet studio", icon: LayoutGrid, onClick: p.onOpenWorksheet },
+    { label: "Junior Zone", icon: LayoutGrid, onClick: p.onOpenWorksheet },
     { label: "Flashcards", icon: Layers, onClick: () => p.onNavigate("/dashboard/flashcards") },
     { label: "Question bank", icon: Search, onClick: () => p.onNavigate("/practice") },
     { label: "Join an institute", icon: UserPlus, onClick: () => p.onNavigate("/join-institute") },
