@@ -11,7 +11,6 @@ export const HOURS = {
   daysAhead: 14,
 };
 export const TEAM_EMAIL = "a4ai.team@gmail.com";
-export const TEAM_PHONE = { href: "tel:+919310200167", label: "+91 93102 00167" };
 export const DEMO_MINUTES = 30;
 export const MAX_TOPICS = 4;
 
@@ -96,7 +95,7 @@ const stamp = (at: number) => new Date(at).toISOString().replace(/[-:]|\.\d{3}/g
 /** The event in the visitor's own calendar (success page and confirmation mail). */
 export const visitorEvent = (slot: string, ids: readonly string[]) => ({
   title: "a4ai demo", slot,
-  details: `Your a4ai demo.\nYou asked to see: ${topicLabels(ids).join(", ") || "A quick tour"}.\nQuestions: ${TEAM_EMAIL}, ${TEAM_PHONE.label}`,
+  details: `Your a4ai demo.\nYou asked to see: ${topicLabels(ids).join(", ") || "A quick tour"}.\nQuestions: ${TEAM_EMAIL}`,
 });
 
 export function googleCalendarUrl(o: { title: string; slot: string; details: string; guest?: string }): string {
