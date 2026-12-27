@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
-  featureColor, featureLabel, formatCount, formatInr, formatInrPerCall, formatPercent, sortByCost, topN, costPerCall,
+  featureColor, featureLabel, formatCount, formatInr, formatInrPerCall, formatPercent, sortByCost, topN, costPerCall, usedModels,
 } from "@/lib/costDashboard";
 import type { CostReport } from "@/lib/costDashboardApi";
 
@@ -27,7 +27,7 @@ function DataTable<T>({ headingId, cols, data, rowKey, empty }: {
       <TableHeader>
         <TableRow className="hover:bg-transparent">
           {cols.map((c) => (
-            <TableHead key={c.header} scope="col" className={`${th} ${c.right ? "text-right" : ""}`}
+            <TableHead key={c.header} scope="col" className={`${th} ${c.right ? "text-right" : ""} ${c.wide ? "hidden sm:table-cell" : ""}`}
               aria-sort={c.sort ? (c.sort.dir === "desc" ? "descending" : "ascending") : undefined}>
               {c.sort ? (
                 <button type="button" onClick={c.sort.toggle}
@@ -49,7 +49,7 @@ function DataTable<T>({ headingId, cols, data, rowKey, empty }: {
           <TableRow key={rowKey(row, i)}>
             {cols.map((c, ci) => ci === 0
               ? <TableHead key={c.header} scope="row" className={`h-auto ${td} font-medium`}>{c.cell(row)}</TableHead>
-              : <TableCell key={c.header} className={`${td} tabular-nums ${c.right ? "text-right" : ""}`}>{c.cell(row)}</TableCell>)}
+              : <TableCell key={c.header} className={`${td} tabular-nums ${c.right ? "text-right" : ""} ${c.wide ? "hidden sm:table-cell" : ""}`}>{c.cell(row)}</TableCell>)}
           </TableRow>
         ))}
       </TableBody>
@@ -81,11 +81,11 @@ export function FeatureTable({ report, labels }: { report: CostReport; labels: R
               {labels[r.feature] ?? featureLabel(r.feature, r.label)}
             </span>) },
           { header: "Calls", right: true, cell: (r) => formatCount(r.calls) },
-          { header: "Input tokens", right: true, cell: (r) => formatCount(r.input_tokens) },
-          { header: "Output tokens", right: true, cell: (r) => formatCount(r.output_tokens) },
           { header: "Cost (₹)", right: true, sort: { dir, toggle: () => setDir(dir === "desc" ? "asc" : "desc") }, cell: (r) => formatInr(r.cost_inr) },
           { header: "Per call", right: true, cell: (r) => formatInrPerCall(r.calls > 0 ? (Number.isFinite(r.cost_per_call_inr) ? r.cost_per_call_inr : costPerCall(r.cost_inr, r.calls)) : null) },
           { header: "Share", right: true, cell: (r) => formatPercent(r.cost_inr, total) },
+          { header: "Input tokens", right: true, wide: true, cell: (r) => formatCount(r.input_tokens) },
+          { header: "Output tokens", right: true, wide: true, cell: (r) => formatCount(r.output_tokens) },
         ]} />
     </Panel>
   );
@@ -95,14 +95,14 @@ export function ModelTable({ report }: { report: CostReport }) {
   const total = report.totals.cost_inr;
   return (
     <Panel id="cost-by-model" title="Cost by model">
-      <DataTable headingId="cost-by-model" data={sortByCost(report.by_model, "desc", (r) => r.model)} rowKey={(r) => r.model} empty="No model calls in this range."
+      <DataTable headingId="cost-by-model" data={sortByCost(usedModels(report.by_model), "desc", (r) => r.model)} rowKey={(r) => r.model} empty="No model calls in this range."
         cols={[
           { header: "Model", cell: (r) => r.model },
           { header: "Calls", right: true, cell: (r) => formatCount(r.calls) },
-          { header: "Input tokens", right: true, cell: (r) => formatCount(r.input_tokens) },
-          { header: "Output tokens", right: true, cell: (r) => formatCount(r.output_tokens) },
           { header: "Cost (₹)", right: true, cell: (r) => formatInr(r.cost_inr) },
           { header: "Share", right: true, cell: (r) => formatPercent(r.cost_inr, total) },
+          { header: "Input tokens", right: true, wide: true, cell: (r) => formatCount(r.input_tokens) },
+          { header: "Output tokens", right: true, wide: true, cell: (r) => formatCount(r.output_tokens) },
         ]} />
     </Panel>
   );

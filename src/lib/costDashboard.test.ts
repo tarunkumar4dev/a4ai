@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addDays, buildCostQuery, buildDailySeries, chartSummary, costPerCall, detectPreset, eachDay, featureColor, featureLabel,
   formatCount, formatDayLong, formatGeneratedAt, formatInr, formatInrCompact, formatInrPerCall, formatPercent, formatRangeLabel,
-  isIsoDay, istToday, mostExpensiveFeature, parseCostQuery, presetRange, seriesKey, sortByCost, spanDays, topN, validateRange,
+  isIsoDay, istToday, mostExpensiveFeature, parseCostQuery, presetRange, seriesKey, sortByCost, spanDays, topN, usedModels, validateRange,
 } from "./costDashboard";
 import type { CostByFeature } from "./costDashboardApi";
 
@@ -105,6 +105,9 @@ describe("rupee and number text", () => {
     expect(formatPercent(1, 3)).toBe("33.3%");
     expect(formatPercent(1, 2)).toBe("50%");
     expect(formatPercent(1, 0)).toBe("—");
+    expect(formatPercent(0, 10)).toBe("0%");
+    expect(formatPercent(0.001, 10)).toBe("<0.1%");
+    expect(formatPercent(0.01, 10)).toBe("0.1%");
   });
   it("cost per call with zero calls is null, never NaN", () => {
     expect(costPerCall(100, 4)).toBe(25);
@@ -152,6 +155,13 @@ describe("sorting", () => {
     expect(mostExpensiveFeature([row("a", 1), row("b", 3)])?.feature).toBe("b");
     expect(mostExpensiveFeature([row("a", 0)])).toBeNull();
     expect(mostExpensiveFeature([])).toBeNull();
+  });
+});
+
+describe("model rows", () => {
+  it("leaves out a row with no calls and no cost, keeps any row that did something", () => {
+    const rows = [{ m: "unknown", calls: 0, cost_inr: 0 }, { m: "a", calls: 3, cost_inr: 0 }, { m: "b", calls: 0, cost_inr: 0.5 }];
+    expect(usedModels(rows).map((r) => r.m)).toEqual(["a", "b"]);
   });
 });
 

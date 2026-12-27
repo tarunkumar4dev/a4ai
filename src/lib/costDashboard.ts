@@ -211,6 +211,7 @@ export function formatCount(v: unknown): string {
 /** `part` as a share of `total`: "46.3%"; "—" when there is no total to compare with. */
 export function formatPercent(part: number, total: number): string {
   if (!isNum(part) || !isNum(total) || total <= 0) return DASH;
+  if (part > 0 && (part / total) * 100 < 0.05) return "<0.1%";
   return `${Number(((part / total) * 100).toFixed(1))}%`;
 }
 
@@ -290,6 +291,11 @@ export function sortByCost<T extends { cost_inr: number }>(
 
 export function topN<T extends { cost_inr: number }>(rows: readonly T[], n = 10, name?: (row: T) => string): T[] {
   return sortByCost(rows, "desc", name).slice(0, n);
+}
+
+/** Model rows that did something: a row with 0 calls and ₹0 (the "unknown" bucket) is left out. */
+export function usedModels<T extends { calls: number; cost_inr: number }>(rows: readonly T[]): T[] {
+  return rows.filter((r) => r.calls > 0 || r.cost_inr > 0);
 }
 
 /** The feature with the highest spend; null when nothing was spent. */
