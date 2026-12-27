@@ -11,6 +11,8 @@ type Dir = "asc" | "desc";
 interface Col<T> {
   header: string;
   right?: boolean;
+  /** token columns: hidden on a phone so Cost stays on screen (the totals are in the Summary tiles) */
+  wide?: boolean;
   cell: (row: T) => ReactNode;
   /** the sortable column: current direction + toggle */
   sort?: { dir: Dir; toggle: () => void };
