@@ -11,13 +11,21 @@ export const SILENCE_AFTER_SPEECH_MS = 2500; // quiet this long after speech →
 export const SILENCE_NO_SPEECH_MS = 8000;    // nothing said at all → stop (and say "Dobara boliye")
 // Adaptive end of speech: a very short reply ("haan", "nahi", "10B") is over after a short pause, so it goes to STT
 // in about a second; anything longer keeps the patient SILENCE_AFTER_SPEECH_MS (people pause mid-sentence to think).
-export const SHORT_UTTERANCE_MS = 900;       // speech shorter than this counts as a short reply
+// 700 ms, not longer: "Class das ka…" + a thinking pause must not be cut off as if it were a one-word reply.
+export const SHORT_UTTERANCE_MS = 700;       // speech shorter than this counts as a short reply
 export const SILENCE_AFTER_SHORT_MS = 900;   // … and ends after this much quiet
+// Soft speech: phone mics with noise suppression + AGC often deliver a normal voice well under LEVEL_SPEECH. A frame
+// counts as (soft) voice when it is clearly above the quietest level heard in this recording; enough of it means the
+// clip is uploaded and STT decides — a clip is thrown away on the phone only when it really is silent.
+export const SOFT_LEVEL_MIN = 0.008;         // absolute floor for soft voice (RMS)
+export const SOFT_OVER_QUIET = 1.8;          // … and this many times the quietest frame so far
+// A meter that reads exact zeros (iOS AudioContext left suspended, some Bluetooth mics) cannot judge silence.
+export const DEAD_METER_MS = 1500;
 // Barge-in while the answer is being spoken (hot mic, echo-cancelled): voice clearly above the room AND above an
 // absolute floor for BARGE_MS → stop the answer and listen. Higher than LEVEL_SPEECH so the speaker's own audio
 // leaking into the mic does not trigger it.
 export const AUTO_SEND_PAUSE_MS = 5000;  // transcript + Edit shown this long (with a seconds countdown), then sent
-export const LEVEL_SPEECH = 0.06;        // RMS (0..1) above this = speech; calibrated per session by `noiseFloor`
+export const LEVEL_SPEECH = 0.045;       // RMS (0..1) above this = speech; calibrated per session by `noiseFloor`
 export const SPACE_HOLD_MS = 150;        // desktop: Space held longer than a keypress = talk
 export const LEVEL_BARGE = 0.12;
 export const BARGE_MS = 300;
@@ -29,6 +37,10 @@ export class SilenceDetector {
   private floor: number;
   private speechMs = 0;
   private lastTick: number | null = null;
+  private quietest = Infinity;       // lowest RMS heard in this recording (room level between words)
+  private softMs = 0;
+  private lastSoft: number | null = null;
+  private peak = 0;
   readonly threshold: number;
 
   constructor(opts: { noiseFloor?: number; threshold?: number } = {}) {
@@ -41,20 +53,34 @@ export class SilenceDetector {
     if (this.start === null) { this.start = now; this.lastTick = now; }
     const dt = this.lastTick === null ? 0 : now - this.lastTick;
     this.lastTick = now;
+    this.peak = Math.max(this.peak, rms);
+    if (rms > 0) this.quietest = Math.min(this.quietest, rms);   // exact zeros = analyser warm-up, not the room
     // noise floor: slow average of quiet frames, so a corridor fan is not "speech"
     const speaking = rms > Math.max(this.threshold, this.floor * 2.5);
     if (!speaking) this.floor = this.floor === 0 ? rms : this.floor * 0.95 + rms * 0.05;
     if (speaking) { this.lastSpeech = now; this.speechMs += dt; }
-    if (now - this.start >= MAX_MS) return this.speechMs >= MIN_SPEECH_MS ? "stop" : "empty";
-    if (this.lastSpeech === null) return now - this.start >= SILENCE_NO_SPEECH_MS ? "empty" : null;
-    const quiet = now - this.lastSpeech;
-    if (this.speechMs < SHORT_UTTERANCE_MS && this.speechMs >= MIN_SPEECH_MS && quiet >= SILENCE_AFTER_SHORT_MS) return "stop";
-    if (quiet >= SILENCE_AFTER_SPEECH_MS) return this.speechMs >= MIN_SPEECH_MS ? "stop" : "empty";
+    if (rms > Math.max(SOFT_LEVEL_MIN, this.quietest * SOFT_OVER_QUIET)) { this.lastSoft = now; this.softMs += dt; }
+    const elapsed = now - this.start;
+    if (elapsed >= MAX_MS) return this.worthUploading ? "stop" : "empty";
+    if (this.lastSpeech === null) {
+      // only soft voice so far: end it like speech (patient pause) instead of waiting out the no-speech timeout
+      if (this.softMs >= MIN_SPEECH_MS && this.lastSoft !== null && now - this.lastSoft >= SILENCE_AFTER_SPEECH_MS) return "stop";
+      if (elapsed >= SILENCE_NO_SPEECH_MS) return this.worthUploading ? "stop" : "empty";
+      return null;
+    }
+    const quiet = now - Math.max(this.lastSpeech, this.lastSoft ?? 0);   // since the last voice, loud or soft
+    const voiced = Math.max(this.speechMs, this.softMs);
+    if (this.speechMs >= MIN_SPEECH_MS && voiced < SHORT_UTTERANCE_MS && quiet >= SILENCE_AFTER_SHORT_MS) return "stop";
+    if (quiet >= SILENCE_AFTER_SPEECH_MS) return this.worthUploading ? "stop" : "empty";
     return null;
   }
 
   /** true when enough speech was heard to be worth uploading */
   get hasSpeech(): boolean { return this.speechMs >= MIN_SPEECH_MS; }
+  /** the meter has read nothing but exact zeros: it is broken, not the room silent */
+  get meterDead(): boolean { return this.start !== null && this.lastTick !== null && this.peak === 0 && this.lastTick - this.start >= DEAD_METER_MS; }
+  /** upload unless the clip is surely silent: loud speech, enough soft voice, or a meter that cannot tell */
+  get worthUploading(): boolean { return this.hasSpeech || this.softMs >= MIN_SPEECH_MS || this.meterDead; }
   get noiseFloor(): number { return this.floor; }
 }
 

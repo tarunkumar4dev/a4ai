@@ -1,21 +1,31 @@
 // src/context/CoinContext.tsx
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabaseClient';
-
+import { normalizeEventType, type CoinEventType } from '@/lib/coinRules';
 import { useAuth } from '@/providers/AuthProvider';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isValidUUID = (id?: string | null): boolean => !!id && UUID_REGEX.test(id);
 
 
-interface CoinTransaction {
+export interface CoinTransaction {
   id: string;
   userId: string;
   type: 'earn' | 'spend';
+  eventType?: CoinEventType | string;
+  source?: string;
+  questionId?: number | null;
+  sessionId?: string | null;
   amount: number;
   description: string;
   contestId?: string;
   createdAt: string;
+}
+
+export interface CoinSummarySnapshot {
+  practiceCoins: number;
+  practiceSolved: number;
 }
 
 interface Voucher {
@@ -33,14 +43,16 @@ interface Voucher {
 
 interface CoinContextType {
   coins: number;
-  /** The balance actually read from profiles.coins; null while loading or when it could not be read.
-   *  (`coins` falls back to 100 in those cases — never show that as someone's real balance.) */
+  /** The balance actually read from profiles.coins; null while loading or when it could not be read. */
   balance: number | null;
-  /** profiles.total_coins_earned as read; null when unknown (`totalEarned` falls back to 100). */
+  /** profiles.total_coins_earned as read; null when unknown. */
   earned: number | null;
   totalEarned: number;
   transactions: CoinTransaction[];
   vouchers: Voucher[];
+  coinSummary: CoinSummarySnapshot | null;
+  refreshCoins: () => Promise<void>;
+  applyCoinSnapshot: (newBalance: number, newTotalEarned?: number) => void;
   addCoins: (amount: number, description: string, contestId?: string) => void;
   spendCoins: (amount: number, description: string) => boolean;
   redeemVoucher: (voucherId: string) => Promise<boolean>;
@@ -59,7 +71,9 @@ export const CoinProvider: React.FC<CoinProviderProps> = ({ children }) => {
   const [earned, setEarned] = useState<number | null>(null);
   const [totalEarned, setTotalEarned] = useState(0);
   const [transactions, setTransactions] = useState<CoinTransaction[]>([]);
+  const [coinSummary, setCoinSummary] = useState<CoinSummarySnapshot | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const queryClient = useQueryClient();
 
   // Indian brand vouchers specifically for students
   const [vouchers] = useState<Voucher[]>([
@@ -248,23 +262,26 @@ export const CoinProvider: React.FC<CoinProviderProps> = ({ children }) => {
   const { user } = useAuth();
   const userId = user?.id;
 
-  // Keyed on the user id, not the user object: AuthProvider hands out a new
-  // object on every session/profile refresh, which used to load coins 3x per page.
-  useEffect(() => {
-    setBalance(null); // never show the previous user's balance on a shared device
-    setEarned(null);
-    if (userId) {
-      loadCoinData();
-    } else {
-      setIsLoading(false);
+  const applyCoinSnapshot = useCallback((newBalance: number, newTotalEarned?: number) => {
+    setBalance(newBalance);
+    setCoins(newBalance);
+    if (typeof newTotalEarned === 'number') {
+      setEarned(newTotalEarned);
+      setTotalEarned(newTotalEarned);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+    if (userId) {
+      queryClient.invalidateQueries({ queryKey: ['student', userId, 'coins'] });
+    }
+  }, [queryClient, userId]);
 
-  const loadCoinData = async () => {
-    if (!user || !isValidUUID(user.id)) {
-      setCoins(100);
-      setTotalEarned(100);
+  const loadCoinData = useCallback(async () => {
+    if (!userId || !isValidUUID(userId)) {
+      setBalance(null);
+      setEarned(null);
+      setCoins(0);
+      setTotalEarned(0);
+      setTransactions([]);
+      setCoinSummary(null);
       setIsLoading(false);
       return;
     }
@@ -273,164 +290,130 @@ export const CoinProvider: React.FC<CoinProviderProps> = ({ children }) => {
       const { data: profile, error } = await supabase
         .from('profiles')
         .select('coins, total_coins_earned')
-        .eq('id', user.id)
+        .eq('id', userId)
         .single();
 
-
       if (error) {
-        console.log('No profile found, using default coins');
-        setCoins(100);
-        setTotalEarned(100);
+        setBalance(null);
+        setEarned(null);
+        setCoins(0);
+        setTotalEarned(0);
       } else {
-        setBalance(typeof profile?.coins === "number" ? profile.coins : null);
-        setEarned(typeof profile?.total_coins_earned === "number" ? profile.total_coins_earned : null);
-        setCoins(profile?.coins || 100);
-        setTotalEarned(profile?.total_coins_earned || 100);
+        const nextBal = typeof profile?.coins === 'number' ? profile.coins : 0;
+        const nextEarned =
+          typeof profile?.total_coins_earned === 'number'
+            ? profile.total_coins_earned
+            : nextBal;
+        setBalance(nextBal);
+        setEarned(nextEarned);
+        setCoins(nextBal);
+        setTotalEarned(nextEarned);
       }
 
-      const { data: txData, error: txError } = await supabase
+      // Extended ledger columns (migration 42) with graceful fallback to legacy columns.
+      let txData: Record<string, unknown>[] | null = null;
+      const extRes = await supabase
         .from('coin_transactions')
-        .select('id, user_id, type, amount, description, contest_id, created_at')
-        .eq('user_id', user.id)
+        .select('id, user_id, type, event_type, source, question_id, session_id, amount, description, contest_id, created_at')
+        .eq('user_id', userId)
         .order('created_at', { ascending: false })
-        .limit(20);
+        .limit(25);
 
-      if (!txError && txData) {
-        setTransactions(txData.map(tx => ({
-          id: tx.id,
-          userId: tx.user_id,
-          type: tx.type,
-          amount: tx.amount,
-          description: tx.description,
-          contestId: tx.contest_id,
-          createdAt: tx.created_at
-        })));
+      if (extRes.error) {
+        const legacyRes = await supabase
+          .from('coin_transactions')
+          .select('id, user_id, type, amount, description, contest_id, created_at')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(25);
+        if (!legacyRes.error) txData = legacyRes.data as Record<string, unknown>[] | null;
+      } else {
+        txData = extRes.data as Record<string, unknown>[] | null;
+      }
+
+      if (txData) {
+        setTransactions(
+          txData.map((tx) => ({
+            id: String(tx.id ?? ''),
+            userId: String(tx.user_id ?? userId),
+            type: tx.type === 'spend' || Number(tx.amount ?? 0) < 0 ? 'spend' : 'earn',
+            eventType: normalizeEventType(
+              typeof tx.event_type === 'string' ? tx.event_type : undefined,
+              typeof tx.type === 'string' ? tx.type : undefined,
+              Number(tx.amount ?? 0),
+            ),
+            source: typeof tx.source === 'string' ? tx.source : undefined,
+            questionId: typeof tx.question_id === 'number' ? tx.question_id : null,
+            sessionId: typeof tx.session_id === 'string' ? tx.session_id : null,
+            amount: Number(tx.amount ?? 0),
+            description: String(tx.description ?? ''),
+            contestId: typeof tx.contest_id === 'string' ? tx.contest_id : undefined,
+            createdAt: String(tx.created_at ?? ''),
+          }))
+        );
+      }
+
+      // Best-effort RPC reconciliation snapshot (harmless if RPC missing or empty on mocks)
+      try {
+        const { data: rpcSummary } = await supabase.rpc('get_my_coin_summary');
+        if (rpcSummary && typeof rpcSummary === 'object' && typeof (rpcSummary as Record<string, unknown>).balance === 'number') {
+          const s = rpcSummary as Record<string, unknown>;
+          const bal = Number(s.balance);
+          const tot = Number(s.total_earned ?? bal);
+          setBalance(bal);
+          setCoins(bal);
+          setEarned(tot);
+          setTotalEarned(tot);
+          setCoinSummary({
+            practiceCoins: Number(s.practice_coins ?? 0),
+            practiceSolved: Number(s.practice_solved ?? 0),
+          });
+        }
+      } catch {
+        // Ignore when get_my_coin_summary is unavailable in older envs/mocks
       }
     } catch (error) {
       console.error('Error loading coin data:', error);
-      setCoins(100);
-      setTotalEarned(100);
+      setBalance(null);
+      setEarned(null);
+      setCoins(0);
+      setTotalEarned(0);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [userId]);
 
-  const addCoins = async (amount: number, description: string, contestId?: string) => {
-    if (!user || !isValidUUID(user.id)) return;
-
-    try {
-      const newCoinBalance = coins + amount;
-      const newTotalEarned = totalEarned + amount;
-
-      setCoins(newCoinBalance);
-      setBalance((b) => (b == null ? null : newCoinBalance));
-      setTotalEarned(newTotalEarned);
-
-      const { error: updateError } = await supabase
-        .from('profiles')
-        .upsert({
-          id: user.id,
-          coins: newCoinBalance,
-          total_coins_earned: newTotalEarned,
-          updated_at: new Date().toISOString()
-        }, {
-          onConflict: 'id'
-        });
-
-      if (updateError) {
-        console.error('Error updating coins in database:', updateError);
-        setCoins(coins);
-        setBalance((b) => (b == null ? null : coins));
-        setTotalEarned(totalEarned);
-        return;
-      }
-
-      const { error: txError } = await supabase
-        .from('coin_transactions')
-        .insert({
-          user_id: user.id,
-          type: 'earn',
-          amount,
-          description,
-          contest_id: contestId,
-          created_at: new Date().toISOString()
-        });
-
-      if (txError) {
-        console.error('Error recording transaction:', txError);
-      }
-
-      await loadCoinData();
-    } catch (error) {
-      console.error('Error adding coins:', error);
-      setCoins(coins);
-      setBalance((b) => (b == null ? null : coins));
-      setTotalEarned(totalEarned);
+  useEffect(() => {
+    setBalance(null); // never show the previous user's balance on a shared device
+    setEarned(null);
+    setTransactions([]);
+    setCoinSummary(null);
+    if (userId) {
+      setIsLoading(true);
+      void loadCoinData();
+    } else {
+      setCoins(0);
+      setTotalEarned(0);
+      setIsLoading(false);
     }
-  };
+  }, [userId, loadCoinData]);
 
-  const spendCoins = async (amount: number, description: string): Promise<boolean> => {
-    if (!user || !isValidUUID(user.id) || coins < amount) return false;
+  // Client-side coin tampering mutations are intentionally disabled: all real coin
+  // credits/debits MUST occur inside trusted Postgres RPCs (migration 30/42).
+  const addCoins = useCallback(() => {
+    console.warn('Direct client coin updates are disabled; coins are awarded server-side only.');
+    void loadCoinData();
+  }, [loadCoinData]);
 
-
-    try {
-      const newCoinBalance = coins - amount;
-      setCoins(newCoinBalance);
-      setBalance((b) => (b == null ? null : newCoinBalance));
-
-      const { error: updateError } = await supabase
-        .from('profiles')
-        .update({
-          coins: newCoinBalance,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', user.id);
-
-      if (updateError) {
-        console.error('Error spending coins in database:', updateError);
-        setCoins(coins);
-        setBalance((b) => (b == null ? null : coins));
-        return false;
-      }
-
-      const { error: txError } = await supabase
-        .from('coin_transactions')
-        .insert({
-          user_id: user.id,
-          type: 'spend',
-          amount,
-          description,
-          created_at: new Date().toISOString()
-        });
-
-      if (txError) {
-        console.error('Error recording spend transaction:', txError);
-      }
-
-      await loadCoinData();
-      return true;
-    } catch (error) {
-      console.error('Error spending coins:', error);
-      setCoins(coins);
-      setBalance((b) => (b == null ? null : coins));
-      return false;
-    }
-  };
-
-  const redeemVoucher = async (voucherId: string): Promise<boolean> => {
-    const voucher = vouchers.find(v => v.id === voucherId);
-    if (!voucher || coins < voucher.coinsRequired) {
-      return false;
-    }
-
-    const success = await spendCoins(voucher.coinsRequired, `Redeemed: ${voucher.name}`);
-    if (success) {
-      // In a real app, you would generate and send the voucher code here
-      alert(`🎉 Congratulations! You've successfully redeemed ${voucher.name}!\n\nVoucher Value: ${voucher.value}\nCode will be sent to your email within 24 hours.`);
-      return true;
-    }
+  const spendCoins = useCallback((): boolean => {
+    console.warn('Direct client coin spending is disabled.');
+    void loadCoinData();
     return false;
-  };
+  }, [loadCoinData]);
+
+  const redeemVoucher = useCallback(async (): Promise<boolean> => {
+    return false;
+  }, []);
 
   const value: CoinContextType = {
     coins,
@@ -439,6 +422,9 @@ export const CoinProvider: React.FC<CoinProviderProps> = ({ children }) => {
     totalEarned,
     transactions,
     vouchers,
+    coinSummary,
+    refreshCoins: loadCoinData,
+    applyCoinSnapshot,
     addCoins,
     spendCoins,
     redeemVoucher,

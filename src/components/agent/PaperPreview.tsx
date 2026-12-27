@@ -2,7 +2,9 @@
 // one-line description, marks right-aligned, case-study box, collapsible answer key. Every question has a menu
 // (Replace / Easier / Harder / Change marks) that talks back to the agent. Math: AgentMath (KaTeX trust:false + DOMPurify).
 import { useState } from "react";
-import { AlertTriangle, ChevronDown, KeyRound, MoreVertical, Replace, TrendingDown, TrendingUp, XCircle, Hash } from "lucide-react";
+import { AlertTriangle, ChevronDown, KeyRound, MoreVertical, Pencil, Replace, TrendingDown, TrendingUp, XCircle, Hash } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useAgentT } from "@/lib/agent/i18n";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -76,11 +78,18 @@ function QuestionMenu({ n, q, disabled, onAction }: { n: number; q: PreviewQuest
   );
 }
 
-export function PaperPreview({ ev, ctx, disabled, onSend, onPrefill }: {
+export function PaperPreview({ ev, ctx, disabled, onSend, onPrefill, onOpenEditor }: {
   ev: PaperPreviewEvent; ctx?: PaperContext; disabled?: boolean;
   onSend: (text: string) => void; onPrefill: (text: string) => void;
+  /** Live paper (ev.test_id set, already saved): the "Edit and download" button calls this with the test id. */
+  onOpenEditor?: (testId: string) => void;
 }) {
+  const { t } = useAgentT();
   const [keyOpen, setKeyOpen] = useState(false);
+  // A live paper is already saved (`test_id` = the saved test, contract 1.6): the per-question agent actions would not
+  // change it, so the menu is hidden and the teacher edits and downloads in the editor instead. The "Draft" badge is
+  // only for a paper that is not saved (a 1.5 backend, or an old chat), never for a saved one.
+  const testId = typeof ev.test_id === "string" && ev.test_id ? ev.test_id : null;
   const sections: { name: string; qs: { q: PreviewQuestion; n: number }[] }[] = [];
   ev.questions.forEach((q, i) => {
     const last = sections[sections.length - 1];
@@ -96,8 +105,10 @@ export function PaperPreview({ ev, ctx, disabled, onSend, onPrefill }: {
   return (
     <article className="min-w-0 overflow-hidden rounded-2xl border border-border bg-card text-card-foreground" data-testid="paper-preview">
       <header className="border-b border-border px-4 pb-4 pt-3 text-center sm:px-6">
-        <p className="text-left"><span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Draft · abhi final nahi</span></p>
-        <h4 className="mt-2 text-base font-semibold">{ev.title}</h4>
+        {testId ? null : (
+          <p className="text-left" data-testid="paper-draft-badge"><span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Draft · abhi final nahi</span></p>
+        )}
+        <h4 className={`${testId ? "" : "mt-2 "}text-base font-semibold`}>{ev.title}</h4>
         {classLine ? <p className="mt-0.5 text-sm text-muted-foreground">{classLine}</p> : null}
         <div className="mt-3 flex items-center justify-between border-t border-border pt-2 text-xs font-medium sm:text-sm">
           <span>Time: {durationLabel(ev.duration_min)}</span>
@@ -144,7 +155,7 @@ export function PaperPreview({ ev, ctx, disabled, onSend, onPrefill }: {
                     <span className="flex shrink-0 items-center gap-1.5 pl-2">
                       <StatusMark status={q.status} />
                       <span className="min-w-[1.5rem] text-right font-medium tabular-nums" aria-label={`${num(q.marks)} marks`}>{num(q.marks)}</span>
-                      <QuestionMenu n={n} q={q} disabled={disabled} onAction={(a) => act(n, q, a)} />
+                      {testId ? null : <QuestionMenu n={n} q={q} disabled={disabled} onAction={(a) => act(n, q, a)} />}
                     </span>
                   </div>
                 </li>
@@ -177,6 +188,15 @@ export function PaperPreview({ ev, ctx, disabled, onSend, onPrefill }: {
           </ol>
         </CollapsibleContent>
       </Collapsible>
+
+      {testId ? (
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 sm:px-6">
+          <p data-testid="paper-live-hint" className="min-w-0 flex-1 text-sm text-muted-foreground">{t("paper.liveEditHint")}</p>
+          <Button type="button" className="h-11" disabled={!onOpenEditor} onClick={() => onOpenEditor?.(testId)}>
+            <Pencil aria-hidden="true" className="mr-2 h-4 w-4" />{t("paper.editAndDownload")}
+          </Button>
+        </footer>
+      ) : null}
     </article>
   );
 }

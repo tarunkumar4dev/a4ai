@@ -7,7 +7,7 @@ import { ArrowRight, Check, FileText } from "lucide-react";
 const CHAPTERS = [
   { num: "01", name: "Real Numbers", qs: "8 Questions", marks: "16 Marks" },
   { num: "02", name: "Polynomials", qs: "12 Questions", marks: "32 Marks" },
-  { num: "03", name: "Pair of Linear Equations", qs: "12 Questions", marks: "32 Marks" },
+  { num: "03", name: "Pair of Linear Equations in Two Variables", qs: "12 Questions", marks: "32 Marks" },
 ];
 
 export default function TestGeneratorPreview() {

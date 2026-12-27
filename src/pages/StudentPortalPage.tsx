@@ -37,6 +37,7 @@ import { portalSupabase as supabase } from "@/lib/supabasePortalClient";
 import StudentCalendar, { type CalEvent } from "@/components/student/StudentCalendar";
 import UploadAttempts, { type UploadTokens } from "@/components/student/UploadAttempts";
 import TestMarksView, { LatestTestMarks } from "@/components/student/TestMarksView";
+import { isStudentAssignmentMode } from "@/lib/documentContract";
 // pure helpers only; the marks are read with the portal client below (get_portal_test_marks, migration 50)
 import { isMissingFunction, parseStudentMarks, type StudentTestResult } from "@/lib/classTests";
 
@@ -123,7 +124,12 @@ function statusOf(a: Assignment): { label: string; fg: string; bg: string } {
   const sub = a.submission;
   if (!sub) return { label: "Pending", fg: "#C2410C", bg: "#FFF1E3" };
   if (isDone(sub.status)) {
-    return { label: sub.grade != null ? `Graded · ${sub.grade}/${a.max_marks ?? "?"}` : "Graded", fg: "#047857", bg: "#E4F8F3" };
+    const noMarks = isStudentAssignmentMode(a);
+    return {
+      label: !noMarks && sub.grade != null ? `Graded · ${sub.grade}/${a.max_marks ?? "?"}` : noMarks ? "Reviewed" : "Graded",
+      fg: "#047857",
+      bg: "#E4F8F3",
+    };
   }
   if (sub.status === "rejected") return { label: "Not accepted", fg: "#B42318", bg: "#FFF1F0" };
   return { label: "Submitted", fg: "#5B4BC4", bg: "#EFEDFF" };
@@ -295,7 +301,7 @@ export default function StudentPortalPage() {
     asgns.forEach((a) => {
       if (a.deadline) evts.push({
         id: `asgn-${a.id}`, title: `📋 ${a.title}`,
-        description: `Assignment deadline${a.max_marks ? ` · ${a.max_marks} marks` : ""}`,
+        description: `Assignment deadline${a.max_marks && !isStudentAssignmentMode(a) ? ` · ${a.max_marks} marks` : ""}`,
         event_type: "deadline", start_time: a.deadline, all_day: false,
         color: "#F59E0B", is_assignment: true,
       });
@@ -519,7 +525,9 @@ export default function StudentPortalPage() {
             <span className="block truncate text-[16px] font-bold">{a.title}</span>
             <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[13px] font-medium text-[#5D6570]">
               {dl && <span className="inline-flex items-center gap-1" style={{ color: dl.color }}><Clock className="h-3.5 w-3.5" aria-hidden="true" />{dl.text}</span>}
-              {a.max_marks != null && <span className="inline-flex items-center gap-1"><Star className="h-3.5 w-3.5" aria-hidden="true" />{a.max_marks} marks</span>}
+              {a.max_marks != null && !isStudentAssignmentMode(a) && (
+                <span className="inline-flex items-center gap-1"><Star className="h-3.5 w-3.5" aria-hidden="true" />{a.max_marks} marks</span>
+              )}
               {a.batch_name && a.batch_name !== student.batch_name && <span>{a.batch_name}</span>}
             </span>
           </span>
@@ -675,7 +683,9 @@ export default function StudentPortalPage() {
           <h1 className="mt-3 break-words font-halenoir text-2xl font-bold sm:text-[1.9rem]">{activeAssignment.title}</h1>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-[14px] font-semibold text-[#5D6570]">
             {dl && <span className="inline-flex items-center gap-1.5 text-[#1B1B1B]"><Clock className="h-4 w-4" aria-hidden="true" />{dl.text}</span>}
-            {activeAssignment.max_marks != null && <span className="inline-flex items-center gap-1.5"><Star className="h-4 w-4" aria-hidden="true" />{activeAssignment.max_marks} marks</span>}
+            {activeAssignment.max_marks != null && !isStudentAssignmentMode(activeAssignment) && (
+              <span className="inline-flex items-center gap-1.5"><Star className="h-4 w-4" aria-hidden="true" />{activeAssignment.max_marks} marks</span>
+            )}
             {activeAssignment.file_url && <span className="inline-flex items-center gap-1.5"><Paperclip className="h-4 w-4" aria-hidden="true" />PDF attached</span>}
           </div>
         </div>
@@ -702,10 +712,15 @@ export default function StudentPortalPage() {
 
             {sub && sub.status === "graded" && (
               <div className="mt-3 rounded-[20px] p-5" style={{ backgroundImage: TILE.mint.bg }}>
-                <p className="flex items-center gap-2 text-[14px] font-bold text-[#047857]"><CheckCircle2 className="h-5 w-5" aria-hidden="true" /> Graded</p>
-                <p className="mt-1 text-3xl font-bold text-[#047857]">
-                  {sub.grade ?? "—"} <span className="text-[15px] font-semibold text-[#374151]">/ {activeAssignment.max_marks || "?"}</span>
+                <p className="flex items-center gap-2 text-[14px] font-bold text-[#047857]">
+                  <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                  {isStudentAssignmentMode(activeAssignment) ? "Reviewed (Assignment)" : "Graded"}
                 </p>
+                {!isStudentAssignmentMode(activeAssignment) && (
+                  <p className="mt-1 text-3xl font-bold text-[#047857]">
+                    {sub.grade ?? "—"} <span className="text-[15px] font-semibold text-[#374151]">/ {activeAssignment.max_marks || "?"}</span>
+                  </p>
+                )}
                 {sub.feedback && <p className="mt-3 rounded-xl bg-white/80 p-3 text-[14px]">{sub.feedback}</p>}
               </div>
             )}
@@ -770,7 +785,11 @@ export default function StudentPortalPage() {
 
   const activityItems = [
     ...graded.map(a => ({
-      Icon: CheckCircle2, color: "#047857", text: `Graded: ${a.title} — ${a.submission?.grade ?? "—"}/${a.max_marks || "?"}`,
+      Icon: CheckCircle2,
+      color: "#047857",
+      text: isStudentAssignmentMode(a)
+        ? `Reviewed: ${a.title}`
+        : `Graded: ${a.title} — ${a.submission?.grade ?? "—"}/${a.max_marks || "?"}`,
       time: a.submission?.submitted_at || a.created_at,
     })),
     ...assignments.map(a => ({ Icon: ClipboardList, color: "#5B4BC4", text: `New assignment: ${a.title}`, time: a.created_at })),
@@ -939,7 +958,7 @@ export default function StudentPortalPage() {
                           <button type="button" onClick={() => openAssignment(a)} className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl px-2 py-2 text-left hover:bg-[#F7F8FA]">
                             <span className="truncate text-[14px] font-semibold">{a.title}</span>
                             <span className="shrink-0 rounded-full px-2.5 py-1 text-[12px] font-bold text-[#047857]" style={{ background: "#E4F8F3" }}>
-                              {a.submission?.grade ?? "—"}/{a.max_marks || "?"}
+                              {isStudentAssignmentMode(a) ? "Reviewed" : `${a.submission?.grade ?? "—"}/${a.max_marks || "?"}`}
                             </span>
                           </button>
                         </li>

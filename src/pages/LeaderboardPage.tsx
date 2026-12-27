@@ -1,601 +1,632 @@
-// src/pages/LeaderboardPage.tsx
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Trophy, 
-  Medal, 
-  TrendingUp, 
-  Search, 
-  Filter,
-  ChevronRight,
-  Star,
-  Crown,
-  Sparkles,
-  Flame,
-  Target,
-  Zap,
-  Users,
-  Award,
-  BarChart3,
-  TrendingDown,
-  Minus
-} from 'lucide-react';
-import confetti from 'canvas-confetti';
+// /leaderboard & /contests/leaderboard (without ?c/?id) — Real server-backed Student Leaderboard.
+// Privacy-safe & deterministic: ranks eligible students by verified coins earned, solved count,
+// accuracy, and timestamp tie-breakers via get_student_leaderboard RPC.
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  ArrowRight, ChevronLeft, ChevronRight, Crown, Flame, Info, Medal, Search, ShieldCheck, Target, Trophy, X,
+} from "lucide-react";
+import { avatarColour, initials } from "@/lib/leaderboard";
+import {
+  LEADERBOARD_CLASSES, LEADERBOARD_PAGE_SIZE, LEADERBOARD_TIMEFRAMES, isAuthLeaderboardError, isMissingLeaderboardRpcError, useStudentLeaderboard,
+  type LeaderboardClassFilter, type LeaderboardTimeframe, type StudentLeaderboardEntry,
+} from "@/lib/studentLeaderboard";
+import { HeroBanner, EYEBROW, ON_DARK_BTN } from "@/components/student/Banner";
+import { BadgeTierPill } from "@/components/student/AchievementBadge";
+import { GoldCoin } from "@/components/student/GoldCoin";
+import { EmptyState, ErrorState, SectionHeader, SideCard, StudentLayout, useStudentShell } from "@/components/student/Parts";
+import { BTN_PRIMARY_MD, BTN_SECONDARY_MD, FOCUS_RING } from "@/components/student/ui";
+import { cn } from "@/lib/utils";
 
-const LeaderboardPage = () => {
-  const [leaderboardData, setLeaderboardData] = useState([
-    { 
-      id: 1, 
-      rank: 1, 
-      name: 'Harsh Kumar', 
-      score: 7090, 
-      college: 'PTU Main Campus', 
-      avatarColor: 'from-[#FFD700] via-[#FFA500] to-[#FF8C00]', 
-      progress: 98, 
-      change: 'up', 
-      streak: 12,
-      achievements: ['Top Performer', 'Weekly King'],
-      level: 'Diamond',
-      dailyGain: '+327'
-    },
-    { 
-      id: 2, 
-      rank: 2, 
-      name: 'Shahil Siddhant', 
-      score: 3190, 
-      college: 'PTU Delhi Campus', 
-      avatarColor: 'from-[#C0C0C0] via-[#A0A0A0] to-[#808080]', 
-      progress: 85, 
-      change: 'up', 
-      streak: 8,
-      achievements: ['Rising Star'],
-      level: 'Platinum',
-      dailyGain: '+189'
-    },
-    { 
-      id: 3, 
-      rank: 3, 
-      name: 'Shivam Kumar', 
-      score: 1856, 
-      college: 'PTU Chandigarh Campus', 
-      avatarColor: 'from-[#CD7F32] via-[#B87333] to-[#966919]', 
-      progress: 76, 
-      change: 'up', 
-      streak: 5,
-      achievements: ['Consistent'],
-      level: 'Gold',
-      dailyGain: '+112'
-    },
-    { 
-      id: 4, 
-      rank: 4, 
-      name: 'Priya Sharma', 
-      score: 1789, 
-      college: 'PTU Main Campus', 
-      avatarColor: 'from-[#FF6B9D] via-[#FF4081] to-[#E91E63]', 
-      progress: 72, 
-      change: 'down', 
-      streak: 3,
-      level: 'Gold',
-      dailyGain: '-45'
-    },
-    { 
-      id: 5, 
-      rank: 5, 
-      name: 'Rahul Verma', 
-      score: 1654, 
-      college: 'PTU Mumbai Campus', 
-      avatarColor: 'from-[#4FC3F7] via-[#29B6F6] to-[#0288D1]', 
-      progress: 68, 
-      change: 'stable', 
-      streak: 7,
-      level: 'Silver',
-      dailyGain: '+12'
-    },
-    { 
-      id: 6, 
-      rank: 6, 
-      name: 'Anjali Singh', 
-      score: 1543, 
-      college: 'PTU Main Campus', 
-      avatarColor: 'from-[#BA68C8] via-[#AB47BC] to-[#8E24AA]', 
-      progress: 65, 
-      change: 'up', 
-      streak: 4,
-      level: 'Silver',
-      dailyGain: '+98'
-    },
-    { 
-      id: 7, 
-      rank: 7, 
-      name: 'Vikram Patel', 
-      score: 1421, 
-      college: 'PTU Ahmedabad Campus', 
-      avatarColor: 'from-[#66BB6A] via-[#4CAF50] to-[#388E3C]', 
-      progress: 61, 
-      change: 'up', 
-      streak: 6,
-      level: 'Silver',
-      dailyGain: '+76'
-    },
-    { 
-      id: 8, 
-      rank: 8, 
-      name: 'Neha Gupta', 
-      score: 1387, 
-      college: 'PTU Delhi Campus', 
-      avatarColor: 'from-[#26C6DA] via-[#00BCD4] to-[#0097A7]', 
-      progress: 58, 
-      change: 'down', 
-      streak: 2,
-      level: 'Bronze',
-      dailyGain: '-21'
-    },
-    { 
-      id: 9, 
-      rank: 9, 
-      name: 'Amit Yadav', 
-      score: 1256, 
-      college: 'PTU Main Campus', 
-      avatarColor: 'from-[#FF7043] via-[#FF5722] to-[#D84315]', 
-      progress: 54, 
-      change: 'down', 
-      streak: 1,
-      level: 'Bronze',
-      dailyGain: '-33'
-    },
-    { 
-      id: 10, 
-      rank: 10, 
-      name: 'Sneha Reddy', 
-      score: 1198, 
-      college: 'PTU Hyderabad Campus', 
-      avatarColor: 'from-[#7986CB] via-[#5C6BC0] to-[#3949AB]', 
-      progress: 52, 
-      change: 'up', 
-      streak: 9,
-      achievements: ['Comeback Kid'],
-      level: 'Bronze',
-      dailyGain: '+154'
-    },
-  ]);
+function parseClassFilter(raw: string | null): LeaderboardClassFilter {
+  return raw === "9" || raw === "10" || raw === "11" || raw === "12" ? raw : "all";
+}
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [timeframe, setTimeframe] = useState('weekly');
-  const [selectedCollege, setSelectedCollege] = useState('all');
-  const [viewMode, setViewMode] = useState('list');
-  const [celebrate, setCelebrate] = useState(false);
+function parseTimeframe(raw: string | null): LeaderboardTimeframe {
+  return raw === "month" || raw === "week" ? raw : "all_time";
+}
 
-  const userRank = { rank: 42, name: 'You', score: 856, progress: 45, change: 'up', streak: 3 };
+function AvatarBadge({ name, size = "md" }: { name: string; size?: "sm" | "md" | "lg" }) {
+  const cls = size === "lg" ? "h-12 w-12 text-[15px]" : size === "sm" ? "h-8 w-8 text-[11px]" : "h-9 w-9 text-[12px]";
+  return (
+    <span
+      className={cn("grid shrink-0 place-items-center rounded-full font-halenoir font-extrabold text-white", cls)}
+      style={{ backgroundColor: avatarColour(name) }}
+      aria-hidden
+    >
+      {initials(name)}
+    </span>
+  );
+}
 
-  useEffect(() => {
-    if (celebrate) {
-      confetti({
-        particleCount: 100,
-        spread: 70,
-        origin: { y: 0.6 }
-      });
-      setTimeout(() => setCelebrate(false), 1000);
-    }
-  }, [celebrate]);
+function RankChip({ rank }: { rank: number | null }) {
+  if (rank == null) return <span className="text-[13px] font-semibold text-[#5D6570]">—</span>;
+  if (rank === 1) {
+    return (
+      <span className="inline-flex h-7 min-w-[32px] items-center justify-center gap-1 rounded-full border border-[#F2D9A2] bg-[#FFF8E8] px-2 font-halenoir text-[12.5px] font-extrabold tabular-nums text-[#7A5200]">
+        <Crown size={12} aria-hidden /> #1
+      </span>
+    );
+  }
+  if (rank === 2 || rank === 3) {
+    return (
+      <span className={cn(
+        "inline-flex h-7 min-w-[32px] items-center justify-center gap-1 rounded-full border px-2 font-halenoir text-[12.5px] font-extrabold tabular-nums",
+        rank === 2 ? "border-[#CBD5E1] bg-[#F8FAFC] text-[#334155]" : "border-[#E7D3B8] bg-[#FDF6EE] text-[#7C4A1D]",
+      )}>
+        <Medal size={12} aria-hidden /> #{rank}
+      </span>
+    );
+  }
+  return <span className="font-halenoir text-[13.5px] font-bold tabular-nums text-[#1B1B1B]">#{rank}</span>;
+}
 
-  const getLevelColor = (level: string) => {
-    const colors = {
-      'Diamond': 'text-[#b9f2ff] border-[#b9f2ff]',
-      'Platinum': 'text-[#e5e4e2] border-[#e5e4e2]',
-      'Gold': 'text-[#FFD700] border-[#FFD700]',
-      'Silver': 'text-[#C0C0C0] border-[#C0C0C0]',
-      'Bronze': 'text-[#CD7F32] border-[#CD7F32]'
-    };
-    return colors[level as keyof typeof colors] || 'text-gray-400 border-gray-400';
-  };
-
-  const getRankGlow = (rank: number) => {
-    if (rank === 1) return 'shadow-[0_0_40px_rgba(255,215,0,0.5)]';
-    if (rank === 2) return 'shadow-[0_0_30px_rgba(192,192,192,0.4)]';
-    if (rank === 3) return 'shadow-[0_0_20px_rgba(205,127,50,0.3)]';
-    return '';
-  };
+function PodiumCard({ entry, spotlight }: { entry: StudentLeaderboardEntry; spotlight?: boolean }) {
+  const r = entry.rank ?? 0;
+  const tone =
+    r === 1
+      ? "border-[#E5A526] bg-[#FFFBF0] shadow-[0_6px_20px_rgba(229,165,38,0.12)]"
+      : r === 2
+        ? "border-[#CBD5E1] bg-white"
+        : "border-[#E7D3B8] bg-white";
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-950 via-black to-gray-900 text-white overflow-hidden">
-      {/* Animated Background */}
-      <div className="fixed inset-0">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-900/20 via-transparent to-transparent"></div>
-        <div className="absolute top-1/4 left-1/4 w-72 h-72 bg-purple-500/10 rounded-full blur-3xl"></div>
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl"></div>
+    <article className={cn("flex h-full flex-col rounded-xl border p-4", tone, spotlight && "md:-translate-y-1")}>
+      <div className="flex items-center justify-between gap-2">
+        <RankChip rank={entry.rank} />
+        <div className="flex items-center gap-1.5">
+          {entry.class_grade && (
+            <span className="rounded-md bg-[#F5F6F8] px-2 py-0.5 text-[11px] font-semibold text-[#5D6570]">
+              Class {entry.class_grade}
+            </span>
+          )}
+          {entry.is_me && (
+            <span className="rounded-full bg-[#14243A] px-2 py-0.5 text-[10.5px] font-bold text-white">You</span>
+          )}
+        </div>
       </div>
 
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
-        <motion.div 
-          initial={{ y: -20, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          className="mb-12"
-        >
-          <div className="flex items-center justify-between mb-6">
-            <div>
-              <div className="flex items-center gap-4 mb-2">
-                <div className="relative">
-                  <div className="absolute inset-0 bg-gradient-to-r from-yellow-500 to-orange-500 blur-xl opacity-50"></div>
-                  <Trophy className="relative w-10 h-10 text-yellow-400" />
-                </div>
-                <h1 className="text-4xl font-bold bg-gradient-to-r from-yellow-400 via-orange-400 to-yellow-500 bg-clip-text text-transparent">
-                  ELITE LEADERBOARD
-                </h1>
+      <div className="mt-3 flex items-center gap-3">
+        <AvatarBadge name={entry.display_name} size="lg" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h3 className="truncate font-halenoir text-[15px] font-extrabold text-[#1B1B1B]" title={entry.display_name}>
+              {entry.display_name}
+            </h3>
+            <BadgeTierPill tier={entry.badge_tier} />
+          </div>
+          <p className="mt-0.5 flex items-center gap-1.5 text-[13px] font-bold tabular-nums text-[#854D0E]">
+            <GoldCoin size="xs" /> {entry.coins.toLocaleString("en-IN")} coins
+          </p>
+        </div>
+      </div>
+
+      <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-[#E5E7EB]/80 pt-3 text-center text-[11.5px]">
+        <div>
+          <dt className="text-[#5D6570]">Solved</dt>
+          <dd className="font-halenoir text-[14px] font-extrabold tabular-nums text-[#1B1B1B]">{entry.solved_count}</dd>
+        </div>
+        <div>
+          <dt className="text-[#5D6570]">Accuracy</dt>
+          <dd className="font-halenoir text-[14px] font-extrabold tabular-nums text-[#0E6B43]">
+            {entry.accuracy != null ? `${entry.accuracy}%` : "—"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[#5D6570]">Streak</dt>
+          <dd className="font-halenoir text-[14px] font-extrabold tabular-nums text-[#7A5200]">
+            {entry.streak > 0 ? `${entry.streak}d` : "—"}
+          </dd>
+        </div>
+      </dl>
+    </article>
+  );
+}
+
+function YourRankCard({
+  me, totalRanked, onResetClass,
+}: {
+  me: StudentLeaderboardEntry;
+  totalRanked: number;
+  onResetClass: () => void;
+}) {
+  if (me.unranked_reason === "non_student") {
+    return (
+      <div className="rounded-xl border border-[#E5E7EB] bg-white px-4 py-3 text-[13px] text-[#5D6570]">
+        Student rankings track active student accounts earning coins in Practice.
+      </div>
+    );
+  }
+
+  return (
+    <section aria-label="Your standing" className="rounded-xl border border-[#F2D9A2] bg-[#FFFDF6] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <AvatarBadge name={me.display_name} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-halenoir text-[15px] font-extrabold text-[#1B1B1B]">Your Standing</p>
+              <BadgeTierPill tier={me.badge_tier} />
+              {me.is_ranked && me.rank != null ? (
+                <span className="rounded-full bg-[#14243A] px-2.5 py-0.5 font-halenoir text-[12px] font-bold tabular-nums text-white">
+                  Rank #{me.rank} of {totalRanked.toLocaleString("en-IN")}
+                </span>
+              ) : (
+                <span className="rounded-full border border-[#E5E7EB] bg-white px-2.5 py-0.5 text-[11.5px] font-semibold text-[#5D6570]">
+                  Unranked in this view
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[12.5px] text-[#5D6570]">
+              {me.is_ranked
+                ? `${me.coins.toLocaleString("en-IN")} coins · ${me.solved_count} solved${me.accuracy != null ? ` · ${me.accuracy}% accuracy` : ""}${me.streak > 0 ? ` · ${me.streak}d streak` : ""}`
+                : me.unranked_reason === "class_mismatch"
+                  ? `Your profile is set to ${me.class_grade ? `Class ${me.class_grade}` : "another class"}. Switch back to All Classes to see your rank.`
+                  : "Solve your first verified question in Practice to earn +1 coin and join the rankings."}
+            </p>
+          </div>
+        </div>
+        {!me.is_ranked && me.unranked_reason === "class_mismatch" && (
+          <button type="button" onClick={onResetClass} className={BTN_SECONDARY_MD}>
+            Show all classes
+          </button>
+        )}
+        {!me.is_ranked && me.unranked_reason !== "class_mismatch" && (
+          <Link to="/practice" className={BTN_PRIMARY_MD}>
+            Practise &amp; earn coins <ArrowRight size={14} aria-hidden />
+          </Link>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export default function LeaderboardPage() {
+  const { uid } = useStudentShell();
+  const [params, setParams] = useSearchParams();
+
+  const cls = parseClassFilter(params.get("class"));
+  const timeframe = parseTimeframe(params.get("time"));
+  const page = Math.max(0, Number.parseInt(params.get("page") || "0", 10) || 0);
+
+  const [searchInput, setSearchInput] = useState(params.get("q") || "");
+  const [debouncedSearch, setDebouncedSearch] = useState(params.get("q") || "");
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [searchInput]);
+
+  const updateFilter = (next: { class?: LeaderboardClassFilter; time?: LeaderboardTimeframe; page?: number }) => {
+    const p = new URLSearchParams(params);
+    if (next.class !== undefined) {
+      if (next.class === "all") p.delete("class");
+      else p.set("class", next.class);
+      p.delete("page");
+    }
+    if (next.time !== undefined) {
+      if (next.time === "all_time") p.delete("time");
+      else p.set("time", next.time);
+      p.delete("page");
+    }
+    if (next.page !== undefined) {
+      if (next.page <= 0) p.delete("page");
+      else p.set("page", String(next.page));
+    }
+    setParams(p, { replace: true });
+  };
+
+  const resetPageAndSearch = (val: string) => {
+    setSearchInput(val);
+    if (page > 0) updateFilter({ page: 0 });
+  };
+
+  const lb = useStudentLeaderboard(uid, cls, timeframe, debouncedSearch, page, LEADERBOARD_PAGE_SIZE);
+  const res = lb.data;
+  const podium = res?.podium ?? [];
+  const items = res?.items ?? [];
+  const me = res?.me ?? null;
+  const totalRanked = res?.total_ranked ?? 0;
+  const totalMatching = res?.total_matching ?? 0;
+  const totalPages = Math.max(1, Math.ceil(totalMatching / LEADERBOARD_PAGE_SIZE));
+
+  // Arrange 3 podium cards visually on sm+ screens as [#2, #1, #3] while reading cleanly on mobile
+  const orderedPodium =
+    podium.length === 3 ? [podium[1], podium[0], podium[2]] : podium;
+
+  const sidebar = (
+    <>
+      <SideCard title="How rankings work" icon={<Info size={16} aria-hidden />} labelledBy="lb-rules">
+        <ul className="space-y-2 text-[12.5px] leading-relaxed text-[#5D6570]">
+          <li>Students are ranked by <b className="text-[#1B1B1B]">verified coins earned</b> in the selected timeframe.</li>
+          <li>Each uniquely solved NCERT practice question awards <b className="text-[#0E6B43]">+1 coin</b>.</li>
+          <li>Ties break fairly by solved questions, accuracy, and earliest completion time.</li>
+        </ul>
+      </SideCard>
+      <SideCard title="Privacy & fairness" icon={<ShieldCheck size={16} aria-hidden />} labelledBy="lb-privacy">
+        <p className="text-[12.5px] leading-relaxed text-[#5D6570]">
+          Only display names, classes, and study counts appear here — never emails, phone numbers, or account IDs. Coin rewards are verified server-side.
+        </p>
+      </SideCard>
+      <SideCard title="Climb higher" icon={<Target size={16} aria-hidden />} labelledBy="lb-cta">
+        <div className="grid gap-2">
+          <Link to="/practice" className={cn(BTN_PRIMARY_MD, "w-full justify-between")}>
+            Practise NCERT <ArrowRight size={14} aria-hidden />
+          </Link>
+          <Link to="/rewards" className={cn(BTN_SECONDARY_MD, "w-full justify-between")}>
+            View coin ledger <GoldCoin size="xs" />
+          </Link>
+        </div>
+      </SideCard>
+    </>
+  );
+
+  return (
+    <StudentLayout title="Leaderboard" sidebar={sidebar}>
+      <HeroBanner
+        tone="navy"
+        labelledBy="lb-title"
+        aside={(
+          <div className="flex flex-wrap items-center gap-2">
+            {me?.is_ranked && me.rank != null && (
+              <div className="rounded-lg bg-white/10 px-3.5 py-2 text-white">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-white/75">Your rank</p>
+                <p className="font-halenoir text-[20px] font-extrabold tabular-nums leading-tight">#{me.rank}</p>
               </div>
-              <p className="text-gray-400 flex items-center gap-2">
-                <Users className="w-4 h-4" />
-                <span className="text-cyan-400 font-semibold">370</span> warriors battling for glory
-              </p>
-            </div>
-            
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={() => setCelebrate(true)}
-              className="px-6 py-3 bg-gradient-to-r from-purple-600 to-pink-600 rounded-xl font-semibold flex items-center gap-2 hover:shadow-lg hover:shadow-purple-500/25 transition-all"
-            >
-              <Zap className="w-5 h-5" />
-              Claim Rewards
-            </motion.button>
+            )}
+            <Link to="/practice" className={ON_DARK_BTN}>
+              Earn coins <ArrowRight size={14} aria-hidden />
+            </Link>
           </div>
+        )}
+      >
+        <span className={cn(EYEBROW, "bg-white/15 text-white")}><Trophy size={12} aria-hidden /> Student rankings</span>
+        <h1 id="lb-title" className="mt-2.5 font-halenoir text-[26px] font-extrabold leading-tight md:text-[32px]">
+          Leaderboard
+        </h1>
+        <p className="mt-1.5 max-w-[52ch] text-[14px] text-white/90">
+          Learn consistently. Earn coins. Climb the ranks.
+        </p>
+      </HeroBanner>
 
-          {/* Stats Bar */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-            {[
-              { icon: Trophy, label: 'Total Score', value: '2,84,500', color: 'from-yellow-500 to-orange-500' },
-              { icon: TrendingUp, label: 'Active Streaks', value: '127', color: 'from-green-500 to-emerald-500' },
-              { icon: Award, label: 'Avg. Level', value: 'Gold II', color: 'from-blue-500 to-cyan-500' },
-              { icon: Target, label: 'Competition', value: 'EXTREME', color: 'from-red-500 to-pink-500' }
-            ].map((stat, idx) => (
-              <motion.div
-                key={idx}
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: idx * 0.1 }}
-                className={`p-4 rounded-xl bg-gradient-to-br ${stat.color} relative overflow-hidden group hover:scale-[1.02] transition-transform`}
-              >
-                <div className="absolute inset-0 bg-black/20"></div>
-                <div className="relative flex items-center justify-between">
-                  <div>
-                    <p className="text-sm opacity-90">{stat.label}</p>
-                    <p className="text-2xl font-bold">{stat.value}</p>
-                  </div>
-                  <stat.icon className="w-8 h-8 opacity-80" />
-                </div>
-              </motion.div>
-            ))}
-          </div>
-
-          {/* Controls */}
-          <div className="flex flex-col md:flex-row gap-4 mb-8">
-            <div className="flex-1 relative">
-              <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
-              <input
-                type="text"
-                placeholder="Search warriors by name or college..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-12 pr-4 py-3 bg-gray-900/50 backdrop-blur-sm border border-gray-700 rounded-xl focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition-all"
-              />
-            </div>
-            
-            <div className="flex gap-3">
-              {['weekly', 'monthly', 'all-time'].map((period) => (
-                <motion.button
-                  key={period}
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setTimeframe(period)}
-                  className={`px-4 py-2 rounded-lg font-medium transition-all ${
-                    timeframe === period 
-                      ? 'bg-gradient-to-r from-cyan-600 to-blue-600 shadow-lg shadow-cyan-500/25' 
-                      : 'bg-gray-800 hover:bg-gray-700'
-                  }`}
+      {/* Filters & search */}
+      <section aria-label="Leaderboard filters" className="mt-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div role="group" aria-label="Filter by class" className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
+            {LEADERBOARD_CLASSES.map((opt) => {
+              const active = cls === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateFilter({ class: opt.value })}
+                  className={cn(
+                    "inline-flex h-9 shrink-0 items-center rounded-full border px-3.5 text-[13px] font-semibold transition-colors",
+                    active ? "border-[#14243A] bg-[#14243A] text-white" : "border-[#E5E7EB] bg-white text-[#1B1B1B] hover:border-[#9CA3AF]",
+                    FOCUS_RING,
+                  )}
                 >
-                  {period}
-                </motion.button>
-              ))}
-            </div>
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
-        </motion.div>
 
-        {/* Top 3 Podium */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-12">
-          {/* 2nd Place */}
-          <motion.div
-            initial={{ y: 50, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.2 }}
-            className="relative group"
-          >
-            <div className="absolute -inset-1 bg-gradient-to-r from-gray-600 to-slate-400 rounded-2xl blur opacity-30 group-hover:opacity-50 transition duration-1000"></div>
-            <div className="relative bg-gradient-to-b from-gray-900 to-black rounded-2xl border border-gray-800 p-6">
-              <div className="absolute -top-6 left-1/2 transform -translate-x-1/2">
-                <div className={`w-16 h-16 rounded-full bg-gradient-to-br from-gray-300 to-gray-500 ${getRankGlow(2)} flex items-center justify-center`}>
-                  <span className="text-2xl font-bold text-white">2</span>
-                </div>
-              </div>
-              <div className="pt-10 text-center">
-                <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-gradient-to-br from-gray-300 to-gray-500 flex items-center justify-center">
-                  <span className="text-3xl font-bold text-white">SS</span>
-                </div>
-                <h3 className="text-2xl font-bold text-gray-200">Shahil Siddhant</h3>
-                <p className="text-gray-400 text-sm mb-4">PTU Delhi Campus</p>
-                <div className="flex items-center justify-center gap-3 mb-4">
-                  <div className="px-3 py-1 bg-gray-800 rounded-full text-sm">Platinum</div>
-                  <div className="flex items-center gap-1 text-yellow-400">
-                    <Flame className="w-4 h-4" />
-                    <span>8 day streak</span>
-                  </div>
-                </div>
-                <div className="text-4xl font-bold bg-gradient-to-r from-gray-300 to-gray-100 bg-clip-text text-transparent">
-                  3,190
-                </div>
-              </div>
-            </div>
-          </motion.div>
-
-          {/* 1st Place - Champion */}
-          <motion.div
-            initial={{ y: -20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            className="relative group lg:scale-110 lg:-translate-y-4"
-          >
-            <div className="absolute -inset-1 bg-gradient-to-r from-yellow-500 via-orange-500 to-yellow-500 rounded-2xl blur-xl opacity-30 group-hover:opacity-50 animate-pulse"></div>
-            <div className="relative bg-gradient-to-b from-gray-900 to-black rounded-2xl border-2 border-yellow-500/50 p-8">
-              <div className="absolute -top-8 left-1/2 transform -translate-x-1/2">
-                <div className={`w-20 h-20 rounded-full bg-gradient-to-br from-yellow-400 to-orange-500 ${getRankGlow(1)} flex items-center justify-center relative`}>
-                  <Crown className="w-8 h-8 text-white" />
-                  <Sparkles className="absolute -top-1 -right-1 w-5 h-5 text-yellow-300 animate-spin" />
-                </div>
-              </div>
-              <div className="absolute top-4 left-4">
-                <div className="px-3 py-1 bg-gradient-to-r from-yellow-600 to-orange-600 rounded-full text-xs font-bold">
-                  👑 CHAMPION
-                </div>
-              </div>
-              <div className="pt-14 text-center">
-                <div className="w-24 h-24 mx-auto mb-4 rounded-full bg-gradient-to-br from-yellow-400 to-orange-500 flex items-center justify-center relative">
-                  <span className="text-4xl font-bold text-white">HK</span>
-                  <div className="absolute -bottom-2 px-3 py-1 bg-gradient-to-r from-yellow-600 to-orange-600 rounded-full text-xs font-bold">
-                    +12 🔥
-                  </div>
-                </div>
-                <h3 className="text-3xl font-bold bg-gradient-to-r from-yellow-400 to-orange-400 bg-clip-text text-transparent">
-                  Harsh Kumar
-                </h3>
-                <p className="text-gray-300 mb-4">PTU Main Campus</p>
-                <div className="flex items-center justify-center gap-3 mb-4">
-                  <div className="px-3 py-1 bg-gradient-to-r from-cyan-600 to-blue-600 rounded-full text-sm">
-                    Diamond Tier
-                  </div>
-                  <div className="text-yellow-300">
-                    <Star className="w-5 h-5 fill-current" />
-                  </div>
-                </div>
-                <div className="text-5xl font-bold bg-gradient-to-r from-yellow-300 to-orange-300 bg-clip-text text-transparent">
-                  7,090
-                </div>
-                <div className="text-green-400 text-sm mt-2">+327 today</div>
-              </div>
-            </div>
-          </motion.div>
-
-          {/* 3rd Place */}
-          <motion.div
-            initial={{ y: 50, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.3 }}
-            className="relative group"
-          >
-            <div className="absolute -inset-1 bg-gradient-to-r from-amber-700 to-amber-900 rounded-2xl blur opacity-30 group-hover:opacity-50 transition duration-1000"></div>
-            <div className="relative bg-gradient-to-b from-gray-900 to-black rounded-2xl border border-gray-800 p-6">
-              <div className="absolute -top-6 left-1/2 transform -translate-x-1/2">
-                <div className={`w-16 h-16 rounded-full bg-gradient-to-br from-amber-500 to-amber-700 ${getRankGlow(3)} flex items-center justify-center`}>
-                  <span className="text-2xl font-bold text-white">3</span>
-                </div>
-              </div>
-              <div className="pt-10 text-center">
-                <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-gradient-to-br from-amber-500 to-amber-700 flex items-center justify-center">
-                  <span className="text-3xl font-bold text-white">SK</span>
-                </div>
-                <h3 className="text-2xl font-bold text-gray-200">Shivam Kumar</h3>
-                <p className="text-gray-400 text-sm mb-4">PTU Chandigarh Campus</p>
-                <div className="flex items-center justify-center gap-3 mb-4">
-                  <div className="px-3 py-1 bg-amber-900/50 rounded-full text-sm">Gold</div>
-                  <div className="flex items-center gap-1 text-orange-400">
-                    <Zap className="w-4 h-4" />
-                    <span>5 day streak</span>
-                  </div>
-                </div>
-                <div className="text-4xl font-bold bg-gradient-to-r from-amber-400 to-amber-300 bg-clip-text text-transparent">
-                  1,856
-                </div>
-              </div>
-            </div>
-          </motion.div>
+          <div role="group" aria-label="Filter by timeframe" className="flex gap-1.5 rounded-xl border border-[#E5E7EB] bg-[#F5F6F8] p-1">
+            {LEADERBOARD_TIMEFRAMES.map((opt) => {
+              const active = timeframe === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateFilter({ time: opt.value })}
+                  className={cn(
+                    "inline-flex h-8 items-center rounded-lg px-3 text-[12.5px] font-semibold transition-colors",
+                    active ? "bg-white text-[#14243A] shadow-sm" : "text-[#5D6570] hover:text-[#1B1B1B]",
+                    FOCUS_RING,
+                  )}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Leaderboard Table */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.4 }}
-          className="mb-12"
-        >
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-2xl font-bold text-white">ELITE WARRIORS</h2>
-            <div className="flex items-center gap-2 text-sm text-gray-400">
-              <BarChart3 className="w-4 h-4" />
-              <span>Real-time updates • Live competition</span>
+        <div className="relative max-w-md">
+          <label htmlFor="lb-search" className="sr-only">Search students</label>
+          <Search size={15} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5D6570]" />
+          <input
+            id="lb-search"
+            type="search"
+            value={searchInput}
+            onChange={(e) => resetPageAndSearch(e.target.value)}
+            placeholder="Search student name"
+            maxLength={60}
+            className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-white pl-9 pr-9 text-[14px] text-[#1B1B1B] placeholder:text-[#6B7280] outline-none focus:border-[#246BCE] focus:ring-2 focus:ring-[#246BCE]/20"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              onClick={() => resetPageAndSearch("")}
+              aria-label="Clear search input"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[#5D6570] hover:text-[#1B1B1B]"
+            >
+              <X size={14} aria-hidden />
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Your Standing */}
+      {me && <div className="mt-5"><YourRankCard me={me} totalRanked={totalRanked} onResetClass={() => updateFilter({ class: "all" })} /></div>}
+
+      {/* Main Content */}
+      <div className="mt-6">
+        {lb.isPending ? (
+          <div aria-hidden className="space-y-4">
+            <div className="grid gap-3 md:grid-cols-3">
+              {[0, 1, 2].map((i) => <div key={i} className="h-36 rounded-xl border border-[#E5E7EB] bg-white" />)}
+            </div>
+            <div className="space-y-2">
+              {[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-14 rounded-xl border border-[#E5E7EB] bg-white" />)}
             </div>
           </div>
-
-          <div className="overflow-hidden rounded-2xl border border-gray-800">
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="bg-gradient-to-r from-gray-900 to-gray-800 border-b border-gray-800">
-                    <th className="py-4 px-6 text-left text-gray-300 font-semibold">RANK</th>
-                    <th className="py-4 px-6 text-left text-gray-300 font-semibold">WARRIOR</th>
-                    <th className="py-4 px-6 text-left text-gray-300 font-semibold">COLLEGE</th>
-                    <th className="py-4 px-6 text-left text-gray-300 font-semibold">LEVEL</th>
-                    <th className="py-4 px-6 text-left text-gray-300 font-semibold">SCORE</th>
-                    <th className="py-4 px-6 text-left text-gray-300 font-semibold">TREND</th>
-                    <th className="py-4 px-6 text-left text-gray-300 font-semibold">DAILY</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {leaderboardData.slice(3).map((entry, index) => (
-                    <motion.tr
-                      key={entry.id}
-                      initial={{ opacity: 0, y: 20 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: 0.05 * index }}
-                      className="border-b border-gray-800/50 hover:bg-gray-900/50 transition-colors group"
+        ) : lb.isError ? (
+          isMissingLeaderboardRpcError(lb.error) ? (
+            <EmptyState
+              icon={<Trophy size={24} aria-hidden />}
+              title="Student Leaderboard is syncing"
+              body="The live leaderboard database migration (migration 42) has not been applied on this backend yet. Practise NCERT questions in the meantime — rankings activate automatically once synced."
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button type="button" onClick={() => lb.refetch()} className={BTN_SECONDARY_MD}>
+                    Check again
+                  </button>
+                  <Link to="/practice" className={BTN_PRIMARY_MD}>
+                    Go to Practice <ArrowRight size={14} aria-hidden />
+                  </Link>
+                </div>
+              }
+            />
+          ) : isAuthLeaderboardError(lb.error) ? (
+            <EmptyState
+              icon={<ShieldCheck size={24} aria-hidden />}
+              title="Sign in to view rankings"
+              body="Your session may have expired or requires authentication. Please sign in to view student rankings and track your standing."
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Link to="/login" className={BTN_PRIMARY_MD}>
+                    Sign In <ArrowRight size={14} aria-hidden />
+                  </Link>
+                  <button type="button" onClick={() => lb.refetch()} className={BTN_SECONDARY_MD}>
+                    Try again
+                  </button>
+                </div>
+              }
+            />
+          ) : (
+            <ErrorState
+              message={
+                lb.error instanceof Error && lb.error.message
+                  ? `Could not load the leaderboard: ${lb.error.message}`
+                  : "Could not load the leaderboard right now."
+              }
+              onRetry={() => lb.refetch()}
+            />
+          )
+        ) : totalRanked === 0 ? (
+          <EmptyState
+            icon={<Trophy size={24} aria-hidden />}
+            title="No ranked students here yet"
+            body={
+              cls !== "all"
+                ? `No students in Class ${cls} have earned practice coins in this timeframe yet.`
+                : "Solve verified questions in Practice to earn the first coins on the board."
+            }
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                {cls !== "all" && (
+                  <button type="button" onClick={() => updateFilter({ class: "all" })} className={BTN_SECONDARY_MD}>
+                    View All Classes
+                  </button>
+                )}
+                <Link to="/practice" className={BTN_PRIMARY_MD}>Start Practising (+1 coin)</Link>
+              </div>
+            }
+          />
+        ) : (
+          <>
+            {/* Top 3 Podium (Page 1, not searching) */}
+            {page === 0 && !debouncedSearch && podium.length > 0 && (
+              <section aria-labelledby="podium-title" className="mb-7">
+                <SectionHeader id="podium-title" title="Top performers" dot="#E5A526" />
+                <div className={cn(
+                  "grid gap-3",
+                  podium.length === 1 ? "max-w-sm" : podium.length === 2 ? "sm:grid-cols-2" : "md:grid-cols-3 md:items-end",
+                )}>
+                  {orderedPodium.map((entry) => (
+                    <div
+                      key={entry.student_ref || entry.rank}
+                      className={cn(
+                        podium.length === 3 && entry.rank === 1 && "order-first md:order-none",
+                      )}
                     >
-                      <td className="py-4 px-6">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold ${
-                            entry.rank <= 3 
-                              ? 'bg-gradient-to-br from-yellow-500 to-orange-500' 
-                              : 'bg-gradient-to-br from-gray-700 to-gray-900'
-                          }`}>
-                            {entry.rank}
+                      <PodiumCard entry={entry} spotlight={podium.length === 3 && entry.rank === 1} />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Full Rankings Table */}
+            <section aria-labelledby="rankings-title">
+              <SectionHeader
+                id="rankings-title"
+                title="Rankings"
+                count={totalMatching}
+                dot="#14243A"
+              />
+
+              {items.length === 0 ? (
+                <EmptyState
+                  icon={<Search size={24} aria-hidden />}
+                  title={`No student matches "${debouncedSearch}"`}
+                  body="Try a shorter spelling or reset filters."
+                  action={
+                    <button type="button" onClick={() => resetPageAndSearch("")} className={BTN_PRIMARY_MD}>
+                      Clear search
+                    </button>
+                  }
+                />
+              ) : (
+                <>
+                  {/* Desktop Table */}
+                  <div className="hidden overflow-hidden rounded-xl border border-[#E5E7EB] bg-white md:block">
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        <tr className="border-b border-[#E5E7EB] bg-[#F5F6F8] text-[12px] font-semibold uppercase tracking-[0.04em] text-[#5D6570]">
+                          <th className="px-4 py-3">Rank</th>
+                          <th className="px-4 py-3">Student</th>
+                          <th className="px-4 py-3">Class</th>
+                          <th className="px-4 py-3 text-right">Coins</th>
+                          <th className="px-4 py-3 text-right">Solved</th>
+                          <th className="px-4 py-3 text-right">Accuracy</th>
+                          <th className="px-4 py-3 text-right">Streak</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E5E7EB] text-[13.5px]">
+                        {items.map((row) => (
+                          <tr
+                            key={row.student_ref || row.rank}
+                            className={cn(
+                              "transition-colors hover:bg-[#FAFBFD]",
+                              row.is_me && "bg-[#FFFDF6] ring-1 ring-inset ring-[#F2D9A2]",
+                            )}
+                          >
+                            <td className="px-4 py-3"><RankChip rank={row.rank} /></td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <AvatarBadge name={row.display_name} size="sm" />
+                                <span className="font-semibold text-[#1B1B1B]">{row.display_name}</span>
+                                <BadgeTierPill tier={row.badge_tier} />
+                                {row.is_me && (
+                                  <span className="rounded-full bg-[#14243A] px-2 py-0.5 text-[10.5px] font-bold text-white">You</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-[#5D6570]">
+                              {row.class_grade ? `Class ${row.class_grade}` : "—"}
+                            </td>
+                            <td className="px-4 py-3 text-right font-halenoir font-extrabold tabular-nums text-[#854D0E]">
+                              <span className="inline-flex items-center gap-1.5">
+                                <GoldCoin size="xs" />
+                                {row.coins.toLocaleString("en-IN")}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-right font-semibold tabular-nums text-[#1B1B1B]">
+                              {row.solved_count.toLocaleString("en-IN")}
+                            </td>
+                            <td className="px-4 py-3 text-right font-medium tabular-nums text-[#0E6B43]">
+                              {row.accuracy != null ? `${row.accuracy}%` : "—"}
+                            </td>
+                            <td className="px-4 py-3 text-right font-medium tabular-nums text-[#5D6570]">
+                              {row.streak > 0 ? (
+                                <span className="inline-flex items-center gap-1 text-[#7A5200]">
+                                  <Flame size={12} aria-hidden /> {row.streak}d
+                                </span>
+                              ) : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Card List (320px+ safe) */}
+                  <ul className="space-y-2.5 md:hidden">
+                    {items.map((row) => (
+                      <li
+                        key={row.student_ref || row.rank}
+                        className={cn(
+                          "list-none rounded-xl border bg-white p-3.5",
+                          row.is_me ? "border-[#E5A526] bg-[#FFFDF6]" : "border-[#E5E7EB]",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <RankChip rank={row.rank} />
+                            <AvatarBadge name={row.display_name} size="sm" />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="truncate font-semibold text-[14px] text-[#1B1B1B]">{row.display_name}</p>
+                                <BadgeTierPill tier={row.badge_tier} />
+                                {row.is_me && <span className="shrink-0 rounded-full bg-[#14243A] px-2 py-0.5 text-[10px] font-bold text-white">You</span>}
+                              </div>
+                              <p className="text-[11.5px] text-[#5D6570]">
+                                {row.class_grade ? `Class ${row.class_grade}` : "Student"}
+                              </p>
+                            </div>
                           </div>
-                          {entry.change === 'up' && (
-                            <TrendingUp className="w-4 h-4 text-green-400" />
-                          )}
+                          <span className="inline-flex shrink-0 items-center gap-1.5 font-halenoir text-[15px] font-extrabold tabular-nums text-[#854D0E]">
+                            <GoldCoin size="xs" />
+                            {row.coins.toLocaleString("en-IN")}
+                          </span>
                         </div>
-                      </td>
-                      <td className="py-4 px-6">
-                        <div className="flex items-center gap-4">
-                          <div className={`w-12 h-12 rounded-full bg-gradient-to-br ${entry.avatarColor} flex items-center justify-center`}>
-                            <span className="font-bold text-white">
-                              {entry.name.split(' ').map(n => n[0]).join('')}
-                            </span>
+                        <dl className="mt-2.5 grid grid-cols-3 gap-2 border-t border-[#E5E7EB]/80 pt-2 text-center text-[11.5px]">
+                          <div>
+                            <dt className="text-[#5D6570]">Solved</dt>
+                            <dd className="font-semibold tabular-nums text-[#1B1B1B]">{row.solved_count}</dd>
                           </div>
                           <div>
-                            <div className="font-semibold text-white">{entry.name}</div>
-                            {entry.streak > 5 && (
-                              <div className="flex items-center gap-1 text-xs text-orange-400">
-                                <Flame className="w-3 h-3" />
-                                <span>{entry.streak} day streak</span>
-                              </div>
-                            )}
+                            <dt className="text-[#5D6570]">Accuracy</dt>
+                            <dd className="font-semibold tabular-nums text-[#0E6B43]">{row.accuracy != null ? `${row.accuracy}%` : "—"}</dd>
                           </div>
-                        </div>
-                      </td>
-                      <td className="py-4 px-6">
-                        <div className="text-gray-300">{entry.college}</div>
-                      </td>
-                      <td className="py-4 px-6">
-                        <div className={`px-3 py-1 rounded-full text-sm border ${getLevelColor(entry.level)} bg-black/50 inline-block`}>
-                          {entry.level}
-                        </div>
-                      </td>
-                      <td className="py-4 px-6">
-                        <div className="text-2xl font-bold text-white">{entry.score.toLocaleString()}</div>
-                      </td>
-                      <td className="py-4 px-6">
-                        <div className="flex items-center gap-2">
-                          {entry.change === 'up' ? (
-                            <div className="flex items-center gap-1 text-green-400">
-                              <TrendingUp className="w-5 h-5" />
-                              <span className="font-semibold">RISING</span>
-                            </div>
-                          ) : entry.change === 'down' ? (
-                            <div className="flex items-center gap-1 text-red-400">
-                              <TrendingDown className="w-5 h-5" />
-                              <span className="font-semibold">FALLING</span>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1 text-gray-400">
-                              <Minus className="w-5 h-5" />
-                              <span className="font-semibold">STABLE</span>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-4 px-6">
-                        <div className={`text-lg font-bold ${
-                          entry.dailyGain.startsWith('+') 
-                            ? 'text-green-400' 
-                            : 'text-red-400'
-                        }`}>
-                          {entry.dailyGain}
-                        </div>
-                      </td>
-                    </motion.tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </motion.div>
+                          <div>
+                            <dt className="text-[#5D6570]">Streak</dt>
+                            <dd className="font-semibold tabular-nums text-[#7A5200]">{row.streak > 0 ? `${row.streak}d` : "—"}</dd>
+                          </div>
+                        </dl>
+                      </li>
+                    ))}
+                  </ul>
 
-        {/* Your Position Card */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.5 }}
-          className="relative group"
-        >
-          <div className="absolute -inset-1 bg-gradient-to-r from-blue-600 via-cyan-600 to-blue-600 rounded-2xl blur opacity-30 group-hover:opacity-50 transition duration-1000"></div>
-          <div className="relative bg-gradient-to-br from-gray-900 to-black rounded-2xl border border-gray-800 p-8">
-            <div className="flex flex-col md:flex-row items-center justify-between gap-6">
-              <div className="flex items-center gap-6">
-                <div className="relative">
-                  <div className="absolute inset-0 bg-gradient-to-r from-blue-500 to-cyan-500 blur-xl opacity-50"></div>
-                  <div className="relative w-20 h-20 rounded-full bg-gradient-to-br from-blue-600 to-cyan-600 flex items-center justify-center">
-                    <span className="text-2xl font-bold text-white">YOU</span>
-                  </div>
-                </div>
-                <div>
-                  <h3 className="text-2xl font-bold text-white">Your Journey</h3>
-                  <p className="text-gray-400">
-                    Rank <span className="text-cyan-400 font-bold">#{userRank.rank}</span> • {userRank.score} points
-                  </p>
-                  <div className="flex items-center gap-4 mt-3">
-                    <div className="flex items-center gap-2 text-green-400">
-                      <TrendingUp className="w-4 h-4" />
-                      <span>Climbing +2 spots this week</span>
+                  {/* Pagination */}
+                  {totalPages > 1 && (
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-[12.5px] tabular-nums text-[#5D6570]">
+                        Page {page + 1} of {totalPages} · {totalMatching.toLocaleString("en-IN")} student{totalMatching === 1 ? "" : "s"}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={page === 0}
+                          onClick={() => updateFilter({ page: page - 1 })}
+                          className={cn(BTN_SECONDARY_MD, "disabled:opacity-40")}
+                        >
+                          <ChevronLeft size={15} aria-hidden /> Previous
+                        </button>
+                        <button
+                          type="button"
+                          disabled={page + 1 >= totalPages}
+                          onClick={() => updateFilter({ page: page + 1 })}
+                          className={cn(BTN_SECONDARY_MD, "disabled:opacity-40")}
+                        >
+                          Next <ChevronRight size={15} aria-hidden />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 text-yellow-400">
-                      <Flame className="w-4 h-4" />
-                      <span>{userRank.streak} day streak</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              
-              <div className="flex items-center gap-8">
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-white">{userRank.score}</div>
-                  <div className="text-sm text-gray-400">Total Score</div>
-                </div>
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-green-400">+{userRank.progress}%</div>
-                  <div className="text-sm text-gray-400">Progress</div>
-                </div>
-                <motion.button
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  className="px-8 py-3 bg-gradient-to-r from-blue-600 to-cyan-600 rounded-xl font-bold flex items-center gap-3 hover:shadow-lg hover:shadow-cyan-500/25 transition-all"
-                >
-                  <Target className="w-5 h-5" />
-                  Challenge Top 10
-                  <ChevronRight className="w-5 h-5" />
-                </motion.button>
-              </div>
-            </div>
-          </div>
-        </motion.div>
+                  )}
+                </>
+              )}
+            </section>
+          </>
+        )}
       </div>
-    </div>
+    </StudentLayout>
   );
-};
-
-export default LeaderboardPage;
+}

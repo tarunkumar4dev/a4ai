@@ -54,8 +54,8 @@ const RESULT: ImportResult = {
     { question: 20, code: "OPTION_LABELS_RENUMBERED", message: "Options were labelled (i)–(iv)." },
     { question: 33, code: "NUMBER_UNREADABLE", message: "Only one option could be read." },
     { question: 47, code: "AI_ANSWER", message: "No key entry for Q47." },
-    { question: 49, code: "ANSWER_MISSING", message: "No key entry for Q49 and AI was not sure." },
-    { question: null, code: "KEY_CHECK_SKIPPED", message: "The AI double-check timed out for this paper." },
+    { question: 49, code: "ANSWER_MISSING", message: "No key entry for Q49 and no clear match." },
+    { question: null, code: "KEY_CHECK_SKIPPED", message: "The second-check timed out for this paper." },
   ],
 };
 

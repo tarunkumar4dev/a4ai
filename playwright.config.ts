@@ -19,6 +19,6 @@ export default defineConfig({
     url: `http://localhost:${PORT}`,
     timeout: 600_000,          // the build alone takes ~3 min on a slow (OneDrive) disk
     reuseExistingServer: false,
-    env: { VITE_SUPABASE_URL: "http://mock.supabase.local", VITE_SUPABASE_ANON_KEY: "test-anon-key" },
+    env: { VITE_SUPABASE_URL: "http://mock.supabase.local", VITE_SUPABASE_ANON_KEY: "test-anon-key", VITE_FEES_INSTITUTES: "*" },
   },
 });

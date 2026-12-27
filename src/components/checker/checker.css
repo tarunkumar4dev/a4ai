@@ -925,3 +925,146 @@ textarea.ck-input {
 .ck-seg-btn:active {
   transform: scale(0.97);
 }
+
+/* ── Leaderboard: class tabs, podium and medals (CheckLeaderboard.tsx) ──
+   Static colour and gradients here; the motion (cards rising, medals dropping in, the shine, the lift on hover) is in
+   the prefers-reduced-motion block below, with !important to get past lite.css like the rest of the checker. */
+
+/* the count of a tab: light on the dark selected pill */
+.ck-tab[aria-selected="true"] .ck-count {
+  background-color: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+/* The top three, side by side: first place stands tallest. Fewer than three are centred. */
+.ck-podium {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px 12px 14px;
+}
+@media (min-width: 640px) {
+  .ck-podium {
+    gap: 14px;
+    padding: 22px 20px 16px;
+  }
+}
+.ck-pod {
+  --ck-d: 0ms;
+  --pod-top: #fff;
+  --pod-line: rgba(17, 24, 39, 0.1);
+  --pod-glow: rgba(17, 24, 39, 0.3);
+  position: relative;
+  flex: 0 1 calc((100% - 16px) / 3);
+  min-width: 0;
+  max-width: 11.5rem;
+}
+.ck-pod[data-place="1"] { --pod-top: #fff3c4; --pod-line: rgba(217, 119, 6, 0.32); --pod-glow: rgba(245, 158, 11, 0.65); --ck-d: 240ms; }
+.ck-pod[data-place="2"] { --pod-top: #edf1f6; --pod-line: rgba(100, 116, 139, 0.34); --pod-glow: rgba(100, 116, 139, 0.5); --ck-d: 120ms; }
+.ck-pod[data-place="3"] { --pod-top: #fde4cf; --pod-line: rgba(194, 105, 48, 0.34); --pod-glow: rgba(205, 127, 74, 0.55); --ck-d: 0ms; }
+
+.ck-pod-card {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 12px 6px;
+  text-align: center;
+  border-radius: 18px;
+  border: 1px solid var(--pod-line);
+  background-color: #fff;
+  background-image: linear-gradient(180deg, var(--pod-top) 0%, #fff 78%);
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05), 0 12px 24px -20px var(--pod-glow);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.ck-pod[data-place="1"] .ck-pod-card { min-height: 12.75rem; padding-top: 16px; }
+.ck-pod[data-place="2"] .ck-pod-card { min-height: 11.25rem; }
+.ck-pod[data-place="3"] .ck-pod-card { min-height: 10.5rem; }
+/* a soft glow behind the gold medal (static paint, no filter) */
+.ck-pod[data-place="1"] .ck-pod-card::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 4px;
+  left: 50%;
+  width: 6.5rem;
+  height: 6.5rem;
+  margin-left: -3.25rem;
+  background: radial-gradient(closest-side, rgba(251, 191, 36, 0.42), rgba(251, 191, 36, 0));
+  pointer-events: none;
+}
+.ck-pod-card:active {
+  transform: scale(0.985);
+}
+.ck-pod-card:focus-visible {
+  outline: 2px solid #111827;
+  outline-offset: 2px;
+}
+/* the medal hangs from its ribbon: it swings and drops from the top */
+.ck-medal,
+.ck-medal-sway {
+  display: block;
+  line-height: 0;
+  transform-origin: 50% 0;
+}
+/* the shine band rests off the disc, so it only shows while it sweeps across */
+.ck-medal-shine {
+  transform: translateX(0);
+}
+
+@keyframes ck-medal-drop {
+  0% { opacity: 0; transform: translateY(-16px) rotate(-10deg) scale(0.7); }
+  55% { opacity: 1; transform: translateY(3px) rotate(3deg) scale(1.06); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes ck-medal-sway {
+  0%, 100% { transform: rotate(0); }
+  30% { transform: rotate(-7deg); }
+  65% { transform: rotate(5deg); }
+}
+@keyframes ck-shine {
+  from { transform: translateX(0); }
+  to { transform: translateX(104px); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ck-pod-card,
+  .ck-pod-menu {
+    transition-property: transform, box-shadow !important;
+    transition-duration: 160ms !important;
+    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  }
+  /* third place first, then second, then first: the gold medal lands last */
+  .ck-pod {
+    animation: ck-rise 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both !important;
+    animation-duration: 360ms !important;
+    animation-delay: var(--ck-d) !important;
+  }
+  .ck-pod .ck-medal {
+    animation: ck-medal-drop 520ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both !important;
+    animation-duration: 520ms !important;
+    animation-delay: calc(var(--ck-d) + 140ms) !important;
+  }
+  @media (hover: hover) {
+    .ck-pod-card:hover,
+    .ck-pod-card:hover + .ck-pod-menu {
+      transform: translateY(-3px);
+    }
+    .ck-pod-card:hover {
+      box-shadow: 0 1px 2px rgba(17, 24, 39, 0.05), 0 20px 30px -18px var(--pod-glow);
+    }
+    .ck-pod-card:hover .ck-medal-sway {
+      animation: ck-medal-sway 620ms ease-in-out both !important;
+      animation-duration: 620ms !important;
+    }
+  }
+  .ck-pod-card:hover .ck-medal-shine,
+  .ck-pod-card:focus-visible .ck-medal-shine {
+    animation: ck-shine 760ms ease-out both !important;
+    animation-duration: 760ms !important;
+  }
+}

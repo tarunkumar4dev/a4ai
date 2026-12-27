@@ -111,7 +111,7 @@ export function paperQuestionPayload(q: PaperPayloadSource, includeAnswers: bool
     marks: q.marks,
     difficulty: q.difficulty,
     chapter: q.chapter,
-    format: q.options && q.options.length > 0 ? "mcq" : "short_answer",
+    format: extra.format || extra.question_type || (q.options && q.options.length > 0 ? "mcq" : "short_answer"),
     section: q.section,
     subParts: extra.subParts || extra.sub_parts || undefined,
     image_url: q.image_url || undefined,

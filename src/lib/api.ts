@@ -1,6 +1,9 @@
 // src/lib/api.ts
 
 import { backendUrl } from "@/lib/apiBase";
+import { detailText, parsePlanLimit, planLimitText, type PlanLimit } from "@/lib/quota";
+import type { MathsSyllabusPayload } from "./syllabus";
+import type { RegenerateBody } from "./regenerateQuestion";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
@@ -126,13 +129,20 @@ export interface ManualQuestionApiPayload {
 
 export class ApiError extends Error {
   status: number;
+  /** Always a readable string, whatever shape the backend sent. */
   detail: string;
+  /** Set when the plan refused the request (403): show <LimitCard>. */
+  limit: PlanLimit | null;
 
-  constructor(status: number, detail: string) {
-    super(detail);
+  constructor(status: number, detail: unknown) {
+    const limit = parsePlanLimit(detail);
+    const text = limit ? planLimitText(limit).body
+      : typeof detail === "string" ? detail : detailText(detail, JSON.stringify(detail));
+    super(text);
     this.name = "ApiError";
     this.status = status;
-    this.detail = detail;
+    this.detail = text;
+    this.limit = limit;
   }
 }
 
@@ -192,6 +202,12 @@ export const api = {
     board: string;
     classGrade: string;
     subject: string;
+    documentType?: "test" | "assignment";
+    document_type?: "test" | "assignment";
+    instituteName?: string;
+    institute_name?: string;
+    teacherName?: string;
+    teacher_name?: string;
     simpleData: {
       topic: string;
       subtopic?: string;
@@ -202,11 +218,21 @@ export const api = {
     }[];
     mode?: string;
     enableWatermark?: boolean;
+    watermarkText?: string;
+    watermarkLogo?: boolean;
+    logoBase64?: string;
+    questionTypes?: string[];
+    questionTypeCounts?: Record<string, number>;
     shuffleQuestions?: boolean;
     useNCERT?: boolean;
     ncertChapters?: string[];
     userId?: string;
     cbsePattern?: boolean;
+    course?: "041" | "241";
+    includeFormative?: boolean;
+    includeOutOfSyllabus?: boolean;
+    /** Teacher's free-text instructions / advice for the AI (optional). */
+    customInstructions?: string;
   }, requestId?: string): Promise<GenerateTestResponse> {
     // Idempotency-Key: the backend reserves one quota unit under it, so a resend of the same attempt (lost
     // response on a weak network) answers 409 instead of generating and charging a second paper.
@@ -214,6 +240,43 @@ export const api = {
       "/api/v1/test-generator/generate-frontend",
       { method: "POST", body: JSON.stringify(payload), headers: requestId ? { "Idempotency-Key": requestId } : {} }
     );
+  },
+
+  /**
+   * One new question for the same slot of a paper (the ↻ button on a question card): one small AI call, no paper
+   * quota. Nothing is saved by the call: the page swaps the question in and the normal save stores it.
+   * POST /api/v1/test-generator/regenerate-question
+   */
+  async regenerateQuestion(payload: RegenerateBody): Promise<GeneratedQuestion> {
+    return apiFetch<GeneratedQuestion>("/api/v1/test-generator/regenerate-question", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /**
+   * Fetch canonical CBSE 2026-27 Mathematics syllabus (units, chapters, subtopics).
+   * GET /api/v1/syllabus/maths
+   */
+  async getMathsSyllabus(params?: {
+    classGrade?: string;
+    course?: string | null;
+    includeFormative?: boolean;
+    includeOutOfSyllabus?: boolean;
+    signal?: AbortSignal;
+  }): Promise<MathsSyllabusPayload> {
+    const qs = new URLSearchParams();
+    if (params?.classGrade) {
+      const classNum = params.classGrade.replace(/\D/g, "") || params.classGrade;
+      qs.set("class", classNum);
+    }
+    if (params?.course) qs.set("course", params.course);
+    if (params?.includeFormative) qs.set("include_formative", "true");
+    if (params?.includeOutOfSyllabus) qs.set("include_out_of_syllabus", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiFetch<MathsSyllabusPayload>(`/api/v1/syllabus/maths${suffix}`, {
+      signal: params?.signal,
+    });
   },
 
   /**
@@ -338,6 +401,10 @@ export const api = {
     format: "pdf" | "docx";
     template?: string;
     logoBase64?: string | null;
+    watermarkText?: string | null;
+    watermarkLogo?: boolean;
+    documentType?: "test" | "assignment";
+    document_type?: "test" | "assignment";
     teacher_name?: string | null;
     institute_name?: string | null;
     duration?: string | null;
@@ -345,6 +412,10 @@ export const api = {
     teacherName?: string | null;
     instituteName?: string | null;
     templateTier?: "standard" | "premium";
+    compactLayout?: boolean;
+    compact_layout?: boolean;
+    pdfFont?: "arial" | "times_new_roman";
+    pdf_font?: "arial" | "times_new_roman";
   }): Promise<Blob> {
     const url = backendUrl("/api/v1/test-generator/export");
     const res = await fetch(url, {
@@ -378,6 +449,10 @@ export const api = {
     format: "pdf" | "docx";
     template?: string;
     logoBase64?: string | null;
+    watermarkText?: string | null;
+    watermarkLogo?: boolean;
+    documentType?: "test" | "assignment";
+    document_type?: "test" | "assignment";
     teacher_name?: string | null;
     institute_name?: string | null;
     duration?: string | null;
@@ -385,6 +460,10 @@ export const api = {
     teacherName?: string | null;
     instituteName?: string | null;
     templateTier?: "standard" | "premium";
+    compactLayout?: boolean;
+    compact_layout?: boolean;
+    pdfFont?: "arial" | "times_new_roman";
+    pdf_font?: "arial" | "times_new_roman";
   }): Promise<Blob> {
     const url = backendUrl("/api/v1/test-generator/export-answer-key");
     const res = await fetch(url, {
@@ -401,6 +480,69 @@ export const api = {
       throw new ApiError(res.status, detail);
     }
     return res.blob();
+  },
+
+  /**
+   * High-performance PDF preview (paper or answer key).
+   * POST /api/v1/test-generator/preview
+   */
+  async previewPdf(
+    payload: {
+      mode?: "paper" | "answer_key";
+      examTitle: string;
+      paperDate?: string;
+      board: string;
+      classGrade: string;
+      subject: string;
+      questions: any[];
+      includeAnswers?: boolean;
+      includeExplanations?: boolean;
+      format?: "pdf";
+      template?: string;
+      logoBase64?: string | null;
+      watermarkText?: string | null;
+      watermarkLogo?: boolean;
+      documentType?: "test" | "assignment";
+      document_type?: "test" | "assignment";
+      teacher_name?: string | null;
+      institute_name?: string | null;
+      duration?: string | null;
+      topic?: string | null;
+      compactLayout?: boolean;
+      compact_layout?: boolean;
+      pdfFont?: "arial" | "times_new_roman";
+      pdf_font?: "arial" | "times_new_roman";
+    },
+    opts?: { signal?: AbortSignal; authToken?: string | null },
+  ): Promise<{ blob: Blob; bytes: Uint8Array; cacheStatus: string; durationMs: number }> {
+    const url = backendUrl("/api/v1/test-generator/preview");
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (opts?.authToken) {
+      headers["Authorization"] = `Bearer ${opts.authToken}`;
+    }
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...payload, format: "pdf" }),
+      signal: opts?.signal,
+    });
+    if (!res.ok) {
+      let detail = res.status === 503 ? "Preview server is busy. Please retry." : "Preview failed";
+      try {
+        const errBody = await res.json();
+        detail = errBody.detail || detail;
+      } catch {}
+      throw new ApiError(res.status, detail);
+    }
+    const buf = await res.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const blob = new Blob([bytes], { type: "application/pdf" });
+    return {
+      blob,
+      bytes,
+      cacheStatus: res.headers.get("X-Preview-Cache") || "MISS",
+      durationMs: Number(res.headers.get("X-Preview-Ms") || "0"),
+    };
   },
 
   /**

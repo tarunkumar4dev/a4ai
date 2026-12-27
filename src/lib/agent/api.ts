@@ -141,7 +141,12 @@ export const httpApi: AgentApi = {
 /** The JSON body of POST /agent/chat: only the fields that are set (regenerate ignores `message`). */
 export function chatBody(b: ChatRequest): ChatRequest {
   const out: ChatRequest = { session_id: b.session_id ?? null };
-  if (typeof b.regenerate_from_seq === "number") out.regenerate_from_seq = b.regenerate_from_seq;
+  const confirm = typeof b.confirm_draft_id === "string" && b.confirm_draft_id !== "";
+  if (confirm) {
+    // 1.6: Confirm on a blueprint: the draft id (+ the teacher's edits) instead of a message
+    out.confirm_draft_id = b.confirm_draft_id;
+    if (b.blueprint_edits?.length) out.blueprint_edits = b.blueprint_edits;
+  } else if (typeof b.regenerate_from_seq === "number") out.regenerate_from_seq = b.regenerate_from_seq;
   else out.message = b.message ?? null;
   if (typeof b.edit_of_seq === "number") out.edit_of_seq = b.edit_of_seq;
   if (b.cancel_current) out.cancel_current = true;

@@ -1,13 +1,9 @@
 // src/components/checker/markedCopyLayout.ts
 // Where the red pen writes on a marked copy — pure functions (no canvas), so they can be tested with a fixture copy.
-// Rule (like a teacher checking in school): the marks of every answer are written ON the page, right next to
-// where that answer starts (page_index + y_start), in the emptiest spot near it — found with an ink map of the
-// page, so the red pen avoids the student's writing. The comment goes beside the marks only where the paper is
-// blank; otherwise the marks get a numbered marker (①, ②) and the comment is written in full under the page
-// ("Teacher's notes", a white band added below the image). Nothing is cut short.
-
+// Keep every symbol outside the scan. Use page-specific notes for located deductions.
 import { effectiveMarks } from "./AiGradeBreakdown";
 import type { GradedQuestion } from "./AiGradeBreakdown";
+import { isClean } from "./reportLanguage";
 
 /** Width of `text` in px when drawn with `font` (canvas measureText in the app, a stub in tests). */
 export type Measure = (text: string, font: string) => number;
@@ -40,14 +36,20 @@ export function wrapText(text: string, maxW: number, measure: Measure, font: str
   return lines;
 }
 
-/** "(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6" — only for questions graded in sub-parts. */
-export function subpartLine(q: GradedQuestion): string | null {
+/** "(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6" — in Assignment mode uses qualitative ticks only. */
+export function subpartLine(q: GradedQuestion, assignmentMode = false): string | null {
+  if (q.review_required || q.teacher_marks != null && q.teacher_marks !== q.marks_awarded) return null;
   const subs = (q.has_subparts ? q.subpart_grades || [] : []).filter(s => s.counted !== false);
   if (subs.length < 2) return null;
   const label = (id: string) => {
     const bare = id.replace(new RegExp(`^Q?${q.q_no.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`, "i"), "").trim() || id;
     return /^\(.*\)$/.test(bare) ? bare : `(${bare.replace(/^[(]|[)]$/g, "")})`;
   };
+  if (assignmentMode === true) {
+    return subs
+      .map(s => `${label(s.sub_id)} ${s.marks_awarded >= s.max_marks ? "✓" : s.marks_awarded > 0 ? "◐" : "✗"}`)
+      .join(" · ");
+  }
   const parts = subs.map(s => `${label(s.sub_id)} ${fmt(s.marks_awarded)}/${fmt(s.max_marks)}`);
   return `${parts.join(" · ")} = ${fmt(effectiveMarks(q))}/${fmt(q.max_marks)}`;
 }
@@ -55,17 +57,29 @@ export function subpartLine(q: GradedQuestion): string | null {
 /** The teacher's note, else the reason marks were lost, else the question's feedback — in full. */
 export function questionComment(q: GradedQuestion): string | null {
   if (q.teacher_note?.trim()) return q.teacher_note.trim();
-  if (q.not_attempted || effectiveMarks(q) >= q.max_marks) return null;
+  if (q.teacher_marks != null || q.not_attempted || q.review_required || effectiveMarks(q) >= q.max_marks) return null;
   const counted = q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false) : [];
   const points = q.has_subparts ? counted.flatMap(s => s.points || []) : q.points || [];
-  const lost = points.filter(p => p.marks_awarded < p.max_marks && p.reason?.trim()).map(p => p.reason.trim());
-  const text = (lost.length ? lost.join(" ") : q.feedback || "").trim();
+  // The model's words, written on a copy the parent reads: each reason is checked on its own (reportLanguage.ts)
+  // so one stored line with "AI" or a hedge in it costs that line, not the whole remark. The teacher's own note
+  // above is printed as they wrote it.
+  const lost = points.filter(p => p.marks_awarded < p.max_marks && p.reason?.trim() && isClean(p.reason))
+    .map(p => p.reason.trim());
+  const feedback = isClean(q.feedback) ? q.feedback || "" : "";
+  const text = (lost.length ? lost.join(" ") : feedback).trim();
   return text && text !== "See sub-part feedback" ? text : null;
 }
 
-export function marksText(q: GradedQuestion): string {
+const pending = (q: GradedQuestion) => q.review_required && !q.review_released && q.teacher_marks == null;
+
+export function marksText(q: GradedQuestion, assignmentMode = false): string {
+  if (pending(q)) return "Q" + q.q_no + " Pending";
   if (q.not_attempted) return `Q${q.q_no} —`;
   const got = effectiveMarks(q);
+  if (assignmentMode === true) {
+    const status = got >= q.max_marks ? "✓ Checked" : got > 0 ? "◐ Partial" : "✗ Revise";
+    return `Q${q.q_no} ${status}`;
+  }
   const tick = got >= q.max_marks ? "✓ " : got === 0 ? "✗ " : "";
   return `Q${q.q_no} ${tick}${fmt(got)}/${fmt(q.max_marks)}`;
 }
@@ -133,6 +147,146 @@ export function findSpot(g: InkGrid, w: number, h: number, o: {
   return best;
 }
 
+/** Leftmost ink x (page px) in the rows y0..y1 — where the answer's "Ans 3)" label starts — or null when blank. */
+export function inkLeftAt(g: InkGrid, y0: number, y1: number): number | null {
+  const r0 = Math.max(0, Math.floor(y0 / g.cell)), r1 = Math.min(g.rows, Math.ceil(y1 / g.cell));
+  let best = Infinity;
+  for (let r = r0; r < r1; r++) {
+    for (let c = 0; c < Math.min(g.cols, best); c++) {
+      if (g.ink[r * g.cols + c]) { best = c; break; }
+    }
+  }
+  return best === Infinity ? null : best * g.cell;
+}
+
+/** Lowest inked y (page px) in the rows y0..y1 — where the answer's writing ends — or null when blank. */
+export function inkBottomAt(g: InkGrid, y0: number, y1: number): number | null {
+  const r0 = Math.max(0, Math.floor(y0 / g.cell)), r1 = Math.min(g.rows, Math.ceil(y1 / g.cell));
+  for (let r = r1 - 1; r >= r0; r--) {
+    for (let c = 0; c < g.cols; c++) if (g.ink[r * g.cols + c]) return (r + 1) * g.cell;
+  }
+  return null;
+}
+
+/**
+ * Where a teacher writes the circled marks: AT the question — in the margin just left of the "Ans 3)" label when
+ * there is room, else just above / on the start line beside the label. Only when all of that is covered in writing
+ * does it move along the same line to blank paper (never far from the start of the answer). Never on a taken box.
+ */
+export function teacherSpot(g: InkGrid, w: number, h: number, o: {
+  startY: number; top: number; bottom: number; pageW: number; pad: number; taken: Rect[]; gap?: number;
+}): (Rect & { ink: number }) | null {
+  const gap = o.gap ?? 6;
+  const left = inkLeftAt(g, o.startY - h * 0.2, o.startY + h * 1.1);
+  const xMax = o.pageW - o.pad - w;
+  if (xMax < o.pad) return null;
+  const label = left ?? o.pad + w * 0.5;
+  const margin = label - o.pad >= w * 0.9;              // room for the marks left of the label
+  const anchorX = Math.min(xMax, Math.max(o.pad, margin ? label - w - 4 : label));
+  const anchorY = margin ? o.startY - h * 0.2 : o.startY - h * 0.95;
+  const yMin = Math.max(o.top, o.startY - h * 1.6), yMax = Math.min(o.bottom - h, o.startY + h * 0.9);
+  if (yMax < yMin - 1e-6) return null;
+  const xStep = Math.max(g.cell, w / 6), yStep = Math.max(g.cell, h / 4);
+  let best: (Rect & { ink: number }) | null = null, bestScore = Infinity;
+  for (let y = yMin; y <= yMax + 1e-6; y += yStep) {
+    for (let x = o.pad; x <= xMax + 1e-6; x += xStep) {
+      const r = { x, y, w, h };
+      if (o.taken.some(t => overlaps(r, t, gap))) continue;
+      const ink = inkIn(g, r);
+      // ink dominates — blank paper anywhere on the question's lines beats covering the student's writing (a
+      // teacher writes the marks at the end of the question line rather than over the answer); then staying on the
+      // question's line, then near the label
+      const score = ink * 40 + (Math.abs(y - anchorY) / h) * 0.5 + (Math.abs(x - anchorX) / o.pageW) * 4;
+      if (score < bestScore) { bestScore = score; best = { ...r, ink }; }
+    }
+  }
+  return best;
+}
+
+/**
+ * Where the teacher's remark goes: on blank paper right under the answer's last written line, starting at the
+ * answer's own left edge (and before the next answer starts) — the way a teacher writes a remark at the end of an
+ * answer. Tries the normal width, then the full width from the answer's edge (fewer, longer lines). null when the
+ * answer runs straight into the next one or to the page bottom: the remark then goes to the notes under the page.
+ */
+export function answerEndSpot(g: InkGrid, fit: (width: number) => { lines: string[]; subLines: number; h: number }, o: {
+  startY: number; endY: number; pageW: number; pad: number; taken: Rect[]; maxInk: number; blockWidth: number;
+}): (Rect & { ink: number; lines: string[]; subLines: number }) | null {
+  // no ink found (faint pencil the map missed): just under the answer's start line
+  const last = inkBottomAt(g, o.startY + 1, o.endY - 2) ?? o.startY + g.cell;
+  const left = Math.max(o.pad, inkLeftAt(g, o.startY, last) ?? o.pad);
+  // a remark under an answer reads best as one or two long lines; the narrow block only when that doesn't fit
+  const widths = [Math.min(o.pageW - o.pad - left, o.pageW * 0.75), o.blockWidth].filter((w, i, a) => w >= 160 && a.indexOf(w) === i);
+  for (const width of widths) {
+    const t = fit(width);
+    const y = last + Math.max(6, g.cell);
+    if (y + t.h > o.endY - 4) continue;
+    const step = Math.max(g.cell, width / 8);
+    for (let x = left; x + width <= o.pageW - o.pad + 1e-6; x += step) {
+      const r = { x, y, w: width, h: t.h };
+      if (o.taken.some(tk => overlaps(r, tk, 6))) continue;
+      const ink = inkIn(g, r);
+      if (ink <= o.maxInk) return { ...r, ink, lines: t.lines, subLines: t.subLines };
+      break;                                   // writing right under the answer: moving sideways would be "the side"
+    }
+  }
+  return null;
+}
+
+export interface StepMark {
+  question: string;
+  page: number;
+  box: [number, number, number, number];
+  tick: Tick;
+  comment: string;
+}
+
+/** Keep evidence on the page where it was read, even when the answer starts elsewhere. */
+export function stepsFor(questions: GradedQuestion[], pages: number): StepMark[] {
+  const steps: StepMark[] = [];
+  for (const q of questions) {
+    if (q.counted === false || q.not_attempted || q.teacher_marks != null || q.teacher_note ||
+        q.review_required || q.second_check?.agree === false || q.legibility_issue) continue;
+    for (const leaf of q.has_subparts ? q.subpart_grades || [] : [q]) {
+      if (leaf.counted === false || leaf.review_required || leaf.second_check?.agree === false) continue;
+      for (const p of leaf.points || []) {
+        if (!p.region || !p.evidence?.trim() || p.borderline || p.max_marks <= 0) continue;
+        const { page_index: page, bbox: box } = p.region;
+        if (!Number.isInteger(page) || page < 0 || page >= pages || !Array.isArray(box) || box.length !== 4 ||
+            !box.every(x => Number.isFinite(x) && x >= 0 && x <= 1000) ||
+            box[0] >= box[2] || box[1] >= box[3]) continue;
+        const full = p.marks_awarded === p.max_marks && p.verdict === "full";
+        const wrong = p.marks_awarded === 0 && p.verdict === "none";
+        const comment = !full && p.reason?.trim() && isClean(p.reason) ? p.reason.trim() : "";
+        // A missing component has no physical location. Never cross a nearby correct step.
+        const tick = p.error_type === "DEPENDENT_ERROR" ? "none" : full ? "full" :
+          wrong && p.verified && comment ? "zero" : "none";
+        steps.push({ question: q.q_no, page, box, tick, comment });
+      }
+    }
+  }
+  return steps;
+}
+
+/** Symbols stay in a reserved strip outside the scan. A note can survive a missing or crowded anchor. */
+export function layoutSteps(steps: StepMark[], grid: InkGrid, w: number, h: number, size: number, first: number) {
+  const marks: { y: number; tick: Tick; marker: string; question: string }[] = [];
+  const notes: Note[] = [];
+  for (const step of [...steps].sort((a, b) => a.box[1] - b.box[1])) {
+    const [left, top, right, bottom] = step.box;
+    const box = { x: left * w / 1000, y: top * h / 1000, w: (right-left) * w / 1000, h: (bottom-top) * h / 1000 };
+    const y = box.y + (box.h - size) / 2;
+    const id = step.comment ? marker(first + notes.length) : "";
+    if (id) notes.push({ marker: id, q_no: step.question, text: step.comment });
+    const conflict = steps.some(other => other !== step && other.tick !== step.tick &&
+      other.tick !== "none" && step.tick !== "none" && other.box[0] < right && left < other.box[2] &&
+      other.box[1] < bottom && top < other.box[3]);
+    if (conflict || y < 0 || y + size > h || inkIn(grid, box) <= 0 || marks.some(m => Math.abs(m.y - y) < size * 1.2)) continue;
+    if (step.tick !== "none" || id) marks.push({ y, tick: step.tick, marker: id, question: step.question });
+  }
+  return { marks, notes };
+}
+
 // ── Marks on the page ───────────────────────────────────────────────
 
 export type Tick = "full" | "partial" | "zero" | "none";
@@ -141,31 +295,35 @@ export const tickOf = (q: GradedQuestion): Tick => {
   const got = effectiveMarks(q);
   return got >= q.max_marks ? "full" : got > 0 ? "partial" : "zero";
 };
-/** What the teacher writes next to an answer: "3/4", or "N.A." for a blank answer. */
-export const chipText = (q: GradedQuestion) => (q.not_attempted ? "N.A." : `${fmt(effectiveMarks(q))}/${fmt(q.max_marks)}`);
+/** What the teacher writes next to an answer: "3/4" (or qualitative tick / "N.A." in Assignment mode). */
+export const chipText = (q: GradedQuestion, assignmentMode = false) => {
+  if (pending(q)) return "Pending";
+  if (q.not_attempted) return "N.A.";
+  if (assignmentMode === true) {
+    const got = effectiveMarks(q);
+    return got >= q.max_marks ? "OK" : got > 0 ? "Part" : "Rev";
+  }
+  return `${fmt(effectiveMarks(q))}/${fmt(q.max_marks)}`;
+};
 
 export interface OnPage {
   q_no: string;
-  chip: Rect & { ink: number };           // circled marks (+ tick) — always on the page, next to the answer
+  chip: Rect & { ink: number };           // circled marks — always on the page, at the question's number
   text: string;                           // "3/4" (+ " ①" when the comment went to the notes)
   tick: Tick;
+
   /** sub-part marks (first `subLines` lines, small font) + comment, only on blank paper */
   block: (Rect & { ink: number; lines: string[]; subLines: number }) | null;
 }
 export interface Note { marker: string; q_no: string; text: string }
 export interface PageMarks { placed: OnPage[]; notes: Note[] }
 
-/**
- * Marks for every answer on one page, in answer order. The chip goes in the emptiest spot within ~6% of the page
- * height around where the answer starts (falls back to the right edge when the page is full of writing — the
- * renderer then puts a white backing under it). The comment block is placed only on near-blank paper between this
- * answer and the next one; otherwise marker + note. `chipSize(text)` gives the chip's size for its text.
- */
+/** Reserve space for the score, then put any overflow in the notes band. */
 export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], o: {
   grid: InkGrid; pageW: number; pageH: number; top: number; bottom: number; pad: number;
   chipSize: (text: string) => { w: number; h: number };
   blockWidth: number; fonts: LayoutFonts; measure: Measure; firstMarker?: number; taken?: Rect[];
-  maxBlockInk?: number;
+  maxBlockInk?: number; assignmentMode?: boolean; steps?: StepMark[];
 }): PageMarks {
   const qs = [...questions].sort((a, b) => a.prefY - b.prefY);
   const taken: Rect[] = [...(o.taken || [])];
@@ -177,34 +335,36 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
 
   qs.forEach((q, i) => {
     const nextY = i + 1 < qs.length ? qs[i + 1].prefY : o.bottom;
-    let text = chipText(q);
-    const comment = questionComment(q);
-    const sub = subpartLine(q);
+    let text = chipText(q, Boolean(o.assignmentMode));
+    const located = (o.steps || []).filter(step => step.question === q.q_no && step.comment);
+    const comment = located.reduce((text, step) => text.replace(step.comment, "").trim(), questionComment(q) || "");
+    const sub = subpartLine(q, Boolean(o.assignmentMode));
     const size = o.chipSize(`${text} ①`);           // room for a marker, whether or not it is needed
     const minY = Math.max(o.top, q.prefY - size.h * 0.6);
     const maxY = Math.min(o.bottom, Math.max(q.prefY + near + size.h, minY + size.h));
-    const chip = findSpot(o.grid, size.w, size.h, {
-      anchorY: q.prefY, minY, maxY, minX: o.pageW * 0.3, pageW: o.pageW, pad: o.pad, taken,
+    const chip = teacherSpot(o.grid, size.w, size.h, {
+      startY: q.prefY, top: o.top, bottom: o.bottom, pageW: o.pageW, pad: o.pad, taken,
     }) ?? findSpot(o.grid, size.w, size.h, {     // crowded: anywhere at that height, even over earlier marks' gap
       anchorY: q.prefY, minY: Math.max(0, minY - near), maxY: Math.min(o.pageH, maxY + near), minX: o.pad,
       pageW: o.pageW, pad: o.pad, taken, gap: 0,
     }) ?? { x: o.pageW - o.pad - size.w, y: Math.min(Math.max(o.top, q.prefY), o.bottom - size.h), w: size.w, h: size.h, ink: 1 };
     taken.push(chip);
-
+    // A score badge describes a whole question. It never implies an individual step was correct.
+    const tick = "none";
     let block: OnPage["block"] = null;
     const body = [sub, comment].filter(Boolean) as string[];
     if (body.length) {
-      const subL = sub ? wrapText(sub, o.blockWidth, o.measure, o.fonts.sub) : [];
-      const comL = comment ? wrapText(comment, o.blockWidth, o.measure, o.fonts.comment) : [];
-      const lines = [...subL, ...comL];
-      const subLines = subL.length;
-      const h = subLines * o.fonts.subH + comL.length * o.fonts.commentH;
-      const spot = findSpot(o.grid, o.blockWidth, h, {
-        anchorY: chip.y + chip.h, minY: chip.y, maxY: Math.min(o.bottom, Math.max(nextY, chip.y + chip.h) + near),
-        minX: o.pageW * 0.25, pageW: o.pageW, pad: o.pad, taken,
+      const fit = (width: number) => {
+        const subL = sub ? wrapText(sub, width, o.measure, o.fonts.sub) : [];
+        const comL = comment ? wrapText(comment, width, o.measure, o.fonts.comment) : [];
+        return { lines: [...subL, ...comL], subLines: subL.length, h: subL.length * o.fonts.subH + comL.length * o.fonts.commentH };
+      };
+      // on the answer, like a teacher: right under the last line the student wrote — never in a side column
+      const spot = answerEndSpot(o.grid, fit, {
+        startY: q.prefY, endY: Math.min(o.bottom, nextY), pageW: o.pageW, pad: o.pad, taken, maxInk, blockWidth: o.blockWidth,
       });
-      if (spot && spot.ink <= maxInk) {
-        block = { ...spot, lines, subLines };
+      if (spot) {
+        block = spot;
         taken.push(spot);
       } else {
         n += 1;
@@ -213,7 +373,7 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
         notes.push({ marker: m, q_no: q.q_no, text: body.join(" — ") });
       }
     }
-    placed.push({ q_no: q.q_no, chip, text, tick: tickOf(q), block });
+    placed.push({ q_no: q.q_no, chip, text, tick, block });
   });
   return { placed, notes };
 }
@@ -250,7 +410,9 @@ export function answerRegions(questions: GradedQuestion[], pageCount: number): S
     // a little air above (the question number); stop just before the next answer's number, so a one-line
     // answer doesn't drag in the next one; still at least about two ruled lines tall
     return out.map(s => {
-      const top = Math.max(0, s.top - 0.015);
+      // ~2 ruled lines of air above: the AI's y_start often lands a line or two low on a dense page, and the
+      // answer's own first line (with its number) must never be cut off the top
+      const top = Math.max(0, s.top - 0.035);
       const bottom = Math.min(1, Math.max(s.bottom < 1 ? s.bottom - 0.005 : 1, top + 0.045));
       return { page: s.page, top, bottom };
     });
@@ -288,33 +450,22 @@ export function answerInkExtent(g: InkGrid, edgeRows: number, minCells = 2):
   return runs.length ? { first: runs[0].first, last: runs[runs.length - 1].last, end } : null;
 }
 
-/** One row of the summary page. */
-export interface SummaryRow { q_no: string; marks: string; max: string; sub: string | null; comment: string; review: string[] }
+/** One row of the summary page. Review flags and confidence are the teacher's working: they stay in the checker
+ *  view and never reach this PDF, which is the copy a student and their parent read. */
+export interface SummaryRow { q_no: string; marks: string; max: string; sub: string | null; comment: string }
 
-export const REVIEW_TEXT: Record<string, string> = {
-  empty_answer: "Empty answer", illegible: "Hard to read", low_confidence: "Low confidence", key_missing: "No answer key",
-  blank_pages: "Blank pages", bad_scan: "Bad scan",
-};
-const reviewText = (r: string) => REVIEW_TEXT[r] || r.replace(/_/g, " ");
-
-export function summaryRows(questions: GradedQuestion[]): SummaryRow[] {
-  return questions.filter(q => q.counted !== false).map(q => ({
-    q_no: q.q_no,
-    marks: q.not_attempted ? "—" : fmt(effectiveMarks(q)),
-    max: fmt(q.max_marks),
-    sub: subpartLine(q),
-    comment: q.not_attempted ? "Not attempted" : questionComment(q) || (effectiveMarks(q) >= q.max_marks ? "Correct" : ""),
-    review: [
-      ...(q.needs_review || q.review_reasons?.length ? (q.review_reasons?.length ? q.review_reasons : ["low_confidence"]) : []),
-      ...(q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false).flatMap(s => s.review_reasons || []) : []),
-      ...(q.legibility_issue ? ["illegible"] : []),
-    ].filter((r, i, a) => a.indexOf(r) === i).map(reviewText),
-  }));
+export function summaryRows(questions: GradedQuestion[], assignmentMode = false): SummaryRow[] {
+  const isAsg = assignmentMode === true;
+  return questions.filter(q => q.counted !== false).map(q => {
+    const got = effectiveMarks(q);
+    const statusStr = q.not_attempted ? "—" : got >= q.max_marks ? "Correct" : got > 0 ? "Partial" : "Revise";
+    return {
+      q_no: q.q_no,
+      marks: pending(q) ? "—" : isAsg ? statusStr : (q.not_attempted ? "—" : fmt(got)),
+      max: isAsg ? "" : fmt(q.max_marks),
+      sub: subpartLine(q, isAsg),
+      comment: pending(q) ? "Pending" : q.not_attempted ? "Not attempted" : questionComment(q) || (got >= q.max_marks ? "Correct" : ""),
+    };
+  });
 }
 
-/** Review flags of the whole copy: the sheet's reasons + every question that needs a look. */
-export function reviewFlags(sheetReasons: string[] | null | undefined, rows: SummaryRow[]): string[] {
-  const out = (sheetReasons || []).map(reviewText);
-  for (const r of rows) if (r.review.length) out.push(`Q${r.q_no}: ${r.review.join(", ")}`);
-  return out.filter((r, i, a) => a.indexOf(r) === i);
-}

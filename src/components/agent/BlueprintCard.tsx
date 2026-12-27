@@ -1,9 +1,12 @@
 // blueprint → editable plan of the paper (questions + marks per section), live total, destructive colour when
 // the total ≠ the paper's target. "Looks good" sends "Blueprint theek hai, paper banao" (+ the edits, if any).
-import { useMemo, useState } from "react";
+// 1.6: a blueprint with needs_confirmation + draft_id gets "Haan, paper banao", which confirms the draft by id
+// (+ the edits as blueprint_edits) instead of sending a message.
+import { useMemo, useRef, useState } from "react";
 import { CheckCircle2, ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Blueprint, BlueprintSection } from "@/lib/agent/events";
+import { useAgentT } from "@/lib/agent/i18n";
 import { durationLabel, num } from "./format";
 
 export const QTYPE_LABEL: Record<string, string> = {
@@ -24,12 +27,44 @@ export function blueprintMessage(original: BlueprintSection[], edited: Blueprint
   return changes.length ? `${BLUEPRINT_OK}. Badlav: ${changes.join("; ")}` : BLUEPRINT_OK;
 }
 
-export function BlueprintCard({ ev, disabled, onConfirm }: { ev: Blueprint; disabled?: boolean; onConfirm: (message: string) => void }) {
+/** 1.6 Confirm: the sections to send as `blueprint_edits` — all rows (max 6) when the teacher changed any, else undefined. Pure. */
+export function blueprintEdits(original: BlueprintSection[], edited: BlueprintSection[]): BlueprintSection[] | undefined {
+  const changed = edited.filter((e, i) => e.count !== original[i]?.count || e.marks_each !== original[i]?.marks_each);
+  if (!changed.length) return undefined;
+  return (edited.length <= 6 ? edited : changed).slice(0, 6).map((s) => ({ ...s }));
+}
+
+const DIFFICULTY_KEYS = { easy: "blueprint.difficulty.easy", medium: "blueprint.difficulty.medium", hard: "blueprint.difficulty.hard", mixed: "blueprint.difficulty.mixed" } as const;
+
+/**
+ * `onConfirm(message)`: the 1.5 way (a chat message), used for a blueprint without a draft (an old backend).
+ * `onConfirmDraft(draftId, edits?)`: 1.6, used when the blueprint needs_confirmation and has a draft_id (no message).
+ */
+export function BlueprintCard({ ev, disabled, onConfirm, onConfirmDraft }: {
+  ev: Blueprint; disabled?: boolean; onConfirm: (message: string) => void; onConfirmDraft?: (draftId: string, edits?: BlueprintSection[]) => void;
+}) {
+  const { t } = useAgentT();
   const [rows, setRows] = useState<BlueprintSection[]>(() => ev.sections.map((s) => ({ ...s })));
   const [sent, setSent] = useState(false);
+  const sentRef = useRef(false); // a second tap in the same frame (before React re-renders) must not send again
   const total = useMemo(() => blueprintTotal(rows), [rows]);
   const ok = Math.abs(total - ev.total_marks) < 0.001;
-  const questions = rows.reduce((n, r) => n + (r.count || 0), 0);
+  const counted = rows.reduce((n, r) => n + (r.count || 0), 0);
+  const questions = rows.length ? counted : (ev.question_count ?? 0);
+  const draftId = ev.needs_confirmation === true && typeof ev.draft_id === "string" && ev.draft_id !== "" ? ev.draft_id : null;
+  const chapterName = ev.chapters.length ? ev.chapters.join(", ") : "—";
+  const chapter = ev.chapters.length === 1 && typeof ev.chapter_number === "number" && ev.chapter_number > 0
+    ? t("blueprint.chapter", { n: ev.chapter_number, name: ev.chapters[0] }) : chapterName;
+  const diffKey = ev.difficulty ? DIFFICULTY_KEYS[ev.difficulty.toLowerCase() as keyof typeof DIFFICULTY_KEYS] : undefined;
+  const difficulty = ev.difficulty ? (diffKey ? t(diffKey) : ev.difficulty) : null;
+
+  const confirm = () => {
+    if (sentRef.current) return;
+    sentRef.current = true;
+    setSent(true);
+    if (draftId && onConfirmDraft) onConfirmDraft(draftId, blueprintEdits(ev.sections, rows));
+    else onConfirm(blueprintMessage(ev.sections, rows));
+  };
 
   const set = (i: number, key: "count" | "marks_each", raw: string) => {
     const n = raw === "" ? 0 : Number(raw);
@@ -45,7 +80,8 @@ export function BlueprintCard({ ev, disabled, onConfirm }: { ev: Blueprint; disa
         <div className="min-w-0">
           <h4 className="text-sm font-semibold">Blueprint · Class {ev.class_grade} {ev.subject}</h4>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {ev.chapters.length ? ev.chapters.join(", ") : "—"} · {durationLabel(ev.duration_min)} · {questions} sawaal
+            {chapter} · {durationLabel(ev.duration_min)} · {t("blueprint.questions", { n: questions })}
+            {difficulty ? ` · ${difficulty}` : ""} · {t("blueprint.marks", { n: num(ev.total_marks) })}
           </p>
         </div>
       </header>
@@ -73,10 +109,10 @@ export function BlueprintCard({ ev, disabled, onConfirm }: { ev: Blueprint; disa
           {ok ? null : <span className="ml-1 font-normal">— paper total se match nahi</span>}
         </p>
         {sent ? (
-          <p className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"><CheckCircle2 aria-hidden="true" className="h-4 w-4 text-primary" />Paper ban raha hai</p>
+          <p className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"><CheckCircle2 aria-hidden="true" className="h-4 w-4 text-primary" />{t("blueprint.making")}</p>
         ) : (
-          <Button type="button" className="h-11" disabled={!ok || disabled} onClick={() => { setSent(true); onConfirm(blueprintMessage(ev.sections, rows)); }}>
-            Looks good — paper banao
+          <Button type="button" className="h-11" disabled={!ok || disabled} onClick={confirm}>
+            {draftId ? t("blueprint.confirm") : "Looks good — paper banao"}
           </Button>
         )}
       </footer>

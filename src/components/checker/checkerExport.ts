@@ -2,37 +2,43 @@
 // "Export Results" for a Check Copies session → one-sheet .xlsx, built in the browser from check_sheets.
 // SheetJS is loaded only when the teacher exports (keeps it out of the page bundle).
 
-import { effectiveMarks, effectiveTotal } from "./AiGradeBreakdown";
+import { effectiveMarks } from "./AiGradeBreakdown";
 import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
+import { copyTotal, storedGrace } from "./copyTotal";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** A copy with its result: final at once (migration 47 turns "checked" into "approved"; before 47 it stays "checked"). */
 export const isChecked = (s: CheckSheet) => s.status === "checked" || s.status === "approved";
 
-/** Grace marks the teacher added on top of the AI's marks (0 before migration 47). */
-export const graceOf = (s: CheckSheet) => Math.max(0, Number(s.grace_marks ?? 0) || 0);
+/** A copy a student or parent may be shown. Migration 55 holds a copy the check could not grade safely at
+ *  "checked" with review_blocked set, so isChecked() alone is no longer enough to publish: on 15 Dec a
+ *  parent was sent 0 out of 86 for a copy that turned out to be the question paper. Teacher-facing views
+ *  keep using isChecked() — the teacher is exactly who needs to see a held-back copy. */
+export const isPublishable = (s: CheckSheet) => isChecked(s) && !s.review_blocked;
 
-/** The marks the checking gave (no grace). Approved: final_marks minus the grace (47 keeps final = AI + grace;
- *  older copies may carry marks typed at approval); otherwise the AI total. */
-export function baseTotal(s: CheckSheet): number | null {
-  if (s.status === "approved" && s.final_marks != null) return round1(Number(s.final_marks) - graceOf(s));
-  return s.ai_result ? effectiveTotal(s.ai_result) : null;
-}
+/** The codes behind a held-back copy, in the order the checker put them. */
+export const blockReasons = (s: CheckSheet): string[] => s.ai_result?.review?.blocking ?? [];
 
-/** Total that counts for a copy: the checked marks + grace. */
-export function sheetTotal(s: CheckSheet): number | null {
-  const b = baseTotal(s);
-  return b == null ? null : round1(b + graceOf(s));
-}
+/** Each code in a teacher's words. Deliberately cautious: these are signals the checker can see, not
+ *  proof of what happened — a copy really can be blank, and a teacher may well decide to publish it. */
+export const BLOCK_REASON: Record<string, string> = {
+  no_answers_found: "No answer to any question was found on this copy.",
+  pages_have_ink_but_no_answers:
+    "The pages have writing on them, but none of it matched a question — this may not be the answer sheet.",
+  almost_nothing_attempted: "Almost none of the paper was attempted, and nothing scored.",
+  assessment_conflict: "Check the answer key, reading or marks on the flagged questions.",
+  mapping_conflict: "Check for a missing, repeated or misplaced answer page.",
+  upload_incomplete: "Some pages never reached the checker.",
+  upload_telemetry_missing: "The checker could not confirm that every page was read.",
+  fallback_model: "A backup system checked this copy.",
+  bad_scan: "The photos were hard to read.",
+  blank_pages: "One or more pages were blank.",
+};
 
-/** "27+2*" with grace marks (the * marks them), "27" without. null = not checked. */
-export function marksText(s: CheckSheet): string | null {
-  const b = baseTotal(s);
-  if (b == null) return null;
-  const g = graceOf(s);
-  return g ? `${round1(b)}+${round1(g)}*` : `${round1(b)}`;
-}
+/** Grace marks stored on the copy (0 before migration 47). The total itself — and how much of the grace counts —
+ *  comes from copyTotal.ts; nothing here adds marks up. */
+export const graceOf = storedGrace;
 
 export function questionNumbers(session: CheckSession, sheets: CheckSheet[]): string[] {
   const fromRubric = session.rubric?.questions.map(q => q.q_no) ?? [];
@@ -46,19 +52,20 @@ export async function exportSessionResults(session: CheckSession, sheets: CheckS
   const XLSX = await import("xlsx");
   const qNos = questionNumbers(session, sheets);
   const header = ["Student Name", "Roll No", "Marks", "Grace Marks", "Total Marks Awarded", "Max Marks", "Percentage",
-    ...qNos.map(q => `Q${q} Marks`), "Overall Remarks (AI)"];
+    ...qNos.map(q => `Q${q} Marks`), "Overall Remarks"];
 
   const rows = sheets.map(s => {
     const r = s.ai_result;
-    const base = baseTotal(s);
-    const total = sheetTotal(s);
     const max = Number(s.max_marks ?? r?.max_marks ?? (session.rubric ? countedTotal(session.rubric) : session.total_marks) ?? 0) || null;
+    const t = copyTotal(s, max);              // teacher's sheet: marks, grace that counts, and the final total
+    const base = t?.earned ?? null;
+    const total = t?.total ?? null;
     const byQ = new Map((r?.graded_questions ?? []).map(q => [q.q_no, q]));
     return [
       s.student_name,
       s.roll_no ?? "",
       base ?? "",
-      base != null ? graceOf(s) : "",
+      t ? t.grace : "",
       total ?? "",
       max ?? "",
       total != null && max ? round1((total / max) * 100) : "",

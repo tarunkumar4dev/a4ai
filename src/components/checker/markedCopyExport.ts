@@ -1,26 +1,24 @@
 // src/components/checker/markedCopyExport.ts
-// "Red pen" marked copy, like a teacher checks in school: the tick and circled marks of every answer are written
-// on the page itself, right next to where that answer starts (page_index + y_start from the grader), in the
-// emptiest spot near it (an ink map of the page keeps the red pen off the student's writing). The sub-part marks
-// and the comment go beside it only on blank paper; otherwise the marks get a marker (①) and the comment goes, in
-// full, into "Teacher's notes" in a white band added under that page. Page 1 has the circled total at the top;
-// a summary page at the end lists every question + review flags.
+// Score badges use free space. Evidence marks stay in the added margin on each source page.
+// Comments that do not fit go under that page. Only teacher-approved results are final.
 // Layout rules: markedCopyLayout.ts (pure, tested). Plain Canvas + jsPDF; font served from /fonts (no CDN).
 // Pages: the backend's upright, student-ordered page images (ai_result.norm_pages — works for PDF uploads too);
 // older results without them use the uploaded photos. Stopgap until the backend renderer (checker v4, G4).
-// Delivery: the PDF is stored next to the copy and opened through an https signed URL with a download
-// filename — never a blob: URL (the Android WebView app can't save those).
+// Delivery (reportDownload.ts): saved straight from the browser; the Android WebView app, which can't save a
+// blob: URL, gets it through an https signed URL with a download filename instead.
 
-import { supabase } from "@/lib/supabaseClient";
-import { BUCKET, countedTotal, signedUrls } from "./copyCheckerApi";
+import { pageBudget, TARGET_BYTES } from "@/lib/pdfCompress";
+import { countedTotal } from "./copyCheckerApi";
+import { pageUrls, renderInOrder } from "./copyPageImages";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
-import { effectiveTotal } from "./AiGradeBreakdown";
-import { graceOf, marksText } from "./checkerExport";
+import { totalOutOf } from "./copyTotal";
+import { deliverPdf, type Delivery, type TeacherDownloads } from "./reportDownload";
+import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Note, type Rect, type Tick,
-  chipText, findSpot, inkGridFromLuma, layoutOnPage, marksText as qMarksText, questionComment, reviewFlags,
-  subpartLine, summaryRows, wrapText,
+  type StepMark, stepsFor, layoutSteps, findSpot, inkGridFromLuma, layoutOnPage, marksText as qMarksText, questionComment,
+  summaryRows, wrapText,
 } from "./markedCopyLayout";
 
 const RED = "#DC2626";
@@ -42,16 +40,6 @@ function loadFont(): Promise<boolean> {
       .catch(() => false); // system cursive fallback
   }
   return _fontReady;
-}
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = url;
-  });
 }
 
 const canvasMeasure = (ctx: CanvasRenderingContext2D): Measure => (text, font) => {
@@ -88,10 +76,10 @@ function inkGridOf(img: HTMLImageElement, cell: number): InkGrid {
 }
 
 /** A teacher's tick / half tick / cross, drawn as pen strokes in a box of height h. */
-function drawTick(ctx: CanvasRenderingContext2D, tick: Tick, x: number, y: number, h: number, s: number) {
-  if (tick === "none") return;
+function drawTick(ctx: CanvasRenderingContext2D, tick: Tick, x: number, y: number, h: number, s: number, width = 5) {
+  if (tick === "none" || tick === "partial") return;
   ctx.save();
-  ctx.strokeStyle = RED; ctx.lineWidth = 5 * s; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.strokeStyle = RED; ctx.lineWidth = width * s; ctx.lineCap = "round"; ctx.lineJoin = "round";
   ctx.beginPath();
   if (tick === "zero") {
     const m = h * 0.22, w = h * 0.62;
@@ -101,7 +89,6 @@ function drawTick(ctx: CanvasRenderingContext2D, tick: Tick, x: number, y: numbe
     ctx.moveTo(x + 2 * s, y + h * 0.55);
     ctx.lineTo(x + h * 0.28, y + h * 0.82);
     ctx.lineTo(x + h * 0.78, y + h * 0.12);
-    // partial: the tick stays a tick (a cross through it reads as "wrong"); the circled marks say how much
   }
   ctx.stroke();
   ctx.restore();
@@ -113,7 +100,8 @@ function whiteBacking(ctx: CanvasRenderingContext2D, r: Rect, s: number, alpha =
   ctx.fillStyle = "#FFFFFF";
   const p = 4 * s;
   ctx.beginPath();
-  ctx.roundRect ? ctx.roundRect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p, 8 * s) : ctx.rect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p);
+  if (ctx.roundRect) ctx.roundRect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p, 8 * s);
+  else ctx.rect(r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p);
   ctx.fill();
   ctx.restore();
 }
@@ -146,38 +134,57 @@ function notesBand(measure: Measure, notes: Note[], extra: string[], width: numb
 
 /** One page: the student's page with the marks written next to each answer, notes band + footer below. */
 function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY: number })[], opts: {
+  page: number; steps: StepMark[];
   totalText: string | null; footer: string; sheetNotes: string[]; firstMarker: number; extraNotes: string[];
+  assignmentMode?: boolean;
+  /** Which of the hand-drawn rings goes round the total on this page; null = the plain double underline. */
+  ovalVariant?: number | null;
 }): { canvas: HTMLCanvasElement; markersUsed: number } {
   const w = img.naturalWidth, h = img.naturalHeight;
-  const s = Math.max(0.5, w / BASE_W);
+  const s = w / BASE_W;
   const pad = 18 * s;
   const fonts = fontsFor(s);
   const grid = inkGridOf(img, INK_CELL * s);
 
   const probe = document.createElement("canvas").getContext("2d")!;
   const measure = canvasMeasure(probe);
-  const tickW = 46 * s;
+  const tickW = 0;
   const chipSize = (text: string) => ({ w: tickW + measure(text, fonts.marks) + 60 * s, h: fonts.marksH + 8 * s });
 
   // page 1: the total, top right, in the emptiest spot of the top band (like a teacher's circled total)
   const taken: Rect[] = [];
   let total: (Rect & { ink: number }) | null = null;
   const totalFont = `bold ${62 * s}px ${HAND}`;
+  // A teacher's circle round the total is clearly bigger than the number it rings, so the spot reserved for
+  // it is the size of the RING, not of the digits: that is what keeps every other mark and the page edge
+  // clear of it, and findSpot already keeps it off the student's writing as far as the page allows.
+  const textW = opts.totalText ? measure(opts.totalText, totalFont) : 0;
+  const ring = opts.totalText && opts.ovalVariant != null ? ringSize(textW, 62 * s) : null;
   if (opts.totalText) {
-    const tw = measure(opts.totalText, totalFont) + 40 * s, th = 92 * s;
+    const tw = ring ? ring.w : textW + 40 * s, th = ring ? ring.h : 92 * s;
     total = findSpot(grid, tw, th, { anchorY: 0, minY: 8 * s, maxY: Math.max(h * 0.16, th + 16 * s), minX: w * 0.35, pageW: w, pad, taken: [] })
       ?? { x: w - pad - tw, y: 8 * s, w: tw, h: th, ink: 1 };
-    taken.push(total);
+    if (total.ink > 0 || total.y + total.h > h) total = null;
+    else taken.push(total);
   }
 
   const layout = layoutOnPage(questions, {
     grid, pageW: w, pageH: h, top: 6 * s, bottom: h - 6 * s, pad, chipSize,
     blockWidth: Math.min(w * 0.36, 430 * s), fonts, measure, firstMarker: opts.firstMarker, taken,
+    assignmentMode: opts.assignmentMode, steps: opts.steps, maxBlockInk: 0,
   });
-  const band = notesBand(measure, layout.notes, [...opts.extraNotes, ...opts.sheetNotes], w, s);
+  const stepSize = 34 * s;
+  const steps = layoutSteps(opts.steps.filter(step => step.page === opts.page), grid, w, h,
+    stepSize, opts.firstMarker + layout.notes.length);
+  const fallback = [...opts.extraNotes, ...opts.sheetNotes];
+  if (!total && opts.totalText) fallback.unshift("Total " + opts.totalText);
+  const crowded = layout.placed.filter(p => p.chip.ink > 0 || p.chip.x < 0 ||
+    p.chip.x + p.chip.w > w || p.chip.y < 0 || p.chip.y + p.chip.h > h);
+  for (const p of crowded) fallback.push("Q" + p.q_no + "  " + p.text);
+  const band = notesBand(measure, [...layout.notes, ...steps.notes], fallback, w, s);
 
   const canvas = document.createElement("canvas");
-  canvas.width = w;
+  canvas.width = w + (steps.marks.length ? Math.ceil(142 * s) : 0);
   canvas.height = h + band.height;
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = "#FFFFFF";
@@ -186,7 +193,17 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
 
-  if (total && opts.totalText) {
+  if (total && opts.totalText && ring && opts.ovalVariant != null) {
+    // Backing goes under the number only. The ring is drawn over the page like real ink, and wiping the
+    // student's writing round it to make room would be worse than the pen crossing a line of it.
+    const inner = { x: total.x + ring.padX, y: total.y + ring.padY, w: textW, h: 62 * s };
+    if (total.ink > 0.02) whiteBacking(ctx, inner, s);
+    ctx.font = totalFont; ctx.fillStyle = RED;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(opts.totalText, total.x + total.w / 2, total.y + total.h / 2 + 3 * s);
+    ctx.textAlign = "left"; ctx.textBaseline = "top";
+    drawOval(ctx, total, opts.ovalVariant, RED, 3.5 * s);
+  } else if (total && opts.totalText) {
     if (total.ink > 0.02) whiteBacking(ctx, total, s);
     ctx.font = totalFont; ctx.fillStyle = RED;
     ctx.fillText(opts.totalText, total.x + 20 * s, total.y + 8 * s);
@@ -198,19 +215,19 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
 
   for (const p of layout.placed) {
     const c = p.chip;
-    if (c.ink > 0.02) whiteBacking(ctx, c, s);
-    drawTick(ctx, p.tick, c.x, c.y + 6 * s, c.h - 12 * s, s);
-    ctx.font = fonts.marks; ctx.fillStyle = RED;
-    const tx = c.x + tickW + 16 * s;
-    const [marks, ...rest] = p.text.split(" ");
-    ctx.fillText(marks, tx, c.y + 6 * s);
-    // circle the marks, like a teacher does; the note marker (①) sits just outside the circle
-    const mw = measure(marks, fonts.marks);
-    if (rest.length) ctx.fillText(rest.join(" "), tx + mw + 22 * s, c.y + 6 * s);
-    ctx.strokeStyle = RED; ctx.lineWidth = 2.5 * s;
-    ctx.beginPath();
-    ctx.ellipse(tx + mw / 2, c.y + c.h / 2, mw / 2 + 12 * s, c.h / 2 - 2 * s, -0.06, 0, Math.PI * 2);
-    ctx.stroke();
+    if (!crowded.includes(p)) {
+      ctx.font = fonts.marks; ctx.fillStyle = RED;
+      const tx = c.x + 18 * s;
+      const [marks, ...rest] = p.text.split(" ");
+      ctx.fillText(marks, tx, c.y + 6 * s);
+      // circle the marks, like a teacher does; the note marker (①) sits just outside the circle
+      const mw = measure(marks, fonts.marks);
+      if (rest.length) ctx.fillText(rest.join(" "), tx + mw + 22 * s, c.y + 6 * s);
+      ctx.strokeStyle = RED; ctx.lineWidth = 2.5 * s;
+      ctx.beginPath();
+      ctx.ellipse(tx + mw / 2, c.y + c.h / 2, mw / 2 + 12 * s, c.h / 2 - 2 * s, -0.06, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     if (p.block) {
       const b = p.block;
@@ -226,6 +243,12 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
     }
   }
 
+  for (const mark of steps.marks) {
+    drawTick(ctx, mark.tick, w + 8*s, mark.y, stepSize, s);
+    ctx.font = "bold " + (24*s) + "px " + SANS;
+    ctx.fillStyle = RED;
+    ctx.fillText("Q" + mark.question + " " + mark.marker, w + 46*s, mark.y + 4*s, 90*s);
+  }
   if (band.body) {
     ctx.strokeStyle = RED_LIGHT; ctx.lineWidth = 2 * s;
     ctx.beginPath(); ctx.moveTo(0, h); ctx.lineTo(w, h); ctx.stroke();
@@ -243,12 +266,12 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
   ctx.fillStyle = GREY;
   ctx.textAlign = "right";
   ctx.fillText(opts.footer, w - 24 * s, h + band.body + 14 * s, w - 48 * s);
-  return { canvas, markersUsed: layout.notes.length };
+  return { canvas, markersUsed: layout.notes.length + steps.notes.length };
 }
 
-/** Summary page(s), A4 at 150 dpi: total, one row per question (Q, marks, max, comment), review flags. */
-function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText: string, blind: boolean,
-                       title: string): HTMLCanvasElement[] {
+/** Summary page(s), A4 at 150 dpi: total and one row per question (Q, marks, max, comment). */
+function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText: string | null, blind: boolean,
+                       title: string, assignmentMode = false): HTMLCanvasElement[] {
   const W = 1240, H = 1754, P = 70;
   const cols = { q: P, marks: P + 110, max: P + 240, comment: P + 350 };
   const commentW = W - P - cols.comment;
@@ -268,61 +291,55 @@ function renderSummary(sheet: CheckSheet, questions: GradedQuestion[], totalText
     y = P;
     if (first) {
       ctx.fillStyle = "#111827"; ctx.font = `bold 34px ${SANS}`;
-      ctx.fillText("Summary", P, y); y += 50;
+      ctx.fillText(assignmentMode ? "Assignment Feedback Summary" : "Summary", P, y); y += 50;
       ctx.font = `22px ${SANS}`; ctx.fillStyle = GREY;
       ctx.fillText([title, blind ? null : sheet.student_name, sheet.roll_no && !blind ? `Roll ${sheet.roll_no}` : null]
         .filter(Boolean).join(" · "), P, y, W - 2 * P);
       y += 44;
-      ctx.fillStyle = RED; ctx.font = `bold 56px ${HAND}`;
-      ctx.fillText(`Total ${totalText}`, P, y); y += 84;
+      if (!assignmentMode && totalText) {
+        ctx.fillStyle = RED; ctx.font = `bold 56px ${HAND}`;
+        ctx.fillText(`Total ${totalText}`, P, y); y += 84;
+      } else {
+        ctx.fillStyle = "#047857"; ctx.font = `bold 24px ${SANS}`;
+        ctx.fillText("Feedback & Question-Wise Status (No Marks Shown)", P, y); y += 44;
+      }
     } else {
       ctx.fillStyle = GREY; ctx.font = `20px ${SANS}`; ctx.fillText("Summary (continued)", P, y); y += 40;
     }
     ctx.font = `bold 20px ${SANS}`; ctx.fillStyle = "#111827";
-    ctx.fillText("Q", cols.q, y); ctx.fillText("Marks", cols.marks, y); ctx.fillText("Max", cols.max, y);
-    ctx.fillText("Comment", cols.comment, y);
+    if (assignmentMode) {
+      ctx.fillText("Q", cols.q, y); ctx.fillText("Status", cols.marks, y); ctx.fillText("Feedback", cols.comment, y);
+    } else {
+      ctx.fillText("Q", cols.q, y); ctx.fillText("Marks", cols.marks, y); ctx.fillText("Max", cols.max, y);
+      ctx.fillText("Comment", cols.comment, y);
+    }
     y += 32;
     ctx.strokeStyle = "#D1D5DB"; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(P, y - 6); ctx.lineTo(W - P, y - 6); ctx.stroke();
   };
 
   newPage(true);
-  const rows = summaryRows(questions);
+  const rows = summaryRows(questions, assignmentMode);
   for (const r of rows) {
     const sub = r.sub ? wrapText(r.sub, commentW, measure, small) : [];
     const com = r.comment ? wrapText(r.comment, commentW, measure, body) : [];
-    const rev = r.review.length ? wrapText(`Needs review: ${r.review.join(", ")}`, commentW, measure, small) : [];
-    const rowH = Math.max(30, sub.length * 24 + com.length * 28 + rev.length * 24) + 14;
+    const rowH = Math.max(30, sub.length * 24 + com.length * 28) + 14;
     if (y + rowH > H - P) newPage(false);
     ctx.fillStyle = "#111827"; ctx.font = `bold 21px ${SANS}`;
     ctx.fillText(`Q${r.q_no}`, cols.q, y);
     ctx.font = body;
-    ctx.fillText(r.marks, cols.marks, y); ctx.fillText(r.max, cols.max, y);
+    ctx.fillText(r.marks, cols.marks, y);
+    if (!assignmentMode) ctx.fillText(r.max, cols.max, y);
     let cy = y;
     ctx.font = small; ctx.fillStyle = GREY;
     for (const l of sub) { ctx.fillText(l, cols.comment, cy); cy += 24; }
     ctx.font = body; ctx.fillStyle = "#111827";
     for (const l of com) { ctx.fillText(l, cols.comment, cy); cy += 28; }
-    ctx.font = small; ctx.fillStyle = "#B45309";
-    for (const l of rev) { ctx.fillText(l, cols.comment, cy); cy += 24; }
     y += rowH;
     ctx.strokeStyle = "#F3F4F6";
     ctx.beginPath(); ctx.moveTo(P, y - 7); ctx.lineTo(W - P, y - 7); ctx.stroke();
   }
 
-  const flags = reviewFlags((sheet as CheckSheet & { needs_review_reasons?: string[] | null }).needs_review_reasons, rows);
-  const flagLines = flags.flatMap(f => wrapText(`• ${f}`, W - 2 * P, measure, body));
-  if (y + 60 + flagLines.length * 28 > H - P) newPage(false);
-  y += 20;
-  ctx.fillStyle = "#111827"; ctx.font = `bold 24px ${SANS}`;
-  ctx.fillText("Needs review", P, y); y += 38;
-  ctx.font = body;
-  if (!flagLines.length) { ctx.fillStyle = GREY; ctx.fillText("Nothing flagged.", P, y); }
-  ctx.fillStyle = "#B45309";
-  for (const l of flagLines) {
-    if (y + 28 > H - P) { newPage(false); ctx.font = body; ctx.fillStyle = "#B45309"; }
-    ctx.fillText(l, P, y); y += 28;
-  }
   return pages;
 }
 
@@ -331,6 +348,7 @@ export interface MarkedCopyOptions {
   urls: Record<string, string>;
   /** When true, the student's name appears nowhere in the PDF (content or file name). */
   blind: boolean;
+  signal?: AbortSignal;
 }
 
 /** Storage paths of the page images the grader's positions refer to. */
@@ -350,79 +368,88 @@ export function markedCopyFileName(session: CheckSession, sheet: CheckSheet, bli
 export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckSheet, options: MarkedCopyOptions): Promise<Blob> {
   const r = sheet.ai_result;
   if (!r) throw new Error("This copy has not been checked yet.");
-  await loadFont();
-  const { jsPDF } = await import("jspdf");
+  options.signal?.throwIfAborted();
+  const pages = markedCopyPages(sheet);
+  if (!pages.length) throw new Error("No page images to mark.");
+  const [{ jsPDF }, urls] = await Promise.all([
+    import("jspdf"), pageUrls(pages, options.urls), loadFont(),
+  ]);
 
-  const all = markedCopyPages(sheet);
-  const missing = all.filter(p => !options.urls[p]);
-  const urls = missing.length ? { ...options.urls, ...(await signedUrls(missing)) } : options.urls;
-  const pages = all.filter(p => urls[p]);
-  if (!pages.length || pages.length < all.length) throw new Error("No page images to mark.");
-
+  const released = sheet.status === "approved" && !sheet.review_blocked;
+  const questions = (r.graded_questions || []).map(q => ({ ...q, review_released: released }));
+  const steps = stepsFor(questions, pages.length);
   const byPage = new Map<number, GradedQuestion[]>();
-  const placeable = (q: GradedQuestion) => q.page_index != null && q.page_index >= 0 && q.page_index < pages.length;
-  for (const q of r.graded_questions || []) {
+  const placeable = (q: GradedQuestion) => q.page_index != null && q.page_index >= 0 && q.page_index < pages.length && q.y_start != null && q.y_start >= 0 && q.y_start <= 1000;
+  for (const q of questions) {
     if (q.counted === false || !placeable(q)) continue;
     byPage.set(q.page_index!, [...(byPage.get(q.page_index!) || []), q]);
   }
+  const assignmentMode = session.rubric?.document_type === "assignment";
+
   // Older results (before page_index existed) or answers the grader could not place: written in the notes under
-  // page 1 (marks + comment) instead of at a made-up spot on the student's page.
-  const unplacedNotes = (r.graded_questions || [])
+  // page 1 (marks + comment, or qualitative status + comment for assignments).
+  const unplacedNotes = questions
     .filter(q => q.counted !== false && !placeable(q))
     .map(q => {
       const c = questionComment(q);
-      return `${qMarksText(q)}${c ? ` — ${c}` : ""} (answer not located on the pages)`;
+      return `${qMarksText(q, assignmentMode)}${c ? ` — ${c}` : ""} (answer not located on the pages)`;
     });
 
-  // with grace marks: "27+2*/40" on the copy, and the * explained on the summary page
-  const paperMax = session.rubric ? countedTotal(session.rubric) : r.max_marks;
-  const totalText = `${marksText(sheet) ?? effectiveTotal(r)}/${paperMax}`;
-  const summaryTotal = graceOf(sheet) ? `${totalText}  (* grace marks)` : totalText;
+  // One final total, like 21/40 (copyTotal.ts), never a split like 19+2* with a footnote. This copy goes to the
+  // student and their parent; how the total was made up is the teacher's working and stays in their view.
+  const paperMax = session.rubric ? countedTotal(session.rubric) : r.max_marks ?? sheet.max_marks;
+  const totalText = assignmentMode ? null : sheet.review_blocked ? "Pending" : totalOutOf(sheet, paperMax);
+  const summaryTotal = assignmentMode ? null : totalText;
   const notes = sheetNotes(r.sheet_flags);
   let pdf: InstanceType<typeof jsPDF> | null = null;
-  const addCanvas = (canvas: HTMLCanvasElement) => {
+  // Leave room for the summary. Budget noisy scans as we go instead of building
+  // a second (potentially very large) PDF to fit the private bucket's limit.
+  let used = 0;
+  const addCanvas = (canvas: HTMLCanvasElement, remaining: number) => {
     const pdfW = 210;
     const pdfH = Math.round((canvas.height / canvas.width) * pdfW);
-    if (!pdf) pdf = new jsPDF({ orientation: "p", unit: "mm", format: [pdfW, pdfH] });
-    else pdf.addPage([pdfW, pdfH], "p");
-    pdf.addImage(canvas.toDataURL("image/jpeg", 0.85), "JPEG", 0, 0, pdfW, pdfH);
+    const orientation = pdfW > pdfH ? "l" : "p";
+    if (!pdf) pdf = new jsPDF({ orientation, unit: "mm", format: [pdfW, pdfH] });
+    else pdf.addPage([pdfW, pdfH], orientation);
+    const budget = pageBudget(used, remaining, TARGET_BYTES);
+    let jpeg = canvas.toDataURL("image/jpeg", 0.85);
+    for (const quality of [0.72, 0.6, 0.5]) {
+      if (jpeg.length * 0.75 <= budget) break;
+      jpeg = canvas.toDataURL("image/jpeg", quality);
+    }
+    canvas.width = canvas.height = 0;
+    used += jpeg.length * 0.75 + 4096;
+    pdf.addImage(jpeg, "JPEG", 0, 0, pdfW, pdfH);
   };
 
   let nextMarker = 1;                          // ①, ② … count on across the whole copy
-  for (let i = 0; i < pages.length; i++) {
-    const img = await loadImage(urls[pages[i]]);
+  await renderInOrder(urls, (img, i) => {
     const qs = (byPage.get(i) || []).map(q => ({ ...q, prefY: ((q.y_start ?? 500) / 1000) * img.naturalHeight }));
     const footer = `${options.blind ? "" : `${sheet.student_name} · `}${i + 1}/${pages.length}`;
     const { canvas, markersUsed } = renderPage(img, qs, {
-      totalText: i === 0 ? totalText : null, footer, sheetNotes: i === 0 ? notes : [], firstMarker: nextMarker,
+      steps, page: i, totalText: i === 0 ? totalText : null, footer, sheetNotes: i === 0 ? notes : [], firstMarker: nextMarker,
       extraNotes: i === 0 ? unplacedNotes : [],
+      assignmentMode,
+      // Page 1 only, and fixed by the copy's id: the same report downloaded twice is identical, and the
+      // parent's copy (parentCopy.ts renders through this same builder) gets the same ring as the teacher's.
+      ovalVariant: i === 0 && REPORT_OVAL ? variantFor(sheet.id, sheet.session_id) : null,
     });
     nextMarker += markersUsed;
-    addCanvas(canvas);
-  }
-  for (const c of renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title)) addCanvas(c);
+    addCanvas(canvas, pages.length - i + 1);
+  }, options.signal);
+  const summary = renderSummary(sheet, questions, summaryTotal, options.blind, session.title, assignmentMode);
+  summary.forEach((c, index) => addCanvas(c, summary.length - index));
 
   return pdf!.output("blob");
 }
 
-/** Builds the marked copy, stores it next to the copy and downloads it through an https signed URL. */
-export async function downloadMarkedCopy(session: CheckSession, sheet: CheckSheet, options: MarkedCopyOptions): Promise<void> {
-  const blob = await buildMarkedCopyPdf(session, sheet, options);
-  const { data: auth } = await supabase.auth.getSession();
-  const uid = auth.session?.user.id;
-  if (!uid) throw new Error("Please log in again.");
-  const folder = `${uid}/${session.id}/${sheet.id}/rendered`;
-  const path = `${folder}/marked_${Date.now()}.pdf`;
-  const store = supabase.storage.from(BUCKET);
-  const { error } = await store.upload(path, blob, { contentType: "application/pdf", upsert: false });
-  if (error) throw new Error(error.message);
-  // keep only the newest marked copy of this sheet (the advanced report, report_<ts>.pdf, is left alone)
-  const { data: old } = await store.list(folder);
-  const stale = (old || []).map(f => `${folder}/${f.name}`).filter(p => p !== path && /\/marked_\d+\.pdf$/.test(p));
-  if (stale.length) await store.remove(stale);
-  const { data: signed, error: signError } = await store.createSignedUrl(path, 600, {
-    download: markedCopyFileName(session, sheet, options.blind),
-  });
-  if (signError || !signed?.signedUrl) throw new Error(signError?.message || "Could not create the download link.");
-  window.location.assign(signed.signedUrl);
+/** Builds the marked copy and saves it on this device (reportDownload.ts). Teacher's own download. */
+export async function downloadMarkedCopy(
+  session: CheckSession, sheet: CheckSheet, options: MarkedCopyOptions, downloads?: TeacherDownloads,
+): Promise<Delivery> {
+  const target = { sessionId: session.id, sheetId: sheet.id, kind: "marked" as const,
+    fileName: markedCopyFileName(session, sheet, options.blind) };
+  // The same PDF the parent gets: teachers forward this download, so it carries nothing that is only theirs.
+  const build = () => buildMarkedCopyPdf(session, sheet, options);
+  return downloads ? downloads.save(session, sheet, options.blind, target, build) : deliverPdf(await build(), target);
 }

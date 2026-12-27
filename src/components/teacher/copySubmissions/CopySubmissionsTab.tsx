@@ -277,7 +277,7 @@ export default function CopySubmissionsTab({ assignment, onEditAssignment }: {
       <div className="space-y-1">
         <ToneChip badge={teacherBadge(a.status)} />
         {a.status === "failed" && <p className="max-w-[220px] text-xs text-red-600">{a.job?.error || a.sheet?.error || "The check failed."}</p>}
-        {a.job?.state === "failed_retryable" && <p className="max-w-[220px] text-xs text-amber-700">AI not available — it will be checked again automatically</p>}
+        {a.job?.state === "failed_retryable" && <p className="max-w-[220px] text-xs text-amber-700">Checker not available — it will be checked again automatically</p>}
         {a.status === "waiting_quota" && <p className="text-xs text-muted-foreground">Today's check limit is used up — it will be checked tomorrow</p>}
         {a.status === "waiting_key" && <p className="text-xs text-muted-foreground">Can't be checked without an answer key</p>}
         {a.status === "rejected" && a.reject_reasons[0] && <p className="max-w-[220px] text-xs text-red-600">{rejectText(a.reject_reasons[0])}</p>}
@@ -290,7 +290,7 @@ export default function CopySubmissionsTab({ assignment, onEditAssignment }: {
       <div className="flex flex-wrap gap-1">
         {a.is_late && <Chip tone="amber">Late</Chip>}
         {isDup(a) && <Chip tone="red">Duplicate</Chip>}
-        {markedByBackupModel(a.sheet) && a.sheet?.model_version && <Chip tone="red">AI: {a.sheet.model_version}</Chip>}
+        {markedByBackupModel(a.sheet) && <Chip tone="red">Please verify</Chip>}
         {(a.sheet?.needs_review_reasons || []).map(x => <Chip key={x} tone="violet">{REVIEW_LABEL[x] || x}</Chip>)}
       </div>
     );

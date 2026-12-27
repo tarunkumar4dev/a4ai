@@ -53,6 +53,18 @@
           document.documentElement.setAttribute('data-font-size', fs);
         }
       } catch (e) {}
+      // Teacher dashboard colour (src/lib/teacherAccent.ts): only on /dashboard, for the signed-in user, so the
+      // dashboard never flashes coral and login / landing always stay coral. Keys = ACCENT_KEYS there.
+      try {
+        if (/^\/dashboard(\/|$)/.test(location.pathname)) {
+          var sess = JSON.parse(localStorage.getItem('a4ai.auth.token') || 'null');
+          var uid = sess && sess.user && sess.user.id;
+          var ac = uid && localStorage.getItem('a4ai_teacher_accent:' + uid);
+          if (['orange', 'black', 'maroon', 'magenta', 'teal', 'darkYellow', 'darkGreen', 'darkPurple', 'crimsonRed'].indexOf(ac) !== -1) {
+            document.documentElement.setAttribute('data-accent', ac);
+          }
+        }
+      } catch (e) {}
     </script>
 
     <!-- Razorpay prefetch (loaded on demand by PaymentPage) -->

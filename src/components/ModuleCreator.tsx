@@ -22,6 +22,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabaseClient';
+import { LimitCard } from '@/components/LimitCard';
+import { backendError, planLimitOf, usageChanged, type PlanLimit } from '@/lib/quota';
 import { v4 as uuidv4 } from 'uuid';
 
 const API_URL = (
@@ -81,6 +83,7 @@ export const ModuleCreator: React.FC<ModuleCreatorProps> = ({ onModuleCreated })
   const [statusMessage, setStatusMessage] = useState('');
   const [moduleData, setModuleData] = useState<any>(null);
   const [error, setError] = useState('');
+  const [limit, setLimit] = useState<PlanLimit | null>(null);
 
   const isSubmitting = status === 'uploading' || status === 'creating' || status === 'processing';
   const resolvedSubject = subject === 'Other' ? customSubject.trim() : subject;
@@ -119,6 +122,7 @@ export const ModuleCreator: React.FC<ModuleCreatorProps> = ({ onModuleCreated })
     }
 
     setError('');
+    setLimit(null);
     setModuleData(null);
 
     try {
@@ -170,7 +174,7 @@ export const ModuleCreator: React.FC<ModuleCreatorProps> = ({ onModuleCreated })
 
       const createData = await createRes.json();
       if (!createData.success) {
-        throw new Error(createData.error || createData.detail || 'Failed to create module');
+        throw backendError(createData, 'Failed to create module');
       }
 
       const moduleId = createData.module_id;
@@ -190,7 +194,7 @@ export const ModuleCreator: React.FC<ModuleCreatorProps> = ({ onModuleCreated })
 
       const processData = await processRes.json();
       if (!processData.success) {
-        throw new Error(processData.error || processData.detail || 'AI processing failed');
+        throw backendError(processData, 'AI processing failed');
       }
 
       // Done
@@ -210,7 +214,9 @@ export const ModuleCreator: React.FC<ModuleCreatorProps> = ({ onModuleCreated })
     } catch (err: any) {
       console.error('Module creation error:', err);
       setStatus('failed');
-      setError(err.message || 'Something went wrong while generating the module.');
+      const refused = planLimitOf(err);
+      if (refused) { setLimit(refused); usageChanged(); }
+      else setError(err.message || 'Something went wrong while generating the module.');
       setStatusMessage('');
     }
   };
@@ -224,6 +230,7 @@ export const ModuleCreator: React.FC<ModuleCreatorProps> = ({ onModuleCreated })
     setStatusMessage('');
     setModuleData(null);
     setError('');
+    setLimit(null);
   };
 
   return (
@@ -402,6 +409,8 @@ export const ModuleCreator: React.FC<ModuleCreatorProps> = ({ onModuleCreated })
             <span>{statusMessage}</span>
           </div>
         )}
+
+        {limit && <LimitCard limit={limit} />}
 
         {/* Error Alert */}
         {error && (

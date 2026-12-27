@@ -62,17 +62,20 @@ export function useVoice(uid: string | null): Voice {
   const spokenFor = useRef<string | null>(null);
   const stream = useRef<StreamPlayer | null>(null);   // this voice turn's streamed answer audio (1.5)
   const hotMic = useRef<(() => void) | null>(null);   // barge-in monitor while speaking
-  const bargeRef = useRef<() => void>(() => undefined);
+  const bargeRef = useRef<(stream?: MediaStream) => void>(() => undefined);
   const supported = useMemo(() => recordingSupported(), []);
   const lite = net === "slow" || liteVoice(connection());
 
   useEffect(() => { setPrefsState(loadPrefs(uid)); }, [uid]);
+  const noticeKind = session.notice?.kind;
   useEffect(() => {
     if (session.state === "listening") setVoiceStatus("listening");
     else if (session.state === "transcribing" || session.state === "clarifying") setVoiceStatus("processing");
     else if (session.state === "speaking") setVoiceStatus("speaking");
+    else if (noticeKind === "denied") setVoiceStatus("denied");
+    else if (noticeKind === "down" || noticeKind === "network" || noticeKind === "limit" || noticeKind === "unsupported") setVoiceStatus("error");
     else setVoiceStatus("idle");
-  }, [session.state]);
+  }, [session.state, noticeKind]);
   // refetched when the agent becomes reachable again and on tab focus while voice is off (./useVoiceConfig)
   const config: VoiceConfig | null = useVoiceConfig(uid, store.metaStatus === "ok");
   const stopHotMic = useCallback(() => { hotMic.current?.(); hotMic.current = null; }, []);
@@ -80,7 +83,7 @@ export function useVoice(uid: string | null): Voice {
     if (lite || hotMic.current) return;
     let cancelled = false;
     hotMic.current = () => { cancelled = true; };
-    void startBargeInMonitor(() => bargeRef.current()).then((stop) => {
+    void startBargeInMonitor((s) => bargeRef.current(s)).then((stop) => {
       if (cancelled) stop(); else hotMic.current = stop;
     });
   }, [lite]);
@@ -190,12 +193,13 @@ export function useVoice(uid: string | null): Voice {
     }
   }, []);
 
-  const begin = useCallback(async (force = false) => {
-    if (!enabled || (store.chat.busy && !force) || rec.current) return;
+  const begin = useCallback(async (force = false, handed?: MediaStream) => {
+    if (!enabled || (store.chat.busy && !force) || rec.current) { handed?.getTracks().forEach((t) => t.stop()); return; }
     player.current?.stop();
     dispatch({ type: "ptt", ev: { type: "tap" } }); // idle → listening at once
     try {
       const r = await startRecording({
+        stream: handed,     // barge-in: keep recording on the mic that just heard the teacher
         meter: !lite,
         onLevel: (rms) => dispatch({ type: "level", rms }),
         onAutoStop: (reason) => {
@@ -214,7 +218,7 @@ export function useVoice(uid: string | null): Voice {
   }, [enabled, lite, store.chat.busy, finishRecording]);
 
   // barge-in: stop the answer now (audio + the running stream / pending TTS on the server) and listen at once
-  const bargeIn = useCallback(() => {
+  const bargeIn = useCallback((mic?: MediaStream) => {
     stopHotMic();
     player.current?.stop();
     stream.current?.stop();
@@ -222,7 +226,7 @@ export function useVoice(uid: string | null): Voice {
     voiceTurn.current = false;
     if (store.chat.busy) agentStore.stop();
     dispatch({ type: "ptt", ev: { type: "speech_done" } });
-    void begin(true);
+    void begin(true, mic);
   }, [store.chat.busy, begin, stopHotMic]);
   bargeRef.current = bargeIn;
 

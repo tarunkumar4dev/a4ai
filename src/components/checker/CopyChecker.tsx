@@ -20,13 +20,15 @@ import "./checker.css";
 type Row = { id: string; title: string; total_marks: number | null; created_at: string; rubric_status: string; source: string; assignment_id: string | null };
 type Counts = Record<string, { total: number; checked: number }>;
 
-export default function CopyChecker({ initialTestId, onConsumeTestId }: {
+export default function CopyChecker({ initialTestId, onConsumeTestId, initialSessionId, onConsumeSessionId }: {
   initialTestId?: string | null;
   onConsumeTestId?: () => void;
+  initialSessionId?: string | null;
+  onConsumeSessionId?: () => void;
 }) {
   const { user } = useAuth();
   const [view, setView] = useState<{ name: "list" } | { name: "new"; testId?: string | null } | { name: "session"; id: string; pickStudents?: boolean }>(
-    initialTestId ? { name: "new", testId: initialTestId } : { name: "list" });
+    initialSessionId ? { name: "session", id: initialSessionId } : initialTestId ? { name: "new", testId: initialTestId } : { name: "list" });
   const [rows, setRows] = useState<Row[]>([]);
   const [counts, setCounts] = useState<Counts>({});
   const [loading, setLoading] = useState(true);
@@ -37,6 +39,11 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
     if (initialTestId) { setView({ name: "new", testId: initialTestId }); onConsumeTestId?.(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTestId]);
+
+  useEffect(() => {
+    if (initialSessionId) { setView({ name: "session", id: initialSessionId }); onConsumeSessionId?.(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSessionId]);
 
   // Phone / browser Back inside the checker goes to the list of checks instead of leaving the page.
   // Off while a ?test= deep link is still being consumed (its URL is replaced right after mount).
@@ -119,7 +126,7 @@ export default function CopyChecker({ initialTestId, onConsumeTestId }: {
             </span>
             <div className="max-w-2xl">
               <p className="ck-eyebrow">Check copies</p>
-              <h2 className="mt-1 text-lg font-bold tracking-tight text-gray-900 sm:text-xl">Check answer copies with AI</h2>
+              <h2 className="mt-1 text-lg font-bold tracking-tight text-gray-900 sm:text-xl">Check answer copies</h2>
               <p className="mt-1 text-[13px] leading-5 text-gray-600 sm:text-sm sm:leading-6">
                 Pick the paper once, photograph each student's copy and get the scores. Marks follow your marking scheme.
               </p>

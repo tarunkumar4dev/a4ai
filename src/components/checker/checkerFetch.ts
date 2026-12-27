@@ -2,15 +2,16 @@
 // One way to call the checker backend (Check Copies + Assignments AI check), so a teacher never sees
 // "Failed to fetch" / "Request failed (504)" — only a sentence they can act on.
 
+import { backendError, parsePlanLimit } from "@/lib/quota";
 import { supabase } from "@/lib/supabaseClient";
 
 export const NETWORK_ERROR = "Couldn't reach the server. Try again.";
 export const SERVER_ERROR = "The server has a problem. Try again in a moment.";
 export const SESSION_ERROR = "Session expired. Please log in again.";
-export const AI_BUSY_ERROR = "AI is busy, please try again in a minute.";
+export const AI_BUSY_ERROR = "The checker is busy, please try again in a minute.";
 const GENERIC_ERROR = "Something went wrong. Try again.";
 
-export async function checkerFetch(url: string, method: "POST" | "PATCH", body?: unknown) {
+export async function checkerFetch(url: string, method: "GET" | "POST" | "PATCH", body?: unknown) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.access_token) throw new Error(SESSION_ERROR);
   let res: Response;
@@ -18,7 +19,8 @@ export async function checkerFetch(url: string, method: "POST" | "PATCH", body?:
     res = await fetch(url, {
       method,
       headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body ?? {}),
+      // A GET may not carry one, and fetch throws rather than ignoring it.
+      ...(method === "GET" ? {} : { body: JSON.stringify(body ?? {}) }),
     });
   } catch {
     // offline, DNS, CORS block, server unreachable — the browser only says "Failed to fetch"
@@ -32,6 +34,7 @@ export async function checkerFetch(url: string, method: "POST" | "PATCH", body?:
     // our backend always sends a readable sentence in `detail`; anything else (Vercel 504 page,
     // validation arrays) is replaced
     if (typeof data.detail === "string" && data.detail.trim()) throw new Error(data.detail);
+    if (parsePlanLimit(data.detail)) throw backendError(data, "");
     throw new Error(res.status >= 500 ? SERVER_ERROR : GENERIC_ERROR);
   }
   return data;

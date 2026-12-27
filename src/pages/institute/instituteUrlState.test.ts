@@ -42,3 +42,15 @@ describe("studentPatch (Edit student)", () => {
     expect(studentPatch(before, form({ parent_phone: "  ", department_id: "" }))).toEqual({ parent_phone: null, department_id: null });
   });
 });
+
+describe("Fees tab params", () => {
+  it("fees is a known tab", () => {
+    expect(readInstituteView(new URLSearchParams("tab=fees&fv=dues")).tab).toBe("fees");
+  });
+  it("leaving Fees drops its params; staying keeps them", () => {
+    const sp = new URLSearchParams("tab=fees&fv=dues&fclass=c1&fstudent=s1");
+    expect(patchInstituteView(sp, { tab: "students" }).toString()).toBe("tab=students");
+    expect(patchInstituteView(sp, { q: "ravi" }).get("fstudent")).toBe("s1");
+    expect(patchInstituteView(sp, { tab: "fees" }).get("fv")).toBe("dues");
+  });
+});

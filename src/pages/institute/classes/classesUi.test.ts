@@ -6,16 +6,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: { table: string; op: string; payload?: unknown }[] = [];
 let counts: Record<string, number> = {};
+/** rows a list select returns, per table (deletes read these to decide what still holds work) */
+let listRows: Record<string, Array<Record<string, unknown>>> = {};
 vi.mock("@/lib/supabaseClient", () => {
   const from = (table: string) => {
-    const rec: { table: string; op: string; payload?: unknown } = { table, op: "select" };
+    const rec: { table: string; op: string; payload?: unknown; one?: boolean } = { table, op: "select" };
     const b: any = {
       insert: (p: unknown) => { rec.op = "insert"; rec.payload = p; calls.push(rec); return b; },
       update: (p: unknown) => { rec.op = "update"; rec.payload = p; calls.push(rec); return b; },
       delete: () => { rec.op = "delete"; calls.push(rec); return b; },
       select: (_c?: string, o?: { head?: boolean }) => { if (o?.head) rec.op = "count"; return b; },
-      eq: () => b, neq: () => b, single: () => b,
-      then: (res: (v: unknown) => unknown) => Promise.resolve(rec.op === "count" ? { count: counts[table] ?? 0, error: null } : { data: { id: "new" }, error: null }).then(res),
+      eq: () => b, neq: () => b, in: () => b, single: () => { rec.one = true; return b; },
+      then: (res: (v: unknown) => unknown) => Promise.resolve(
+        rec.op === "count" ? { count: counts[table] ?? 0, error: null }
+          : rec.one ? { data: { id: "new" }, error: null }
+          : { data: listRows[table] ?? [], error: null },
+      ).then(res),
     };
     return b;
   };
@@ -43,7 +49,7 @@ const data = {
 const students: Record<string, number> = { b1: 12, b2: 0 };
 
 let host: HTMLDivElement; let root: Root;
-beforeEach(() => { calls.length = 0; counts = {}; vi.clearAllMocks(); host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host); vi.spyOn(window, "confirm").mockReturnValue(true); });
+beforeEach(() => { calls.length = 0; counts = {}; listRows = {}; vi.clearAllMocks(); host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host); vi.spyOn(window, "confirm").mockReturnValue(true); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)); });
@@ -77,10 +83,10 @@ describe("ClassesTab", () => {
     expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/Attendance exists/));
     expect(calls.filter(c => c.op !== "select")).toHaveLength(0);
   });
-  it("deleting an empty batch removes its teacher rows then soft-deletes it", async () => {
+  it("deleting an empty batch removes its teacher rows then deletes it for good", async () => {
     renderTab();
     await click(host.querySelector('button[aria-label="Delete Acc Batch A"]'));
-    expect(calls.map(c => `${c.table}:${c.op}`)).toEqual(["teaching_assignments:delete", "batches:update"]);
+    expect(calls.map(c => `${c.table}:${c.op}`)).toEqual(["teaching_assignments:delete", "batches:delete"]);
     expect(toast.success).toHaveBeenCalledWith("Batch deleted");
   });
   it("a class with subjects cannot be deleted", async () => {

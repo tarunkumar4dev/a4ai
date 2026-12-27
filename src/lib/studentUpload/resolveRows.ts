@@ -166,6 +166,8 @@ export function resolveRows(rows: Record<string, unknown>[], ctx: UploadContext)
   const batchById = new Map(batches.map(b => [b.id, b]));
   const get = (row: Record<string, unknown>, f: UploadField) => (mapping[f] ? sanitizeCell(row[mapping[f]!]) : "");
   const seen = new Map<string, number>();
+  /** class|roll → first row: a roll number is unique inside a class (section, else department), not institute-wide */
+  const seenRoll = new Map<string, number>();
 
   return rows.map((raw, i): ResolvedRow => {
     const rowNo = i + 2;
@@ -302,6 +304,15 @@ export function resolveRows(rows: Record<string, unknown>[], ctx: UploadContext)
         warnings.push(`Batch "${f.item.name}" has no department yet — set it in the Batches tab so the department's teachers see it`);
       }
       if (f.how === "fuzzy") warnings.push(`"${f.item.name}" was picked from a partial name — check it`);
+    }
+
+    // ── roll no: one per class (migration 66 — the same scope as the database: section, else class, else none).
+    // Another class may use the same number; two rows of this file for one class may not.
+    if (roll && !errors.length) {
+      const key = `${section?.id ?? dept?.id ?? "-"}|${roll.trim().toLowerCase()}`;
+      const first = seenRoll.get(key);
+      if (first) errors.push(`Roll no ${roll} is also on row ${first} for the same class`);
+      else seenRoll.set(key, rowNo);
     }
 
     out.batches = found;

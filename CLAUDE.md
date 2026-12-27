@@ -569,6 +569,14 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - Known after 33: a student in an EXTRA batch is not on that batch's attendance roster (get_class_roster reads
   batch_id/lab_batch_id). Teacher-side lists (useMyScope / TeacherStudentsTab) still filter on batch_id. Moving
   batch_id A → B drops an explicit extra membership of A. HOD can't bulk-upload / assign (admin only by request).
+- [x] Roll no per class (24 Dec, branch fix/roll-no-per-class, NOT applied): live had a hand-made index (in no migration)
+  `students_unique_roll_active` = unique (institute_id, roll_no) → a new class's roll 1, 2, 3 clashed with another class's and
+  bulk_add_students said "Duplicate: this student already exists" (Brain Train, 23 Dec: 11 new students refused, none existed).
+  `66_roll_no_per_class.sql` (+ rollback): unique (institute_id, coalesce(section_id, department_id, zero-uuid),
+  lower(btrim(roll_no))) for active students; old index dropped; bulk_add_students names the clash ("Roll no 5 is already
+  used by Asha in Class 12 (Commerce)"); stops before changing anything if a class already repeats a roll (live: 0).
+  Upload preview flags the same roll twice for one class in the file. Test `supabase/tests/66_roll_no_per_class_test.py`.
+- [ ] Run 66 + VERIFY + `notify pgrst, 'reload schema';`, then re-upload the "Download to fix (CSV)" rows.
 
 - [x] HOD off + simple teacher attendance (20 Nov, branch feat/hod-off-simple-attendance, uncommitted).
   Root cause (live, read-only): teacher Tarun has teaching_assignments Science/Science; Science batch has 0 students
@@ -688,6 +696,12 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   (friendly error), copies stay 'checked' in the DB, so Teacher / Institute Analytics (approved + final_marks) miss them.
 - Known after the server queue: a direct copy is graded in one AI call (no chunking like assignment copies); the
   daily-limit message comes from the worker (job.error); FloatingMic overlaps the bottom dock on phones (pre-existing).
+- [x] Grace total everywhere (24 Dec, branch fix/grace-total-everywhere, both repos): ONE total rule =
+  `src/components/checker/copyTotal.ts` (approved final_marks − grace, else teacher_total ?? AI total; + grace lowered so the
+  total never passes the max; = the 47/55 trigger). Parent-facing (marked copy, advanced report, leaderboard picture, WhatsApp)
+  prints only "21/40"; teacher screens show "21" + "19 + 2 grace = 21". marksText/publishedMarksText/baseTotal/sheetTotal are
+  gone — never add a total anywhere else. Shared cases `copyTotal.cases.json` = RAG `tests/fixtures/copy_total_cases.json`
+  (`marked_copy.copy_total`). Parent PDF cache key → "parent-v2" (v1 files of 14–16 Dec printed "+2*").
 - [x] Check Copies: big PDF auto-compress (6 Dec, same branch, uncommitted; frontend only — no migration, no backend change).
   A PDF over 15 MB (answer-sheets bucket limit) is rebuilt in the browser before upload: `src/lib/pdfCompress.ts` (pdf.js draws
   each page at 150 dpi, long edge ≤ 2000 px = the backend's preprocess.py; JPEG q .8, stepped down per page to fit a 14 MB
@@ -739,6 +753,218 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - [ ] Merge PR → deploy frontend. Test: student code → Marks tab; teacher "Send marks to parents"; institute register.
 - Known after student marks: `tests/e2e/student.spec.ts` "school portal is for access codes…" expects `/signup` but the
   portal links `/signup?role=student` (stale on main too). Marks message is English only (attendance one too).
+
+- [x] English grammar book in the Test Builder (11 Dec, branch `ingestion` in RAG, uncommitted). "A New Method
+  English Grammar" (Class IX–X ONLY, Assam; scanned, Hindi-medium) → RAG `scripts/grammar_extract.py` (Gemini reads
+  page images, PYQ ingestion keys only) → reviewed JSON `data/grammar/new_method_english_grammar/ch_NN.json` →
+  `scripts/grammar_load.py --apply` (DATABASE_URL, one transaction, `--rehearse` = rollback run). One row per exercise
+  item, subject `English`, chapter `Grammar: <topic>`, source ncert, language NULL, stored once per class 9 and 10
+  (default `--classes 9,10`), pair_id `grammar-<sha1>` (re-run updates in place, never deletes). APPLIED on live:
+  19 chapters (Ch 14 p214–233 + Ch 16 p260–269 from their `.partial.json`, typos fixed IN the partial files) →
+  2,048 questions per class in 9 and 10. 12 Dec: the rest (Ch 14 p230–241, Ch 16 p270–281, Ch 20–23) read page by
+  page by Claude (no API key; sources + builder in `data/grammar/new_method_english_grammar/manual/`) → ALL 23
+  chapters live, 3,343 questions per class in 9 and 10, all with answers. Same day: a Gemini check of the 186 pages
+  with no exercise found no missed exercise but 5 skipped word lists (verb forms, group verbs, synonyms, antonyms) →
+  +387 → 3,730 per class in 9 and 10.
+  Copies first loaded for 11 + 12 (mistake) are HIDDEN: quality_status 'junk',
+  quality_flags.grammar_book_classes "9,10" (4,096 rows). No frontend change (Class 9/10 already list English).
+  'duplicate' needs duplicate_of (table check) — hide with 'junk'. Runbook: RAG `docs/grammar-ingestion.md`.
+
+- [x] Fee Management Phase 1 — S1 (22 Dec, branch feat/fee-management, NOT applied): `60_fee_management.sql` (+ rollback).
+  Decided with the user: fees attach to a CLASS (departments); WhatsApp = wa.me links for now (no automated sender exists,
+  Meta templates blocked); no REST API — RPCs; no accountant role (doesn't exist). 12 fee_* tables (structures + classes,
+  discounts + links, assignments, installments, payments, allocations, reversals, waivers, receipt_counters, reminders),
+  view fee_installment_status (security_invoker; payment_status paid/partially_paid/unpaid/waived + due_status
+  upcoming/due/overdue, derived, never stored). Clients: SELECT only (admin: institute; staff: a4_can_view_student).
+  RPCs: fee_save_structure / fee_structure_impact / fee_set_structure_active, fee_save_discount / fee_set_discount_active,
+  fee_assign_students / fee_assign_class_preview / fee_assign_class / fee_update_assignment, fee_record_payment
+  (admin or staff who see the student; FOR UPDATE locks; idempotency key 24 h; receipt `<3 letters of institute>-<AY start>-000001`
+  per institute + academic year), fee_reverse_payment, fee_waive_installment (admin; logged in fee_waivers),
+  fee_generate_for_institute. Internal: fee_generate_installments, fee_apply_late_fees (one-time, idempotent).
+  Installments are created when their period STARTS (amounts snapshotted then) → a fee change affects only months not
+  started; until the S5 cron the dashboard must call fee_generate_for_institute on open. AY "2026-27" = 1 Apr–31 Mar.
+  Payments / allocations / reversals / waivers are immutable by trigger (SQL editor too); allocations = total and
+  installment cap are also deferred constraint triggers (SECURITY DEFINER — at commit they run as the caller).
+  Local test `supabase/tests/60_fee_management_test.py` 99/99 (incl. two connections paying the same installment).
+- [ ] Run 60 on live + VERIFY + `notify pgrst, 'reload schema';` (after review). Migration numbers: main has 57/58,
+  the product folder's uncommitted work has 57–59 → 60 is free only if nobody else takes it.
+- [x] Fee S2 (22 Dec, same branch, NOT applied): `61_fee_reports.sql` (+ rollback), read-only RPCs on 60:
+  fee_dues_by_class(class) · fee_dues_summary(inst?, academic_year?) · fee_defaulters(min_days=1, inst?) ·
+  fee_collection_summary(month, year, inst?) · fee_student_ledger(student) · fee_recent_payments(limit=20, inst?).
+  All built on internal a4_fee_rows(inst) (paid = non-reversed allocations, overdue = past due + grace, like 60's view).
+  p_institute_id only picks which institute (caller must be its admin); omitted = the caller's only admin institute
+  (error if several). Teachers: only students they can see; dues_by_class also needs them to teach in the class.
+  dues / defaulters / ledger = every academic year; summary = one year (default current). defaulters = oldest overdue
+  installment ≥ min days. Test `supabase/tests/61_fee_reports_test.py` 76/76. Run 61 after 60.
+- [x] Fee S3 (22 Dec, same branch): /institute → "Fees" tab (owner / admin; hidden for HOD) =
+  `src/components/institute/fees/` (FeesTab shell + Overview · Dues · Defaulters · Reports · Settings, StudentLedger in
+  place, RecordPaymentModal, ReminderModal, FeeStructureModal, DiscountModal, AssignClassModal, PromptModal, parts.tsx).
+  Data `src/lib/fees/feesApi.ts` (keys ["institute", id, "fees", …]; feesInvalidate after every money change), pure
+  helpers `src/lib/fees/format.ts` (formatINR Indian grouping, money as whole paise, planAllocations = the server's
+  checks, IST dates, CSV with formula guard, Hinglish WhatsApp texts). URL: tab=fees&fv=<view>&fclass=&fstudent=
+  (FEE_PARAMS dropped when another tab opens). fee_generate_for_institute once per session (staleTime Infinity).
+  Record payment: one idempotency key per open dialog; its outstanding query never refetches in the background.
+  Reminders / receipts = wa.me (nothing logged in fee_reminders yet). Fee Modal: portaled into .dashboard-root at
+  z-[250] (the section's .anim-entrance keeps a transform → "fixed" would be relative to it); useBackToClose gets
+  open=true only after mount (true on the first render closed the dialog at once); buttons close through history
+  (useHistoryClose). checker's useConfirm / useEditDialog are NOT usable here (checker.css isn't loaded on /institute).
+  Tests: format.test.ts + URL test (vitest), `tests/e2e/fees.spec.ts` 4 (full flow on a mocked Supabase, no access,
+  fees not on the server, phone full-screen dialog + no sideways scroll). Not tried against a real DB (60/61 not applied).
+- Known after S3: teachers have no record-payment UI yet (RPC allows it). No "Download statement". The 4 stale
+  institute-dashboard e2e tests and 6 vitest failures (MathText, practiceApi.source, dashboardLanguage on
+  regenerateQuestion.ts, leaderboardRanks) fail on main too.
+- [x] Fee S4 (22 Dec, same branch, NOT applied): `62_fee_notifications.sql` (+ rollback) + edge function
+  `supabase/functions/send-fee-whatsapp` (Meta Cloud API — same provider / secrets as send-whatsapp-otp; attendance
+  notices are wa.me only, there was no automated parent sender to reuse). Outbox `fee_messages` (1 row = 1 WhatsApp;
+  dedup_key unique; queued → sending → sent/delivered/failed/cancelled; 2 retries after 1 min / 5 min). fee_reminders
+  (60) + message_id + payment_id, triggered_by also 'receipt'. fee_reminder_preview / fee_reminder_send: one message
+  per parent phone per day (siblings in ONE message), dedup {installment}:{IST day}:{trigger}, ≤ 200 reminder
+  messages / institute / day, skips reported (never fails the call). Receipts: deferred constraint trigger on
+  fee_payments queues one per payment at COMMIT (never blocks the payment); reversal cancels an unsent receipt or
+  queues a "reversed" note. fee_receipt_data / fee_receipt_link / fee_receipt_by_token (anon, 180-day token) +
+  /fee-receipt/:token page + jsPDF receipt (`src/lib/fees/feePdf.ts`, "Rs." — no ₹ glyph in PDF fonts; reversed =
+  watermark + red banner). Cron (pg_cron, only if enabled — like 18): fee_cron_generate_installments 00:30 IST,
+  fee_cron_apply_late_fees 08:00, fee_cron_weekly_owner_summary Mon 09:00 (owner phone = auth.users.phone),
+  fee_cron_dispatch every minute; runs logged in fee_job_runs. fee_ensure_installments (Fees screen safety net: no-op
+  after today's good run) · fee_health → Settings "System health" panel. Wake-up: pg_net kick after commit (vault
+  fee_whatsapp_url + fee_whatsapp_secret), minute cron, app → functions.invoke. Tests: 62 test ALL PASS, deno
+  logic_test 4, vitest feePdf, e2e fees 5.
+- [ ] Before WhatsApp works: approved Meta utility templates (blocked on Meta, see Step 7 note) named in
+  FEE_WA_TEMPLATE_REMINDER / _RECEIPT / _REVERSAL / _WEEKLY_SUMMARY; FEE_DISPATCH_SECRET; deploy the function; vault
+  secrets; pg_cron + pg_net. Until then every message fails "not configured" (visible in health) → "WhatsApp manually".
+- Known after S4: institutes has no contact / address column → receipts show name only. 'delivered' needs the
+  backend Meta webhook to call fee_message_status (backend branch).
+- [x] Fee S5 (22 Dec, NOT applied / NOT deployed): `63_fee_agent.sql` (+ rollback) + RAG-BACKEND branch
+  feat/fee-management (`agent/fees/`, commits dde433e S4 webhook + e915d5d S5). The agent is NOT privileged: every
+  fee call = PostgREST with the signed-in user's JWT (new env SUPABASE_ANON_KEY on the agent; never service role).
+  63 = lookups (fee_find_students / fee_find_classes / fee_payments_on_date / fee_unpaid_for_period /
+  fee_discount_students / fee_find_payment) + fee_agent_actions (pending plan, 15 min, creator only) with
+  fee_agent_action_create / _execute (runs 60/62's RPC once as the same user, replay = stored result, payment
+  idempotency key agent:<id>) / _cancel. Agent: 10 read intents (number first, ≤ 5 rows) + 5 write intents that
+  only ask ONE question or create a pending action; /agent/approve with "fee:<id>" executes it (live mode too).
+  Rules: several name matches → ask with class; never infer amount / default mode; reference asked once;
+  amount > pending → reject; odd / low-confidence amount → read back; oldest-first allocation; reverse by receipt
+  number only; bulk reminders preview (already-today / no phone / limit). ApprovalCard labels for fee_* actions.
+  Tests: 63 test ALL PASS; backend `AGENT_DB=embedded pytest tests/agent/test_fees.py` 15 (real Postgres via
+  tests/agent/fee_fixture = copies of 33/34/60–63 — re-copy when they change); webhook statuses test 2.
+- Known after S5: the agent service itself is still not deployed anywhere. Frontend Cancel on a fee card is local
+  (the action just expires in 15 min). Step labels for fee tools use the default text.
+- [x] Fee S6 (22 Dec, NOT applied): teacher dashboard "Fees" tab (`src/components/teacher/TeacherFeesPanel.tsx`: record
+  payment = same dialog / paise checks / idempotency key; own classes' dues via fee_find_classes; read-only ledger —
+  StudentLedger canManage=false hides reminders, manual WhatsApp, reverse, waive). Fee screens outside /institute
+  get the theme's component classes scoped under `.a4-fees` (FEES_SCOPED_CSS — never the institute page rules /
+  Google Fonts); Modal portals carry the class. Statement PDF (`downloadStatementPdf`, `statementRows`: running
+  balance in paise, reversed payments listed but not counted, last balance = outstanding). `64_fee_reconcile.sql`
+  fee_reconcile() — 6 checks from the base tables (allocations = payments, each payment balanced, installment paid
+  = allocations / view / report helper, no over-allocation, summary = Σ classes per year, monthly report = Σ
+  payments) → Settings health panel. Flag: `feesEnabledFor(id)` = VITE_FEES_INSTITUTES (ids or "*"; unset = off)
+  gates the institute + teacher Fees tabs (e2e build sets "*"). Tests: 64 ALL PASS (empty / real / tampered),
+  vitest feePdf statement + parts, e2e fees 6 (incl. teacher).
+- Migration numbers: 60–64 are free on origin and in every worktree. The product folder's UNCOMMITTED 57/58/59
+  (student engine / avatars / practice) collide with main's 57/58 (advice_stale / usage_events) — renumber them
+  before merging; they don't touch anything the fee migrations use (58 only adds profiles columns).
+- [x] Fee hardening (23 Dec): `65_fee_hardening.sql` (+ rollback, NOT applied) — additive on top of 60-64 (which are
+  on live): installments.late_fee_applied_at (fee_apply_late_fees stamps it; still idempotent), institutes.contact_phone
+  / contact_email on the receipt (public contact, separate from the owner's number). Receipt type/PDF/parent page show
+  the contact. Test `supabase/tests/65_fee_hardening_test.py` ALL PASS. `docs/fee-whatsapp-templates.md` = the 4 Meta
+  templates aligned EXACTLY to the live param arrays + full god-level edge-case checklist.
+- [ ] CRITICAL before any WhatsApp goes out: the templates another draft used (6-var reminder, "payment ₹{{3}}")
+  do NOT match the code — wrong var count = Meta 132000 (every send fails), and amount params already contain ₹
+  (would print ₹₹). Submit the 4 templates from docs/fee-whatsapp-templates.md instead; set FEE_WA_TEMPLATE_* +
+  FEE_WA_LANG=hi. Run 65 after 64.
+- [ ] FEE ROLLOUT (human, in order): 1 snapshot live. 2 check 60–64 against live (tables / columns: institutes.logo_url,
+  profiles.full_name, auth.users.phone, institute_members.user_name, students.parent_phone/department_id, a4_* helpers
+  of 01/33/34). 3 run 60 → VERIFY → reload; 61; 62 (pg_cron / pg_net notices); 63; 64; reload after each.
+  4 `select fee_reconcile();` on the empty system must be ok. 5 frontend env VITE_FEES_INSTITUTES=<pilot id>
+  (Education Beast) → deploy. 6 by hand: teacher of inst A can't read B via any RPC incl. p_institute_id; UPDATE /
+  DELETE on fee_payments fails in the SQL editor; two parallel payments can't over-allocate; a reversed payment
+  leaves every total. 7 pilot ≥ 1 week, reconcile against the owner's register before institute #2.
+  WhatsApp: templates + secrets + deploy send-fee-whatsapp + vault secrets. Agent: deploy RAG feat/fee-management
+  with SUPABASE_ANON_KEY (the agent service is still undeployed overall).
+  (jsPDF) + reminders (wa.me, fee_reminders dedup) → S5 cron (pg_cron on live unconfirmed; late fee + installments +
+  weekly summary) → S6 agent commands in RAG-BACKEND (agent not deployed; write tools disabled in live mode).
+- Known after S1: agent_ro has no fee read access yet (S6). Students with any payment can't be deleted (FK restrict —
+  deactivate instead). Teacher scope = a4_can_view_student (main batch, extra batches, proctor section, HOD dept).
+
+- [x] Pricing page: custom plan (23 Dec, branch bugs, uncommitted; frontend only, no migration). /pricing keeps the
+  Teachers / Institutes / Colleges plans (same prices, features, links) + 4th tab "Custom plan" (`?plan=custom&for=teacher|
+  institute&papers=&paper=&sheets=&check=&agent=&features=a.b`, so refresh / Back / a shared link keep the plan). All rates +
+  the sum = `src/lib/pricing/customPlan.ts` (whole paise; customer prices only, never cost / margin). UI
+  `src/components/pricing/` (CustomPlanBuilder, PlanSummary, parts, tones, pricing.css = flat `gl-*` pill buttons — the
+  owner rejected glossy ones — sliders, switches). "Get this plan" → /contact with the plan in the message (router state); PDF estimate `estimatePdf.ts`.
+  Tests: customPlan.test.ts (10), `tests/e2e/pricing.spec.ts` (10).
+- Known after the custom plan: nothing bills or enforces it (sold by the team). Its rates are far below the ready plans
+  (10 papers = ₹20 vs Starter ₹199) — owner to decide. 30 free agent questions are counted per month. JSX with an explicit
+  type argument (`<X<T> …>`) breaks the dev server (lovable-tagger) though the build passes.
+
+- [x] Dashboard redesign P0–P2 + Part 2 checkpoint + B1/B2 (24–25 Dec, branch feat/dashboard-redesign, pushed 25 Dec
+  for review, not merged; frontend only, no migration).
+  Audit + scores + rollout plan + decisions: `docs/design-audit/README.md` (screenshots before/ after/ compare/,
+  rerun `CAPTURE_SET=after npx playwright test -c playwright.capture.config.ts`). Tokens `src/styles/tokens.css`
+  (landing values, rem; dark only under `.dashboard-root.dark`) wired into Tailwind (ink / canvas / surface / line /
+  cta / coral / status, text-ds-*, rounded-ds-*, shadow-ds-*); `cn()` taught the ds-* classes. Components
+  `src/components/ui/ds/` (AppShell/Sidebar/TopBar, Button, Card, StatTile, ActionTile, DataTable, Tabs, Modal,
+  Menu, Field, Badge, EmptyState, Skeleton) next to shadcn. Part 2: shadcn HSL theme = the tokens (no purple), accent palettes
+  (coral + 9, colour picker saved per user on the device), floating mic restyled, Home greeting + daily quote. Docs
+  `docs/design-system.md`. Landing moved onto tokens (pixel diff 0). Pilot: teacher shell + Home
+  (`src/components/teacher/home/TeacherHome.tsx`); other teacher tabs keep their old content inside the new shell.
+- Known after the redesign pilot: e2e on Node 24 needs `NODE_OPTIONS=--experimental-transform-types` (parameter
+  properties in two specs; `--no-experimental-strip-types` hangs). The e2e run rewrites committed screenshots
+  (classes-shots, ui-audit-shots) — `git checkout` them after. New Tailwind token colours take no opacity modifier.
+- [x] Build plan Phase 1 — metering (24 Dec, branch bugs in both repos, uncommitted; phases: `docs/BUILD_PHASES.md`).
+  `70_entitlements_metering.sql` (+ rollback, NOT applied; 32 is superseded, never run it): entitlement_features +
+  entitlements (plan → feature → monthly limit; -1 unlimited, 0 locked, NULL / no row = counted, not limited),
+  usage_reservations, a4_reserve_usage (lock + check + count before the AI call) / consume / release,
+  whatsapp_paper_reserve / release, a4_usage_reconcile (daily, vs ai_events), a4_usage_backfill (dry run by default).
+  plans.test_limit ↔ entitlements 'test_generated' kept equal by triggers. New paid feature = a row in
+  entitlement_features + reserve()/meter() in RAG `app/core/quota.py`, never an if on the plan.
+  Backend (worktree /home/Nitin/RAG-bugs): reserve() = papers / worksheets / module tests / worksheet-on-download
+  (closed when the check fails); meter() = copies, modules, video quizzes (works on when the meter is missing or down).
+  Copy worker: one unit per job (`sheet:<job id>`), given back when the copy ends unchecked. 403 detail = {code,
+  feature_key, feature, limit, used, upgrade_to, resets_at …}. Frontend: `src/lib/quota.ts` (parse, texts, meter) +
+  `src/components/LimitCard.tsx`; ApiError.detail is always a string, ApiError.limit = the refusal. "19 of 2" = the
+  dashboard took max(server count, saved papers) → now only get_user_plan_status. Modules tab sent no login token
+  (every request 401) → fixed. Tests: SQL 65, backend 10 integration + 16 unit, vitest quota 7, e2e plan-limits 4.
+- [ ] Phase 1 run: 70 on live + VERIFY + `notify pgrst, 'reload schema';` → `select * from a4_usage_backfill();`
+  (dry run) → backend → frontend. Any order works (old backend + 70, new backend without 70).
+- Known after Phase 1: teachers of a paying institute resolve to Free (plans are per user) → don't limit copies / modules
+  before institute-pooled plans (Phase 2). Agent messages + PYQ are registered, not counted. Video quizzes don't write
+  ai_events. The live DB was not checked (CLI not logged in). Free = 1 paper on the pricing page.
+
+- [x] Teacher list + new login (26 Dec, branch test/WA, uncommitted; backend worktree /home/Nitin/RAG-teacher-gate, branch
+  feat/teacher-access-gate, uncommitted). /login = Teacher / Student cards; /login?as=teacher|student = the form (student form unchanged).
+  Teachers and institute owners can only sign in, and only with an email / WhatsApp number in `teacher_access_list`. /signup = students only;
+  /select-role page deleted. `72_teacher_access_list.sql` (+ rollback, NOT applied): a list row is claimed by the first account that
+  PROVES the address (Google with that email, WhatsApp OTP, emailed link) — live has email auto-confirm ON, so an email on an account
+  proves nothing. get_my_access() has a last column `staff_access` (teacher | institute | none | verify | other_login; column missing = 72 not
+  applied = old behaviour). create_institute / join_institute_by_code / profiles.role check the list too. First fill = owners, active
+  members, paying users. account_type 'institute' = may create an institute.
+  One role rule = `effectiveRole` / `resolveHomeRoute` (src/lib/homeRoute.ts); every sign-in ends in `components/auth/FinishLogin.tsx`.
+  Backend `require_teacher` (app/core/auth.py) on test generator, modules, checker, contest / quiz creation: 403 when not on the list, a pass is
+  cached 60 s. New teacher tool = Depends(require_teacher). Tests: `supabase/tests/72_teacher_access_list_test.py`,
+  `tests/e2e/login.spec.ts` (17), backend `tests/unit/test_teacher_gate.py`.
+- [ ] Run 72: PREVIEW query at its top (who would lose access) → add the a4ai team + teachers to keep → 72 + VERIFY +
+  `notify pgrst, 'reload schema';` → deploy backend + frontend (any order) → test Google, WhatsApp and email link with real accounts.
+- Known after the teacher list:
+  - A teacher joining by institute code must be on the list first (no admin UI for the list yet, SQL only).
+  - NCERT question-bank endpoints stay public (student practice uses them); the JS bundle is downloadable by anyone.
+  - handle_new_user still links a student row to any new account with the same email while email auto-confirm is ON.
+  - Creating a contest without a login is now 401 (it used to make an ownerless contest).
+
+- [x] Book a demo (26 Dec, branch test/WA). /contact = "Build your own 30-minute demo" (`src/pages/ContactPage.tsx`,
+  `src/components/demo/`): topics → day + time → details, a demo pass fills in beside it. Edge Function `book-demo` (GET taken times, POST
+  booking) saves to `demo_bookings` (`73_demo_bookings.sql` + rollback, applied on live 26 Dec) and sends 2 mails from the team's own Gmail (SMTP 465,
+  nodemailer; Supabase blocks 25 / 587): one to the team, one confirmation to the visitor. Results: mail_* / confirm_* columns. One demo per
+  slot (unique index), 3 per email / 6 per IP a day; after 100 requests a day visitors get no confirmation (Gmail stops at ~500 mails a day).
+  The visitor's mail never repeats typed text except a plain first name (else the form could send spam from our mailbox). Opening hours, topics, agenda and calendar links = ONE file used by page and server:
+  `supabase/functions/book-demo/rules.ts` (Mon to Sat, 10 AM to 6:30 PM IST, 2 h notice, 14 days) → redeploy function AND frontend after a change.
+  submit-contact is no longer called by the app. Teacher login: "Only teachers added by a4ai can sign in." + Book Demo; "Email me a sign-in link"
+  shows only after a failed try. Landing THEMES moved to `src/components/landing/themes.ts`.
+  Tests: `src/lib/demo.test.ts`, `supabase/tests/73_demo_bookings_test.py`, `tests/e2e/book-demo.spec.ts`.
+- [x] Secret GMAIL_APP_PASSWORD set + book-demo deployed on live (26 Dec; GET answers 200).
+- [ ] Deploy the frontend → one real test booking from another email address (no real mail has been sent yet).
+- Known: changing the Google password deletes the App Password → mails stop (bookings are still saved, mail_error says why). The joining link
+  is sent by hand: the team mail has a one-tap "Add to Google Calendar and invite them".
 
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.

@@ -3,6 +3,8 @@
 // v4 — Added "My quizzes" button in header for quick access
 // ──────────────────────────────────────────────────────────
 
+import { toastPlanLimit } from "@/components/LimitCard";
+import { planLimitOf } from "@/lib/quota";
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -380,7 +382,9 @@ export default function CommunityQuizCreatePage() {
         toast.success(`Quiz published — ${resp.total_questions} questions`);
       }
     } catch (err: any) {
-      toast.error(err?.message || "Couldn't create quiz");
+      const limit = planLimitOf(err);
+      if (limit) toastPlanLimit(limit, navigate);
+      else toast.error(err?.message || "Couldn't create quiz");
       if (step === "generating") setStep("config");
     } finally {
       setSubmitting(false);

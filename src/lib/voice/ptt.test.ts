@@ -51,6 +51,32 @@ describe("SilenceDetector", () => {
     for (let t = 0; t < 12000; t += 50) frames.push([t, 0.03]); // steady noise under the speech threshold
     expect(run(frames).out).toBe("empty");
   });
+  it("a soft voice (noise suppression + AGC on a phone) is uploaded, never thrown away as silence", () => {
+    // room 0.003; words at 0.025 with short gaps between them — all under LEVEL_SPEECH
+    const frames: Array<[number, number]> = [];
+    for (let t = 0; t < 300; t += 50) frames.push([t, 0.003]);
+    for (let t = 300; t < 2300; t += 50) frames.push([t, (t / 50) % 4 === 0 ? 0.004 : 0.025]);
+    for (let t = 2300; t < 6000; t += 50) frames.push([t, 0.003]);
+    const r = run(frames);
+    expect(r.out).toBe("stop");
+    expect(r.at!).toBeLessThan(SILENCE_NO_SPEECH_MS);           // ended by the pause, not the 8 s give-up
+    expect(r.d.worthUploading).toBe(true);
+  });
+  it("a meter that reads only zeros (suspended AudioContext) never discards the clip", () => {
+    const frames: Array<[number, number]> = [];
+    for (let t = 0; t < 12000; t += 50) frames.push([t, 0]);
+    const r = run(frames);
+    expect(r.out).toBe("stop");
+    expect(r.d.meterDead).toBe(true);
+  });
+  it("a short phrase followed by a thinking pause is not cut off like a one-word reply", () => {
+    const frames: Array<[number, number]> = [];
+    for (let t = 0; t < 200; t += 50) frames.push([t, 0.004]);
+    for (let t = 200; t < 1000; t += 50) frames.push([t, 0.2]);      // "Class das ka" (~0.8 s)
+    for (let t = 1000; t < 2400; t += 50) frames.push([t, 0.004]);   // 1.4 s pause to think
+    for (let t = 2400; t < 3200; t += 50) frames.push([t, 0.2]);     // "trigonometry test banao"
+    expect(run(frames).out).toBeNull();
+  });
 });
 
 describe("pickMimeType", () => {

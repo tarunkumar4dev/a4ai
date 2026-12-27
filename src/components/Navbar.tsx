@@ -115,12 +115,12 @@ export default function Navbar() {
       {/* Accessibility Skip Link */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-[#111111] focus:text-white focus:rounded-lg focus:outline-none focus:ring-2 focus:ring-[#F95D6A] text-sm font-semibold"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-cta focus:text-white focus:rounded-lg focus:outline-none focus:ring-2 focus:ring-coral text-sm font-semibold"
       >
         Skip to main content
       </a>
 
-      <nav className="fixed top-0 left-0 right-0 w-full z-50 bg-white border-b border-gray-200">
+      <nav className="fixed top-0 left-0 right-0 w-full z-50 bg-white border-b border-line">
         <div className="w-full h-16 flex items-center px-4 sm:px-6 lg:px-8">
           {/* Logo — 40px icon, "a4ai" wordmark at 20px */}
           <div className="flex-1 flex items-center justify-start">
@@ -132,7 +132,7 @@ export default function Navbar() {
                 style={{ width: "40px", height: "40px" }}
               />
               <span
-                className="font-bold tracking-tight text-[#1B1B1B]"
+                className="font-bold tracking-tight text-ink"
                 style={{ fontSize: "1.25rem", lineHeight: "1.2" }}
               >
                 a4ai
@@ -156,15 +156,15 @@ export default function Navbar() {
                   }}
                   className={`relative px-3 xl:px-3.5 py-2 text-[15px] font-medium whitespace-nowrap ${
                     active
-                      ? "text-[#F95D6A]"
-                      : "text-[#1B1B1B] hover:text-[#F95D6A]"
+                      ? "text-coral"
+                      : "text-ink hover:text-coral"
                   }`}
                 >
                   {item.name}
                   {active && (
                     <span
                       className="absolute left-3 right-3 xl:left-3.5 xl:right-3.5 bottom-0 h-[2px] rounded-full"
-                      style={{ backgroundColor: "#F95D6A" }}
+                      style={{ backgroundColor: "var(--color-accent)" }}
                     />
                   )}
                 </Link>
@@ -178,17 +178,17 @@ export default function Navbar() {
             <div className="relative flex items-center" ref={searchRef}>
               {searchOpen ? (
                 <div
-                  className="flex items-center rounded-xl h-10 bg-white border border-gray-200 shadow-sm"
+                  className="flex items-center rounded-xl h-10 bg-white border border-line shadow-sm"
                   style={{ width: typeof window !== "undefined" && window.innerWidth < 640 ? 160 : 220 }}
                 >
-                  <Search className="h-4 w-4 ml-3 flex-shrink-0 text-[#F95D6A]" />
+                  <Search className="h-4 w-4 ml-3 flex-shrink-0 text-coral" />
                   <input
                     autoFocus
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search..."
-                    className="flex-1 h-full bg-transparent px-2 text-sm font-medium outline-none min-w-0 text-[#1B1B1B]"
+                    className="flex-1 h-full bg-transparent px-2 text-sm font-medium outline-none min-w-0 text-ink"
                   />
                   <button
                     onClick={() => { setSearchOpen(false); setSearchQuery(""); }}
@@ -200,7 +200,7 @@ export default function Navbar() {
               ) : (
                 <button
                   onClick={() => setSearchOpen(true)}
-                  className="h-9 w-9 flex items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:text-[#1B1B1B] hover:border-gray-300 cursor-pointer"
+                  className="h-9 w-9 flex items-center justify-center rounded-lg border border-line bg-white text-gray-500 hover:text-ink hover:border-gray-300 cursor-pointer"
                   title="Search"
                   aria-label="Search"
                 >
@@ -210,8 +210,8 @@ export default function Navbar() {
 
               {/* Suggestions dropdown */}
               {searchOpen && (
-                <div className="absolute right-0 top-full mt-2 w-64 rounded-xl border border-gray-200 bg-white p-2 shadow-lg z-[9999]">
-                  <div className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-[#5D6570]">
+                <div className="absolute right-0 top-full mt-2 w-64 rounded-xl border border-line bg-white p-2 shadow-lg z-[9999]">
+                  <div className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-ink-secondary">
                     Suggestions
                   </div>
                   <div className="mt-1 space-y-0.5 max-h-[280px] overflow-y-auto">
@@ -219,7 +219,7 @@ export default function Navbar() {
                       <div key={item.name} className="block">
                         <button
                           onClick={() => handleSearchSelect(item.path)}
-                          className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium text-[#1B1B1B] hover:bg-[#F7F8FA] hover:text-[#F95D6A] cursor-pointer"
+                          className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium text-ink hover:bg-canvas hover:text-coral cursor-pointer"
                         >
                           <span>{item.name}</span>
                           {!item.subOptions && <ChevronRight className="h-3.5 w-3.5 opacity-40" />}
@@ -233,7 +233,7 @@ export default function Navbar() {
                                 <button
                                   key={sub.name}
                                   onClick={() => handleSearchSelect(sub.path)}
-                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-[#5D6570] hover:bg-[#F7F8FA] hover:text-[#F95D6A] cursor-pointer"
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-ink-secondary hover:bg-canvas hover:text-coral cursor-pointer"
                                 >
                                   <SubIcon className="h-3.5 w-3.5 opacity-60" />
                                   <span>{sub.name}</span>
@@ -252,7 +252,7 @@ export default function Navbar() {
             <FontSizeMenu
               showSettingsLink={loggedIn}
               iconClassName="h-5 w-5"
-              className="h-9 w-9 rounded-lg border border-gray-200 bg-white text-[#1B1B1B] hover:border-gray-300 hover:bg-white data-[state=open]:bg-[#F7F8FA] lg:mr-0.5"
+              className="h-9 w-9 rounded-lg border border-line bg-white text-ink hover:border-gray-300 hover:bg-white data-[state=open]:bg-canvas lg:mr-0.5"
             />
 
             <div className="hidden items-center gap-2.5 lg:flex whitespace-nowrap">
@@ -261,7 +261,7 @@ export default function Navbar() {
                   {/* Sign in — text link style */}
                   <button
                     onClick={gotoSignIn}
-                    className="h-9 px-4 text-sm font-medium text-[#1B1B1B] hover:text-[#F95D6A] cursor-pointer"
+                    className="h-9 px-4 text-sm font-medium text-ink hover:text-coral cursor-pointer"
                   >
                     Sign in
                   </button>
@@ -269,7 +269,7 @@ export default function Navbar() {
                   {/* Get Started — black CTA */}
                   <button
                     onClick={gotoSignUp}
-                    className="h-9 px-5 rounded-lg text-sm font-semibold flex items-center gap-1.5 bg-[#111111] text-white hover:bg-[#222222] cursor-pointer"
+                    className="h-9 px-5 rounded-lg text-sm font-semibold flex items-center gap-1.5 bg-cta text-white hover:bg-cta-hover cursor-pointer"
                   >
                     <span>Get Started</span>
                     <ArrowRight className="h-4 w-4" />
@@ -280,7 +280,7 @@ export default function Navbar() {
                   {/* Dashboard — black CTA */}
                   <button
                     onClick={gotoDashboard}
-                    className="h-9 px-5 rounded-lg text-sm font-semibold bg-[#111111] text-white hover:bg-[#222222] cursor-pointer"
+                    className="h-9 px-5 rounded-lg text-sm font-semibold bg-cta text-white hover:bg-cta-hover cursor-pointer"
                   >
                     Dashboard
                   </button>
@@ -289,7 +289,7 @@ export default function Navbar() {
                   <div className="relative">
                     <button
                       onClick={() => setProfileOpen((v) => !v)}
-                      className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white text-[#1B1B1B] hover:border-gray-300 cursor-pointer"
+                      className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-line bg-white text-ink hover:border-gray-300 cursor-pointer"
                       aria-label="Profile menu"
                     >
                       <User className="h-4 w-4" />
@@ -297,14 +297,14 @@ export default function Navbar() {
 
                     {profileOpen && (
                       <div
-                        className="absolute right-0 mt-2 w-48 rounded-xl p-1.5 bg-white border border-gray-200 shadow-lg"
+                        className="absolute right-0 mt-2 w-48 rounded-xl p-1.5 bg-white border border-line shadow-lg"
                         onMouseLeave={() => setProfileOpen(false)}
                       >
                         <DropItem to="/dashboard/settings" onClick={() => setProfileOpen(false)}>Settings</DropItem>
                         <DropItem to={home} onClick={() => setProfileOpen(false)}>My Dashboard</DropItem>
                         <button
                           onClick={handleSignOut}
-                          className="w-full text-left rounded-lg px-3 py-2 text-sm font-medium text-[#1B1B1B] hover:bg-[#F7F8FA] cursor-pointer"
+                          className="w-full text-left rounded-lg px-3 py-2 text-sm font-medium text-ink hover:bg-canvas cursor-pointer"
                         >
                           Sign out
                         </button>
@@ -317,7 +317,7 @@ export default function Navbar() {
 
             {/* Mobile toggle */}
             <button
-              className="ml-1 lg:hidden h-10 w-10 flex items-center justify-center rounded-lg border border-gray-200 text-[#1B1B1B] bg-white"
+              className="ml-1 lg:hidden h-10 w-10 flex items-center justify-center rounded-lg border border-line text-ink bg-white"
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -334,7 +334,7 @@ export default function Navbar() {
 
       {/* ── Mobile menu drawer ── */}
       {mobileMenuOpen && (
-        <div className="fixed left-0 right-0 top-16 z-40 bg-white border-b border-gray-200 p-4 shadow-lg lg:hidden">
+        <div className="fixed left-0 right-0 top-16 z-40 bg-white border-b border-line p-4 shadow-lg lg:hidden">
           <div className="space-y-1 py-1">
             {navItems.map((item) => {
               const active = activeName === item.name;
@@ -351,8 +351,8 @@ export default function Navbar() {
                   }}
                   className={`block rounded-lg px-4 py-3 text-base font-medium ${
                     active
-                      ? "text-[#F95D6A] bg-[#FFF1EC]"
-                      : "text-[#1B1B1B] hover:bg-[#F7F8FA]"
+                      ? "text-coral bg-coral-subtle"
+                      : "text-ink hover:bg-canvas"
                   }`}
                 >
                   {item.name}
@@ -363,7 +363,7 @@ export default function Navbar() {
               {!loggedIn ? (
                 <>
                   <button
-                    className="w-full h-11 rounded-lg text-sm font-medium text-[#1B1B1B] border border-gray-200 hover:bg-[#F7F8FA] cursor-pointer"
+                    className="w-full h-11 rounded-lg text-sm font-medium text-ink border border-line hover:bg-canvas cursor-pointer"
                     onClick={() => {
                       setMobileMenuOpen(false);
                       gotoSignIn();
@@ -372,7 +372,7 @@ export default function Navbar() {
                     Sign in
                   </button>
                   <button
-                    className="w-full h-11 rounded-lg text-sm font-semibold bg-[#111111] text-white hover:bg-[#222222] cursor-pointer flex items-center justify-center gap-2"
+                    className="w-full h-11 rounded-lg text-sm font-semibold bg-cta text-white hover:bg-cta-hover cursor-pointer flex items-center justify-center gap-2"
                     onClick={() => {
                       setMobileMenuOpen(false);
                       gotoSignUp();
@@ -385,7 +385,7 @@ export default function Navbar() {
               ) : (
                 <>
                   <button
-                    className="w-full h-11 rounded-lg text-sm font-semibold bg-[#111111] text-white hover:bg-[#222222] cursor-pointer"
+                    className="w-full h-11 rounded-lg text-sm font-semibold bg-cta text-white hover:bg-cta-hover cursor-pointer"
                     onClick={() => {
                       setMobileMenuOpen(false);
                       gotoDashboard();
@@ -394,7 +394,7 @@ export default function Navbar() {
                     Dashboard
                   </button>
                   <button
-                    className="w-full h-11 rounded-lg text-sm font-medium text-[#1B1B1B] border border-gray-200 hover:bg-[#F7F8FA] cursor-pointer"
+                    className="w-full h-11 rounded-lg text-sm font-medium text-ink border border-line hover:bg-canvas cursor-pointer"
                     onClick={handleSignOut}
                   >
                     Sign out
@@ -414,7 +414,7 @@ function DropItem({ to, children, onClick }: { to: string; children: React.React
     <Link
       to={to}
       onClick={onClick}
-      className="block rounded-lg px-3 py-2 text-sm font-medium text-[#1B1B1B] hover:bg-[#F7F8FA]"
+      className="block rounded-lg px-3 py-2 text-sm font-medium text-ink hover:bg-canvas"
     >
       {children}
     </Link>

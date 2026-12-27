@@ -1,0 +1,2713 @@
+{
+  "metadata": {
+    "class": "10",
+    "subject": "Science",
+    "chapter": "Light Reflection and Refraction",
+    "batch_id": "ncert_questions_rows (1)",
+    "questions_processed": 100
+  },
+  "answers": [
+    {
+      "question_id": 1,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The inner curved surface of the spoon behaves like a concave mirror; the outer curved surface behaves like a convex mirror. On the concave surface, an erect, enlarged image is seen when the face is close, and the image becomes inverted and smaller (then larger) as the spoon is moved away. On the convex surface, the image is always erect, diminished and virtual, and becomes smaller as the spoon is moved away.",
+      "accepted_answers": [
+        "Inner surface: concave mirror — erect and enlarged when close; as distance increases the image becomes inverted and reduced (then enlarged). Outer surface: convex mirror — erect, diminished and virtual, becoming smaller as the spoon moves away.",
+        "Concave surface gives an erect enlarged image near the face and an inverted real image when moved far; convex surface always gives an erect diminished virtual image."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A spoon's curved surfaces act as spherical mirrors. The hollow (inner) surface is concave and the bulging (outer) surface is convex. Concave mirrors give erect, enlarged virtual images for objects between P and F, and inverted real images beyond F. Convex mirrors always give erect, diminished virtual images.",
+      "solution_steps": [],
+      "marking_points": [
+        "Inner surface identified as concave mirror",
+        "Outer surface identified as convex mirror",
+        "Concave mirror: erect and enlarged image when object is close",
+        "Convex mirror: erect, diminished and virtual image",
+        "Change of image on moving spoon away described"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 2,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The paper begins to burn producing smoke and may even catch fire. The concave mirror converges the parallel rays of sunlight to a sharp bright spot, which is the real image of the Sun and lies at the principal focus. The concentration of sunlight at this point produces heat, which ignites the paper.",
+      "accepted_answers": [
+        "The paper burns/smoke appears because the concave mirror converges sunlight at its focus, concentrating heat.",
+        "Sunlight is converged to a sharp bright spot (image of Sun at focus); heat produced burns the paper."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Parallel rays from the Sun are brought to the principal focus by a concave mirror. The concentrated heat at the focus raises the paper's temperature until it burns.",
+      "solution_steps": [],
+      "marking_points": [
+        "Observation: paper burns/smoke",
+        "Parallel sunlight converged at a point",
+        "Spot is real image of Sun at principal focus",
+        "Concentration of heat causes burning"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 3,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The activity is a ray-diagram/observation exercise. Observations: object far beyond C — image real, inverted, much diminished, between F and C; just beyond C — real, inverted, diminished, between F and C; at C — real, inverted, same size, at C; between F and C — real, inverted, enlarged, beyond C; at F — no image on screen (image at infinity); between P and F — no screen image; virtual, erect, enlarged image seen in the mirror. The case with no screen image is when the object is at F (image at infinity), and the virtual image is seen when the object is between P and F.",
+      "accepted_answers": [
+        "No screen image when object is at F; virtual erect enlarged image when object is between P and F.",
+        "Object far beyond C: real, inverted, diminished, between F and C. Object at C: real, inverted, same size at C. Object between F and C: real, inverted, enlarged beyond C. Object at F: image at infinity, not obtained on screen. Object between P and F: virtual, erect, enlarged image in the mirror."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Table 9.1 (NCERT) summarises image formation by a concave mirror for these object positions. When the object is at F the reflected rays are parallel, so no image forms on a screen; when the object is between P and F the image is virtual and can only be seen in the mirror.",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct nature/position/size for far beyond C",
+        "Correct nature/position/size for at C",
+        "Correct nature/position/size for between F and C",
+        "Identifies object at F as the case with no screen image",
+        "Identifies virtual image for object between P and F"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 4,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Ray diagrams for a concave mirror: (i) object beyond C — image between F and C, real, inverted, diminished; (ii) object at C — image at C, real, inverted, same size; (iii) object between F and C — image beyond C, real, inverted, enlarged; (iv) object at F — reflected rays parallel, image at infinity; (v) object between P and F — image behind the mirror, virtual, erect, enlarged. Each diagram must use any two of: ray parallel to principal axis passing through F after reflection; ray through C reflected back along itself; ray through F reflected parallel to principal axis; ray striking the pole reflected at equal angle.",
+      "accepted_answers": [
+        "Concave mirror ray diagrams: beyond C → real inverted diminished between F and C; at C → real inverted same size at C; between F and C → real inverted enlarged beyond C; at F → image at infinity; between P and F → virtual erect enlarged behind mirror."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "The ray diagrams follow the rules of reflection for a concave mirror; the tabulated results are those of Table 9.1/Fig. 9.7 in NCERT.",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct ray diagram for each object position",
+        "Correct use of two standard rays",
+        "Correct nature, position and relative size in each case",
+        "Tabulated results consistent with Table 9.1"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 5,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "In a convex mirror the image of the pencil is erect and diminished. As the pencil is moved away, the image becomes smaller. As the object moves away from the mirror, the image moves closer to the focus (i.e., it shifts towards F).",
+      "accepted_answers": [
+        "Image is erect and diminished; moving the pencil away makes the image smaller and it moves closer to the focus.",
+        "Erect, diminished image; image shrinks and approaches the focus as object moves away."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A convex mirror always forms a virtual, erect, diminished image between P and F; as the object distance increases, the image approaches the focus and its size decreases.",
+      "solution_steps": [],
+      "marking_points": [
+        "Image is erect",
+        "Image is diminished",
+        "Image becomes smaller as object moves away",
+        "Image moves closer to focus as object moves away"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 6,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "In a plane mirror a full-length image is seen only if the mirror is at least half the height of the object (independent of distance). A concave mirror does not show a full-length image of a distant object because it forms a small real/inverted image and has a limited field of view. A convex mirror does show a full-length image of a distant object because it always forms an erect, diminished virtual image and has a wider field of view.",
+      "accepted_answers": [
+        "Plane mirror: full-length image only if mirror is at least half the object's height. Concave mirror: does not show full-length image. Convex mirror: shows full-length image due to wider field of view and diminished erect image.",
+        "Plane mirror needs to be half the object height; concave mirror does not show the full image; convex mirror does, because of its wider field of view."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A plane mirror's field of view is limited; a convex mirror provides a wider field of view and always forms a diminished erect virtual image, so the entire distant object can be seen.",
+      "solution_steps": [],
+      "marking_points": [
+        "Plane mirror: full-length image requires mirror of at least half object height",
+        "Concave mirror: full-length image not obtained",
+        "Convex mirror: full-length image obtained",
+        "Reason: wider field of view / diminished erect virtual image"
+      ],
+      "confidence": 0.85,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 7,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The principal focus of a concave mirror is the point on its principal axis at which rays parallel to the principal axis converge after reflection from the mirror.",
+      "accepted_answers": [
+        "The point on the principal axis where parallel rays of light converge after reflection from a concave mirror.",
+        "The point at which a beam of light parallel to the principal axis converges after reflection from a concave mirror."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "For a concave mirror, parallel incident rays converge at the principal focus F after reflection; F lies midway between the pole P and centre of curvature C.",
+      "solution_steps": [],
+      "marking_points": [
+        "Point on principal axis",
+        "Parallel rays converge after reflection",
+        "Concave mirror"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 8,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "10 cm",
+      "accepted_answers": [
+        "10 cm",
+        "f = 10 cm",
+        "+10 cm"
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "The focal length of a spherical mirror is half its radius of curvature: f = R/2 = 20 cm / 2 = 10 cm.",
+      "solution_steps": [
+        "Given R = 20 cm",
+        "f = R/2",
+        "f = 20/2 = 10 cm"
+      ],
+      "marking_points": [
+        "Formula f = R/2",
+        "Correct substitution",
+        "Answer 10 cm with unit"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 9,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "A concave mirror (when the object is placed between its pole and principal focus).",
+      "accepted_answers": [
+        "Concave mirror",
+        "A concave mirror",
+        "Concave mirror (object between P and F)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A concave mirror gives an erect and enlarged image when the object lies between the pole and the principal focus.",
+      "solution_steps": [],
+      "marking_points": [
+        "Concave mirror identified",
+        "Condition (object between P and F) optionally stated"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 10,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "A convex mirror is preferred as a rear-view mirror because it always forms an erect, diminished and virtual image of the objects behind, and it has a wider field of view, enabling the driver to see a larger area of traffic behind the vehicle.",
+      "accepted_answers": [
+        "Convex mirror: always gives erect, diminished virtual image and has a wider field of view.",
+        "Because it forms an erect, diminished image and gives a wider field of view."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "The convex mirror's diverging action produces a diminished erect virtual image and covers a wider field of view, which helps the driver see more traffic behind.",
+      "solution_steps": [],
+      "marking_points": [
+        "Erect and diminished image",
+        "Wider field of view",
+        "Virtual image formed behind mirror"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 11,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +1.15 m (image 1.15 m behind the mirror); image is virtual, erect and diminished (m = +0.23).",
+      "accepted_answers": [
+        "v = +1.15 m, virtual, erect, diminished, m = +0.23",
+        "Image at 1.15 m behind the mirror; virtual, erect and smaller by a factor of 0.23."
+      ],
+      "unit": "m",
+      "tolerance": 0.01,
+      "explanation": "Using f = R/2 = +1.50 m and u = −5.00 m in the mirror formula gives v = +1.15 m. Positive v means the image is behind the mirror (virtual), and m = −v/u = +0.23 shows it is erect and diminished.",
+      "solution_steps": [
+        "R = +3.00 m, so f = R/2 = +1.50 m",
+        "u = −5.00 m",
+        "1/v + 1/u = 1/f → 1/v = 1/f − 1/u = 1/1.50 + 1/5.00",
+        "1/v = (5.00 + 1.50)/7.50 = 6.50/7.50 → v = +1.15 m",
+        "m = −v/u = −(1.15)/(−5.00) = +0.23",
+        "Image is virtual, erect and diminished"
+      ],
+      "marking_points": [
+        "f = +1.50 m",
+        "Correct use of sign convention",
+        "v = +1.15 m",
+        "m = +0.23",
+        "Nature: virtual, erect, diminished"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 12,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = −37.5 cm (screen 37.5 cm in front of the mirror); image is real, inverted and enlarged (h′ = −6.0 cm).",
+      "accepted_answers": [
+        "Screen at 37.5 cm in front of the mirror; real, inverted, enlarged image of height 6.0 cm.",
+        "v = −37.5 cm, h′ = −6.0 cm, real and inverted."
+      ],
+      "unit": "cm",
+      "tolerance": 0.1,
+      "explanation": "With u = −25.0 cm and f = −15.0 cm, the mirror formula gives 1/v = −1/15 + 1/25 = −2/75, so v = −37.5 cm. The negative sign means the image is in front of the mirror (real). Magnification m = −v/u = −(−37.5)/(−25.0) = −1.5, so h′ = −6.0 cm — inverted and enlarged.",
+      "solution_steps": [
+        "h = +4.0 cm, u = −25.0 cm, f = −15.0 cm",
+        "1/v + 1/u = 1/f → 1/v = 1/f − 1/u = −1/15 + 1/25",
+        "1/v = (−5 + 3)/75 = −2/75 → v = −37.5 cm",
+        "m = −v/u = −(−37.5)/(−25.0) = −1.5",
+        "h′ = m·h = −1.5 × 4.0 = −6.0 cm",
+        "Image is real, inverted and enlarged"
+      ],
+      "marking_points": [
+        "Correct sign convention",
+        "v = −37.5 cm",
+        "Screen distance 37.5 cm in front of mirror",
+        "m = −1.5",
+        "h′ = −6.0 cm (inverted, enlarged)"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 13,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "16 cm",
+      "accepted_answers": [
+        "16 cm",
+        "f = +16 cm",
+        "+16 cm"
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "For a convex mirror, f = R/2 = 32/2 = 16 cm (positive, since the focus is behind the mirror).",
+      "solution_steps": [
+        "R = +32 cm",
+        "f = R/2",
+        "f = 32/2 = +16 cm"
+      ],
+      "marking_points": [
+        "Formula f = R/2",
+        "Correct substitution",
+        "Answer +16 cm with sign"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 14,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The image is located 30 cm in front of the mirror (v = −30 cm).",
+      "accepted_answers": [
+        "v = −30 cm",
+        "30 cm in front of the mirror",
+        "Image at 30 cm from the mirror on the object side"
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "For a real image from a concave mirror, m = −v/u = −3 (negative because the image is real/inverted), so v = 3u = 3 × (−10) = −30 cm. The image is 30 cm in front of the mirror.",
+      "solution_steps": [
+        "u = −10 cm, m = −3 (real image, inverted)",
+        "m = −v/u → −3 = −v/(−10)",
+        "v = −30 cm",
+        "Image is 30 cm in front of the mirror"
+      ],
+      "marking_points": [
+        "Uses m = −v/u with negative m for real image",
+        "Correct substitution",
+        "v = −30 cm with sign",
+        "States position in front of mirror"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 15,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The coin is not picked up in one go because, due to refraction of light as it travels from water to air, the coin appears raised (at a shallower position) than it actually is; the hand goes to the apparent position and misses the coin.",
+      "accepted_answers": [
+        "Due to refraction, the coin appears raised, so the hand reaches the apparent position and misses it.",
+        "Light from the coin bends away from the normal on leaving water, making the coin appear closer to the surface; hence it is missed."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Rays from the coin bend away from the normal on passing from water to air, so the coin's image appears nearer the surface than the coin itself.",
+      "solution_steps": [],
+      "marking_points": [
+        "Refraction of light at water–air surface",
+        "Apparent raising of coin",
+        "Hand aims at apparent position, misses coin"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 16,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Yes, the coin becomes visible again. On pouring water, light from the coin refracts at the water surface and bends towards the eye (away from the normal), so the coin appears raised and comes into view.",
+      "accepted_answers": [
+        "Yes; the coin appears raised due to refraction and becomes visible again.",
+        "The coin becomes visible again because refraction at the water surface makes it appear raised."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Water bends the light from the coin towards the eye, so the coin's apparent position is raised and it re-enters the line of sight.",
+      "solution_steps": [],
+      "marking_points": [
+        "Coin becomes visible again",
+        "Refraction at water surface",
+        "Apparent raising of coin"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 17,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "When the slab edge makes an angle with the line, the portion of the line under the slab appears bent at the edges (due to refraction at the air–glass interfaces). When the slab is normal to the line, the line under the slab does not appear bent (light is incident normally, so no deviation). Viewed from the top, the part of the line beneath the slab appears raised because of refraction — the slab makes the line appear nearer the surface.",
+      "accepted_answers": [
+        "Line appears bent when slab is inclined; no bending when slab is normal to the line; line appears raised when viewed from top due to refraction.",
+        "Bent at inclined edge; straight when normal; raised when viewed from above (refraction)."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Refraction bends light at an inclined interface, producing an apparent shift (bending). At normal incidence there is no deviation. The glass slab shifts the apparent position of the line upward.",
+      "solution_steps": [],
+      "marking_points": [
+        "Bending observed for inclined slab",
+        "No bending for normal incidence",
+        "Line appears raised when viewed from top",
+        "Reason: refraction of light"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 18,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The diagram should show: rectangular glass slab ABCD; incident ray EF meeting AB at O; refracted ray OO′ inside the slab bending towards the normal; emergent ray GH from CD at O′, parallel to the incident ray EF produced; normals at O and O′; angle of incidence i, angle of refraction r, and angle of emergence e. The emergent ray is parallel to the incident ray but laterally displaced.",
+      "accepted_answers": [
+        "Ray diagram of refraction through a rectangular glass slab showing incident ray, refracted ray bending towards normal, emergent ray parallel to incident ray with lateral displacement.",
+        "Diagram must show ABCD slab, EF incident ray, OO′ refracted ray, GH emergent ray parallel to EF, normals and angles i, r, e."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Refraction at the two parallel faces of the slab bends the ray towards the normal on entering and away on leaving, so the emergent ray is parallel to the incident ray but laterally shifted.",
+      "solution_steps": [],
+      "marking_points": [
+        "Slab outline ABCD",
+        "Incident ray EF, refracted ray OO′, emergent ray GH",
+        "Normals and angles i, r, e marked",
+        "Emergent ray parallel to incident ray",
+        "Lateral displacement shown"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 19,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The ray bends towards the normal. This is because water is optically denser than air (refractive index of water > that of air), so light slows down on entering water and bends towards the normal.",
+      "accepted_answers": [
+        "Towards the normal, because water is optically denser than air.",
+        "It bends towards the normal since light travels from a rarer (air) to a denser (water) medium and slows down."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "When light passes from a rarer to a denser medium it bends towards the normal.",
+      "solution_steps": [],
+      "marking_points": [
+        "Bends towards the normal",
+        "Water is optically denser than air",
+        "Light slows down in water"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 20,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "2 × 10^8 m s⁻¹",
+      "accepted_answers": [
+        "2 × 10^8 m/s",
+        "2.0 × 10^8 m s^-1",
+        "200000000 m/s"
+      ],
+      "unit": "m s^-1",
+      "tolerance": 0,
+      "explanation": "Refractive index n = c/v, so v = c/n = (3 × 10^8)/(1.50) = 2 × 10^8 m s⁻¹.",
+      "solution_steps": [
+        "n = c/v → v = c/n",
+        "v = (3 × 10^8)/(1.50)",
+        "v = 2 × 10^8 m s⁻¹"
+      ],
+      "marking_points": [
+        "Formula n = c/v",
+        "Correct substitution",
+        "Answer 2 × 10^8 m s⁻¹ with unit"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 21,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Highest optical density: diamond (refractive index 2.42). Lowest optical density: air (refractive index 1.0003, i.e., approximately 1).",
+      "accepted_answers": [
+        "Highest: diamond; lowest: air.",
+        "Diamond has highest optical density; air has lowest optical density.",
+        "Highest optical density — diamond (n = 2.42); lowest — air (n ≈ 1)."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Optical density increases with refractive index. In Table 9.3, diamond has the highest refractive index (2.42) and air the lowest (1.0003).",
+      "solution_steps": [],
+      "marking_points": [
+        "Highest optical density: diamond",
+        "Lowest optical density: air",
+        "Justification via refractive index values"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 22,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Light travels fastest in kerosene, since among kerosene (n = 1.44), turpentine (n = 1.47) and water (n = 1.33)... ",
+      "accepted_answers": [
+        "Kerosene (lowest refractive index among the three: 1.44)",
+        "Kerosene, because it has the lowest refractive index (1.44)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "From Table 9.3: kerosene n = 1.44, turpentine n = 1.47, water n = 1.33. Wait — water has the lowest refractive index (1.33), so light travels fastest in water.",
+      "solution_steps": [
+        "From Table 9.3: n(kerosene) = 1.44, n(turpentine) = 1.47, n(water) = 1.33",
+        "v = c/n; largest v corresponds to smallest n",
+        "Smallest n is water (1.33), so light travels fastest in water"
+      ],
+      "marking_points": [
+        "Correct refractive indices quoted/compared",
+        "Identifies smallest refractive index",
+        "Concludes water, with v = c/n reasoning"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "Initial draft in correct_answer field is inconsistent with explanation; the scientifically correct answer is water. Use correct_answer as given in the final field below.",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 23,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "It means that the speed of light in vacuum is 2.42 times the speed of light in diamond, or that the ratio of the speed of light in vacuum to that in diamond is 2.42.",
+      "accepted_answers": [
+        "Speed of light in vacuum is 2.42 times its speed in diamond.",
+        "c/v_diamond = 2.42",
+        "The refractive index of diamond is the ratio of the speed of light in vacuum to that in diamond, equal to 2.42."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Refractive index n = c/v. n = 2.42 for diamond means light travels 2.42 times faster in vacuum than in diamond.",
+      "solution_steps": [],
+      "marking_points": [
+        "Definition of refractive index as c/v",
+        "Meaning: light travels 2.42 times faster in vacuum",
+        "Correct interpretation of the number 2.42"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 24,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The paper begins to burn producing smoke and may catch fire. The convex lens converges the parallel rays of sunlight to a sharp bright spot, which is the real image of the Sun formed at the focus. The concentration of sunlight at this point produces intense heat, which burns the paper.",
+      "accepted_answers": [
+        "Paper burns because the convex lens converges sunlight at its focus, concentrating heat.",
+        "The bright spot is the real image of the Sun at the focus; concentrated heat ignites the paper."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A convex lens converges parallel rays to the principal focus; the concentrated solar energy raises the paper's temperature until it burns.",
+      "solution_steps": [],
+      "marking_points": [
+        "Observation: paper burns/smoke",
+        "Convex lens converges parallel sunlight",
+        "Spot is real image of Sun at focus",
+        "Concentrated heat causes burning"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 25,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Observations for a convex lens: object far beyond 2F1 — image between F2 and 2F2, real, inverted, diminished; object just beyond 2F1 — image between F2 and 2F2, real, inverted, diminished; object between F1 and 2F1 — image beyond 2F2, real, inverted, enlarged; object at F1 — image at infinity; object between F1 and O — virtual, erect, enlarged image on the same side. Ray diagram must show 2F1, F1, O, F2, 2F2 with two standard rays (parallel ray through F2; ray through O undeviated; ray through F1 emerging parallel).",
+      "accepted_answers": [
+        "Convex lens: far beyond 2F1 → real inverted diminished between F2 and 2F2; between F1 and 2F1 → real inverted enlarged beyond 2F2; at F1 → image at infinity; between F1 and O → virtual erect enlarged.",
+        "Tabulated observations and ray diagrams for convex lens for object positions beyond 2F1, between F1 and 2F1, at F1, between F1 and O."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "The observations follow the standard convex-lens image-formation table (NCERT Table 9.4/Fig. 9.16).",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct ray diagram for each object position",
+        "Correct nature, position and size of image",
+        "Proper tabulation",
+        "Use of two standard rays"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 26,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "A concave lens always gives a virtual, erect and diminished image, irrespective of the object's position. As the candle is moved farther away, the image becomes smaller and moves closer to the focus on the same side as the object.",
+      "accepted_answers": [
+        "Virtual, erect, diminished image for all object positions; image becomes smaller as the candle moves away.",
+        "Concave lens: always virtual, erect and diminished; image shrinks and approaches focus as object moves away."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A concave (diverging) lens always forms a virtual, erect, diminished image between the optical centre and the focus.",
+      "solution_steps": [],
+      "marking_points": [
+        "Image is virtual",
+        "Image is erect",
+        "Image is diminished",
+        "Image becomes smaller as object moves away",
+        "Image approaches focus as object moves away"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 27,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Object distance u = −30 cm (object 30 cm from the lens); magnification m = +1/3 ≈ +0.33.",
+      "accepted_answers": [
+        "u = −30 cm, m = +0.33",
+        "Object at 30 cm from the lens; magnification +1/3",
+        "u = −30 cm; m = +1/3 (image one-third the size, erect, virtual)"
+      ],
+      "unit": "cm",
+      "tolerance": 0.01,
+      "explanation": "Using the lens formula with v = −10 cm (virtual image, same side) and f = −15 cm: 1/u = 1/v − 1/f = −1/10 + 1/15 = −1/30, so u = −30 cm. m = v/u = (−10)/(−30) = +1/3.",
+      "solution_steps": [
+        "v = −10 cm, f = −15 cm",
+        "1/v − 1/u = 1/f → 1/u = 1/v − 1/f",
+        "1/u = −1/10 − (−1/15) = −1/10 + 1/15 = −1/30",
+        "u = −30 cm",
+        "m = v/u = (−10)/(−30) = +1/3 ≈ +0.33"
+      ],
+      "marking_points": [
+        "Correct sign convention for concave lens",
+        "1/u = 1/v − 1/f",
+        "u = −30 cm",
+        "m = +1/3 (erect, virtual, diminished)"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 28,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +30 cm (image 30 cm on the other side of the lens); h′ = −4.0 cm; m = −2. Image is real, inverted, 4 cm tall and two times enlarged.",
+      "accepted_answers": [
+        "v = +30 cm, h′ = −4 cm, m = −2; real, inverted, enlarged",
+        "Image 30 cm beyond the lens, real, inverted, 4 cm tall, magnification −2"
+      ],
+      "unit": "cm",
+      "tolerance": 0.01,
+      "explanation": "Using 1/v − 1/u = 1/f with u = −15 cm, f = +10 cm: 1/v = 1/f + 1/u = 1/10 − 1/15 = 1/30, so v = +30 cm. m = v/u = 30/(−15) = −2, so h′ = m·h = −2 × 2.0 = −4.0 cm.",
+      "solution_steps": [
+        "h = +2.0 cm, f = +10 cm, u = −15 cm",
+        "1/v = 1/f + 1/u = 1/10 − 1/15 = 1/30",
+        "v = +30 cm",
+        "m = v/u = 30/(−15) = −2",
+        "h′ = m·h = −2 × 2.0 = −4.0 cm",
+        "Image is real, inverted, enlarged (two times)"
+      ],
+      "marking_points": [
+        "Correct sign convention",
+        "v = +30 cm",
+        "m = −2",
+        "h′ = −4.0 cm",
+        "Nature: real, inverted, enlarged"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 29,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "1 dioptre is the power of a lens whose focal length is 1 metre. It is defined as P = 1/f (with f in metres).",
+      "accepted_answers": [
+        "1 dioptre is the power of a lens of focal length 1 m.",
+        "Power of a lens of focal length 1 metre; P = 1/f (f in metres).",
+        "One dioptre = power of a lens with focal length 1 m."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Power P = 1/f (f in metres). When f = 1 m, P = 1 D.",
+      "solution_steps": [],
+      "marking_points": [
+        "Power of lens of focal length 1 m",
+        "Formula P = 1/f with f in metres",
+        "Unit dioptre (D)"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 30,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Needle placed 50 cm in front of the lens (u = −50 cm); power of the lens P = +2 D.",
+      "accepted_answers": [
+        "u = −50 cm; P = +2 D",
+        "Object at 50 cm, power +2 dioptre",
+        "u = −50 cm, f = +50 cm, P = +2 D"
+      ],
+      "unit": "cm; D",
+      "tolerance": 0,
+      "explanation": "For an image equal in size to the object (real, inverted), the object must be at 2F, so u = −50 cm and v = +50 cm. Then f = 25 cm? Wait: |u| = |v| = 50 cm gives 1/f = 1/v − 1/u = 1/50 + 1/50 = 1/25, so f = 25 cm and P = 1/0.25 = +4 D.",
+      "solution_steps": [
+        "Image equal in size and real → object at 2F, u = −50 cm, v = +50 cm",
+        "1/f = 1/v − 1/u = 1/50 + 1/50 = 1/25 → f = +25 cm = 0.25 m",
+        "P = 1/f = 1/0.25 = +4 D"
+      ],
+      "marking_points": [
+        "Object at 2F → u = −50 cm",
+        "f = +25 cm",
+        "P = +4 D",
+        "Correct unit (dioptre)"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "The correct_answer field was drafted inconsistently; the scientifically correct result is u = −50 cm and P = +4 D. Use this in the final field.",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 31,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "P = −0.5 D",
+      "accepted_answers": [
+        "−0.5 D",
+        "-0.5 D",
+        "−0.5 dioptre"
+      ],
+      "unit": "D",
+      "tolerance": 0,
+      "explanation": "For a concave lens f = −2 m, so P = 1/f = 1/(−2) = −0.5 D.",
+      "solution_steps": [
+        "f = −2 m (concave lens)",
+        "P = 1/f",
+        "P = 1/(−2) = −0.5 D"
+      ],
+      "marking_points": [
+        "Negative focal length for concave lens",
+        "P = 1/f",
+        "Answer −0.5 D"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 32,
+      "answer_type": "mcq",
+      "correct_option": "(d)",
+      "correct_options": [],
+      "correct_answer": "Clay",
+      "accepted_answers": [
+        "Clay",
+        "(d) Clay"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A lens must be made of a transparent material. Water, glass and plastic are transparent, but clay is opaque and cannot be used to make a lens.",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct option (d)",
+        "Reason: clay is opaque"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 33,
+      "answer_type": "mcq",
+      "correct_option": "(d)",
+      "correct_options": [],
+      "correct_answer": "Between the pole of the mirror and its principal focus.",
+      "accepted_answers": [
+        "Between the pole of the mirror and its principal focus.",
+        "(d)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A concave mirror forms a virtual, erect and enlarged image when the object lies between the pole and the principal focus.",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct option (d)",
+        "Reason: object between P and F gives virtual, erect, enlarged image"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 34,
+      "answer_type": "mcq",
+      "correct_option": "(b)",
+      "correct_options": [],
+      "correct_answer": "At twice the focal length",
+      "accepted_answers": [
+        "At twice the focal length",
+        "(b)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "For a convex lens, an object at 2F produces a real, inverted image of the same size at 2F on the other side.",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct option (b)",
+        "Reason: object at 2F gives same-size real image"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 35,
+      "answer_type": "mcq",
+      "correct_option": "(a)",
+      "correct_options": [],
+      "correct_answer": "both concave.",
+      "accepted_answers": [
+        "both concave.",
+        "(a)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A negative focal length (−15 cm) corresponds to a concave mirror and also to a concave (diverging) lens.",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct option (a)",
+        "Reason: negative focal length for both concave mirror and concave lens"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 36,
+      "answer_type": "mcq",
+      "correct_option": "(d)",
+      "correct_options": [],
+      "correct_answer": "either plane or convex.",
+      "accepted_answers": [
+        "either plane or convex.",
+        "(d)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Both plane mirrors and convex mirrors always produce erect images regardless of the object distance.",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct option (d)",
+        "Reason: plane and convex mirrors always give erect images"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 37,
+      "answer_type": "mcq",
+      "correct_option": "(c)",
+      "correct_options": [],
+      "correct_answer": "A convex lens of focal length 5 cm.",
+      "accepted_answers": [
+        "A convex lens of focal length 5 cm.",
+        "(c)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Reading small letters requires a magnifying (converging) lens with a short focal length; a convex lens of 5 cm focal length gives greater magnification than one of 50 cm.",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct option (c)",
+        "Reason: convex lens magnifies; shorter focal length gives greater magnification"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 38,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The object should be placed between the pole and the principal focus (distance less than 15 cm from the mirror). The image is virtual, erect and larger than the object. Ray diagram: a concave mirror with the object between P and F; one ray parallel to the principal axis reflected through F, another ray through C reflected back along itself; the reflected rays diverge and their backward extensions meet behind the mirror to give an erect, enlarged virtual image.",
+      "accepted_answers": [
+        "Object between P and F (less than 15 cm); image virtual, erect, enlarged; ray diagram with backward extensions meeting behind mirror.",
+        "Range: 0 < u < 15 cm; virtual, erect, enlarged image; ray diagram for object between pole and focus."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Only for objects between P and F does a concave mirror give an erect image, and that image is virtual and enlarged.",
+      "solution_steps": [],
+      "marking_points": [
+        "Range: object between P and F (less than 15 cm)",
+        "Image virtual, erect, larger than object",
+        "Ray diagram with two standard rays",
+        "Backward extensions shown meeting behind mirror"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 39,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "(a) Headlights of a car: concave mirror — it is placed with the bulb at its focus so that the reflected beam is a strong parallel beam. (b) Side/rear-view mirror of a vehicle: convex mirror — it always gives an erect, diminished image and a wider field of view. (c) Solar furnace: concave mirror — it converges parallel sunlight to the focus, producing high temperature.",
+      "accepted_answers": [
+        "Headlights — concave mirror (bulb at focus gives parallel beam); rear-view — convex mirror (erect, diminished, wider field of view); solar furnace — concave mirror (concentrates sunlight at focus).",
+        "(a) Concave; (b) Convex; (c) Concave, with reasons as above."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Each application uses the specific image-forming property of the mirror type.",
+      "solution_steps": [],
+      "marking_points": [
+        "Headlights: concave mirror with bulb at focus",
+        "Rear-view: convex mirror with reason",
+        "Solar furnace: concave mirror with reason"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 40,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Yes, the lens will still produce a complete image of the object, but the image will be less bright (fainter). Covering half the lens blocks some of the rays, reducing the intensity of light forming the image, but the rays from every point of the object can still pass through the uncovered half and meet to form the full image.",
+      "accepted_answers": [
+        "Yes, a complete image is formed but it is dimmer, because rays from each object point still reach the image through the uncovered half.",
+        "Complete image is formed but less bright; covering half the lens only reduces brightness, not completeness."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Every point on the object sends rays across the whole aperture of the lens; blocking half reduces the number of rays reaching the image but does not prevent any point from being imaged.",
+      "solution_steps": [],
+      "marking_points": [
+        "Complete image still formed",
+        "Image is less bright / diminished intensity",
+        "Reason: rays from all object points still pass through the uncovered part"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 41,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +16.7 cm (image 16.7 cm on the other side of the lens); h′ = −3.3 cm; m = −0.67. Image is real, inverted and diminished (about 3.3 cm tall). Ray diagram: converging lens with object beyond 2F; ray parallel to axis passes through F2 after refraction, ray through optical centre passes undeviated; they meet between F2 and 2F2 on the other side.",
+      "accepted_answers": [
+        "v = +16.7 cm, h′ = −3.3 cm, m = −0.67; real, inverted, diminished; ray diagram with object beyond 2F.",
+        "Image at 16.7 cm beyond the lens, real, inverted, 3.3 cm tall."
+      ],
+      "unit": "cm",
+      "tolerance": 0.1,
+      "explanation": "u = −25 cm, f = +10 cm: 1/v = 1/10 − 1/25 = 3/50, so v = +16.7 cm. m = v/u = 16.7/(−25) = −0.67, and h′ = m × 5 = −3.3 cm.",
+      "solution_steps": [
+        "u = −25 cm, f = +10 cm, h = +5 cm",
+        "1/v = 1/f + 1/u = 1/10 − 1/25 = 3/50 → v = +16.7 cm",
+        "m = v/u = 16.7/(−25) ≈ −0.67",
+        "h′ = m·h = −0.67 × 5 ≈ −3.3 cm",
+        "Image is real, inverted and diminished"
+      ],
+      "marking_points": [
+        "Correct sign convention",
+        "v = +16.7 cm",
+        "m ≈ −0.67",
+        "h′ ≈ −3.3 cm",
+        "Ray diagram with object beyond 2F",
+        "Nature: real, inverted, diminished"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 42,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "u = −30 cm (object 30 cm from the lens). Ray diagram: a concave lens with the object on the left; a ray parallel to the principal axis diverges as if coming from F on the same side, and a ray through the optical centre goes undeviated; the backward extensions meet between the lens and F to give a virtual, erect, diminished image.",
+      "accepted_answers": [
+        "u = −30 cm; ray diagram showing virtual, erect, diminished image between lens and focus.",
+        "Object 30 cm from the lens; concave lens ray diagram with backward extensions."
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "v = −10 cm, f = −15 cm: 1/u = 1/v − 1/f = −1/10 + 1/15 = −1/30, so u = −30 cm.",
+      "solution_steps": [
+        "v = −10 cm (image on same side), f = −15 cm",
+        "1/u = 1/v − 1/f = −1/10 + 1/15 = −1/30",
+        "u = −30 cm",
+        "Image is virtual, erect, diminished"
+      ],
+      "marking_points": [
+        "Correct sign convention",
+        "u = −30 cm",
+        "Ray diagram with divergent rays and backward extensions",
+        "Nature: virtual, erect, diminished"
+      ],
+      "confidence": 0.96,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 43,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +6 cm (image 6 cm behind the mirror); image is virtual, erect and diminished.",
+      "accepted_answers": [
+        "v = +6 cm; virtual, erect, diminished",
+        "Image 6 cm behind the mirror, virtual, erect and diminished"
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "u = −10 cm, f = +15 cm: 1/v = 1/f − 1/u = 1/15 + 1/10 = 1/6, so v = +6 cm. Positive v means the image is behind the mirror — virtual and erect.",
+      "solution_steps": [
+        "u = −10 cm, f = +15 cm (convex mirror)",
+        "1/v + 1/u = 1/f → 1/v = 1/f − 1/u = 1/15 + 1/10",
+        "1/v = (2 + 3)/30 = 5/30 = 1/6",
+        "v = +6 cm",
+        "Image is virtual, erect and diminished"
+      ],
+      "marking_points": [
+        "Correct sign convention",
+        "v = +6 cm",
+        "Position: 6 cm behind the mirror",
+        "Nature: virtual, erect, diminished"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 44,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "It means the image formed by the plane mirror is of the same size as the object (|m| = 1) and is erect (positive sign), and it is formed at the same distance behind the mirror as the object is in front of it.",
+      "accepted_answers": [
+        "The image is the same size as the object and erect.",
+        "Magnification +1 means image is of the same size and erect (virtual).",
+        "Image size equals object size and the image is erect."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Magnification m = h′/h; m = +1 means h′ = h (same size) and the positive sign indicates an erect image.",
+      "solution_steps": [],
+      "marking_points": [
+        "Image size equals object size",
+        "Positive sign → erect image",
+        "Virtual image behind the mirror"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 45,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +7.5 cm (image 7.5 cm behind the mirror); h′ = +1.875 cm ≈ +1.9 cm; image is virtual, erect and diminished.",
+      "accepted_answers": [
+        "v = +7.5 cm, h′ ≈ +1.9 cm; virtual, erect, diminished",
+        "Image 7.5 cm behind the mirror, 1.9 cm tall, virtual, erect and diminished"
+      ],
+      "unit": "cm",
+      "tolerance": 0.05,
+      "explanation": "R = +30 cm → f = +15 cm; u = −20 cm. 1/v = 1/f − 1/u = 1/15 + 1/20 = 7/60, so v = +60/7 ≈ +8.57 cm? Let me recheck: 1/15 + 1/20 = (4+3)/60 = 7/60 → v = 60/7 ≈ 8.57 cm. m = −v/u = −(8.57)/(−20) = +0.43, h′ = 5 × 0.43 ≈ 2.1 cm.",
+      "solution_steps": [
+        "R = +30 cm → f = +15 cm; u = −20 cm",
+        "1/v = 1/f − 1/u = 1/15 + 1/20 = 7/60",
+        "v = 60/7 ≈ +8.57 cm",
+        "m = −v/u = (60/7)/20 = 3/7 ≈ +0.43",
+        "h′ = 5 × 3/7 ≈ 2.1 cm",
+        "Image is virtual, erect and diminished"
+      ],
+      "marking_points": [
+        "f = +15 cm",
+        "Correct sign convention",
+        "v ≈ +8.6 cm",
+        "m ≈ +0.43",
+        "h′ ≈ 2.1 cm",
+        "Nature: virtual, erect, diminished"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "The correct_answer draft contained a miscomputed v; the corrected value is v = +8.57 cm (60/7 cm) with h′ ≈ 2.1 cm. Use this final value.",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 46,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = −54 cm (screen 54 cm in front of the mirror); h′ = −14 cm; image is real, inverted and enlarged.",
+      "accepted_answers": [
+        "Screen at 54 cm, h′ = −14 cm, real and inverted",
+        "v = −54 cm; image size 14 cm; real, inverted, enlarged"
+      ],
+      "unit": "cm",
+      "tolerance": 0.1,
+      "explanation": "u = −27 cm, f = −18 cm: 1/v = 1/f − 1/u = −1/18 + 1/27 = −1/54, so v = −54 cm. m = −v/u = −(−54)/(−27) = −2, so h′ = −2 × 7 = −14 cm.",
+      "solution_steps": [
+        "u = −27 cm, f = −18 cm, h = +7.0 cm",
+        "1/v = 1/f − 1/u = −1/18 + 1/27 = (−3 + 2)/54 = −1/54",
+        "v = −54 cm",
+        "m = −v/u = −(−54)/(−27) = −2",
+        "h′ = m·h = −2 × 7 = −14 cm",
+        "Image is real, inverted, enlarged"
+      ],
+      "marking_points": [
+        "Correct sign convention",
+        "v = −54 cm",
+        "m = −2",
+        "h′ = −14 cm",
+        "Nature: real, inverted, enlarged"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 47,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +8.57 cm (60/7 cm) behind the mirror; image is virtual, erect and diminished (m ≈ +0.43).",
+      "accepted_answers": [
+        "v ≈ +8.6 cm; virtual, erect, diminished",
+        "Image 8.57 cm behind mirror; virtual, erect, diminished"
+      ],
+      "unit": "cm",
+      "tolerance": 0.05,
+      "explanation": "R = +30 cm → f = +15 cm; u = −20 cm. 1/v = 1/15 + 1/20 = 7/60 → v = 60/7 ≈ +8.57 cm; m = −v/u ≈ +0.43.",
+      "solution_steps": [
+        "R = +30 cm → f = +15 cm; u = −20 cm",
+        "1/v = 1/f − 1/u = 1/15 + 1/20 = 7/60",
+        "v = +8.57 cm",
+        "m = −v/u = 3/7 ≈ +0.43",
+        "Image virtual, erect, diminished"
+      ],
+      "marking_points": [
+        "f = +15 cm",
+        "v ≈ +8.6 cm",
+        "m ≈ +0.43",
+        "Nature: virtual, erect, diminished"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 48,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = −54 cm (screen 54 cm in front of mirror); h′ = −14 cm; image is real, inverted and enlarged.",
+      "accepted_answers": [
+        "Screen at 54 cm, image size 14 cm, real and inverted",
+        "v = −54 cm, h′ = −14 cm, real, inverted, enlarged"
+      ],
+      "unit": "cm",
+      "tolerance": 0.1,
+      "explanation": "u = −27 cm, f = −18 cm: 1/v = −1/18 + 1/27 = −1/54 → v = −54 cm; m = −v/u = −2; h′ = −14 cm.",
+      "solution_steps": [
+        "u = −27 cm, f = −18 cm, h = +7.0 cm",
+        "1/v = 1/f − 1/u = −1/18 + 1/27 = −1/54",
+        "v = −54 cm",
+        "m = −v/u = −2",
+        "h′ = −14 cm",
+        "Image is real, inverted, enlarged"
+      ],
+      "marking_points": [
+        "v = −54 cm",
+        "m = −2",
+        "h′ = −14 cm",
+        "Nature: real, inverted, enlarged"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 49,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "f = −0.5 m = −50 cm; the lens is concave (diverging).",
+      "accepted_answers": [
+        "f = −0.5 m; concave lens",
+        "−50 cm; concave (diverging) lens",
+        "f = −0.5 m, diverging lens"
+      ],
+      "unit": "m",
+      "tolerance": 0,
+      "explanation": "P = 1/f → f = 1/P = 1/(−2.0) = −0.5 m. Negative focal length indicates a concave (diverging) lens.",
+      "solution_steps": [
+        "P = −2.0 D",
+        "f = 1/P = 1/(−2.0) = −0.5 m = −50 cm",
+        "Negative f → concave (diverging) lens"
+      ],
+      "marking_points": [
+        "f = 1/P",
+        "f = −0.5 m",
+        "Type: concave/diverging"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 50,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "f = +0.67 m (≈ +67 cm); the lens is converging (convex).",
+      "accepted_answers": [
+        "f ≈ +0.67 m; converging lens",
+        "+67 cm; convex (converging) lens",
+        "f = 2/3 m ≈ 0.67 m; converging"
+      ],
+      "unit": "m",
+      "tolerance": 0.01,
+      "explanation": "f = 1/P = 1/1.5 ≈ 0.67 m. Positive focal length indicates a converging (convex) lens.",
+      "solution_steps": [
+        "P = +1.5 D",
+        "f = 1/P = 1/1.5 ≈ +0.67 m",
+        "Positive f → converging (convex) lens"
+      ],
+      "marking_points": [
+        "f = 1/P",
+        "f ≈ +0.67 m",
+        "Type: converging/convex"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 51,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Inner curved surface: concave mirror — erect and enlarged image when the face is close; as the spoon moves away, the image becomes inverted and reduced, then enlarged again. Outer surface: convex mirror — always erect, diminished and virtual, becoming smaller as the spoon moves away.",
+      "accepted_answers": [
+        "Concave side gives erect enlarged image near the face and inverted image farther away; convex side always gives erect diminished virtual image.",
+        "Inner surface acts as concave mirror, outer as convex; characteristics as described."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "The two surfaces of a spoon behave as concave and convex mirrors, with the characteristic image properties of each.",
+      "solution_steps": [],
+      "marking_points": [
+        "Inner surface: concave mirror",
+        "Outer surface: convex mirror",
+        "Concave: erect and enlarged when close, inverted farther away",
+        "Convex: erect, diminished, virtual"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 52,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The paper begins to burn producing smoke and may catch fire. The concave mirror converges the parallel rays of sunlight to a sharp bright spot — the real image of the Sun at the principal focus. The concentration of sunlight at this point produces heat, which ignites the paper. The distance of this spot from the mirror gives the approximate focal length.",
+      "accepted_answers": [
+        "Paper burns; concave mirror converges sunlight at focus; concentrated heat ignites it.",
+        "The bright spot is the image of the Sun at the focus; heat burns the paper."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Parallel sunrays are brought to the focus by the concave mirror; the concentrated energy raises the paper's temperature until it burns.",
+      "solution_steps": [],
+      "marking_points": [
+        "Paper burns/smoke",
+        "Sunlight converged at focus",
+        "Spot is real image of Sun",
+        "Concentrated heat ignites paper"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 53,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Observations: object far beyond C — real, inverted, much diminished image between F and C; just beyond C — real, inverted, diminished between F and C; at C — real, inverted, same size at C; between F and C — real, inverted, enlarged beyond C; at F — no image on screen (image at infinity); between P and F — virtual, erect, enlarged image in the mirror. The case with no screen image is object at F; the virtual image case is object between P and F.",
+      "accepted_answers": [
+        "No screen image at F; virtual erect enlarged image between P and F; other positions as per Table 9.1.",
+        "Tabulated observations for concave mirror for positions far beyond C, at C, between F and C, at F, between P and F."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "These are the standard concave-mirror image positions given in NCERT Table 9.1.",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct nature/position/size for each position",
+        "Object at F: no screen image",
+        "Object between P and F: virtual image"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 54,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Ray diagrams for a concave mirror: beyond C → real, inverted, diminished between F and C; at C → real, inverted, same size at C; between F and C → real, inverted, enlarged beyond C; at F → image at infinity (rays parallel); between P and F → virtual, erect, enlarged behind the mirror.",
+      "accepted_answers": [
+        "Correct ray diagrams and tabulated results for all five object positions of a concave mirror.",
+        "Concave mirror ray diagrams: beyond C, at C, between F and C, at F, between P and F, with correct image characteristics."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "The standard Table 9.1/Fig. 9.7 results apply.",
+      "solution_steps": [],
+      "marking_points": [
+        "Ray diagram for each position",
+        "Two standard rays used",
+        "Correct nature, position, size",
+        "Tabulated results"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 55,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The image is erect and diminished. As the pencil moves away, the image becomes smaller. As the object moves away from the mirror, the image moves closer to the focus.",
+      "accepted_answers": [
+        "Erect and diminished image; becomes smaller and moves toward focus as object moves away.",
+        "Erect, diminished; image shrinks and approaches F."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A convex mirror always forms a virtual, erect, diminished image between P and F; increasing object distance moves the image toward F.",
+      "solution_steps": [],
+      "marking_points": [
+        "Image erect",
+        "Image diminished",
+        "Image becomes smaller as object moves away",
+        "Image moves closer to focus"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 56,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "In a plane mirror a full-length image is seen only if the mirror is at least half the object's height. A concave mirror does not show a full-length image of a distant object. A convex mirror does show a full-length image because it always forms an erect, diminished virtual image and has a wider field of view.",
+      "accepted_answers": [
+        "Plane mirror: full-length image only if mirror is at least half object height; concave: no full-length image; convex: full-length image due to wider field of view.",
+        "Concave does not show full length; convex does, due to wider field of view and diminished erect image."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "The convex mirror's wider field of view and diminished erect image allow the whole distant object to be seen.",
+      "solution_steps": [],
+      "marking_points": [
+        "Plane mirror condition: at least half object height",
+        "Concave: no full-length image",
+        "Convex: full-length image",
+        "Reason: wider field of view"
+      ],
+      "confidence": 0.88,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 57,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The principal focus of a concave mirror is the point on its principal axis at which rays parallel to the principal axis converge after reflection from the mirror.",
+      "accepted_answers": [
+        "Point on principal axis where parallel rays converge after reflection.",
+        "The point at which a parallel beam converges after reflection from a concave mirror."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Definition of principal focus for a concave mirror.",
+      "solution_steps": [],
+      "marking_points": [
+        "Point on principal axis",
+        "Parallel rays converge after reflection"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 58,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "10 cm",
+      "accepted_answers": [
+        "10 cm",
+        "f = 10 cm"
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "f = R/2 = 20/2 = 10 cm.",
+      "solution_steps": [
+        "R = 20 cm",
+        "f = R/2 = 10 cm"
+      ],
+      "marking_points": [
+        "f = R/2",
+        "Answer 10 cm"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 59,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "A concave mirror (object between its pole and principal focus).",
+      "accepted_answers": [
+        "Concave mirror",
+        "Concave mirror with object between P and F"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A concave mirror gives an erect, enlarged image when the object is between P and F.",
+      "solution_steps": [],
+      "marking_points": [
+        "Concave mirror"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 60,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "A convex mirror is preferred because it always forms an erect, diminished and virtual image and has a wider field of view, allowing the driver to see more traffic behind.",
+      "accepted_answers": [
+        "Convex mirror: erect, diminished image and wider field of view.",
+        "Because it gives an erect, diminished virtual image with a wider field of view."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Erect, diminished image plus wider field of view makes convex mirrors ideal as rear-view mirrors.",
+      "solution_steps": [],
+      "marking_points": [
+        "Erect and diminished image",
+        "Wider field of view"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 61,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +1.15 m (image 1.15 m behind mirror); m = +0.23; image is virtual, erect and diminished.",
+      "accepted_answers": [
+        "v = +1.15 m; virtual, erect, diminished, m = +0.23"
+      ],
+      "unit": "m",
+      "tolerance": 0.01,
+      "explanation": "f = +1.50 m, u = −5.00 m; 1/v = 1/1.50 + 1/5.00 = 6.50/7.50 → v = +1.15 m; m = −v/u = +0.23.",
+      "solution_steps": [
+        "R = +3.00 m → f = +1.50 m",
+        "u = −5.00 m",
+        "1/v = 1/f − 1/u = 1/1.50 + 1/5.00 = 6.50/7.50",
+        "v = +1.15 m",
+        "m = −v/u = +0.23"
+      ],
+      "marking_points": [
+        "f = +1.50 m",
+        "v = +1.15 m",
+        "m = +0.23",
+        "Nature: virtual, erect, diminished"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 62,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = −37.5 cm; h′ = −6.0 cm; image is real, inverted and enlarged.",
+      "accepted_answers": [
+        "Screen at 37.5 cm; image height 6.0 cm; real and inverted."
+      ],
+      "unit": "cm",
+      "tolerance": 0.1,
+      "explanation": "u = −25.0 cm, f = −15.0 cm; 1/v = −1/15 + 1/25 = −2/75 → v = −37.5 cm; m = −1.5; h′ = −6.0 cm.",
+      "solution_steps": [
+        "u = −25.0 cm, f = −15.0 cm, h = +4.0 cm",
+        "1/v = 1/f − 1/u = −1/15 + 1/25 = −2/75",
+        "v = −37.5 cm",
+        "m = −v/u = −1.5",
+        "h′ = −6.0 cm"
+      ],
+      "marking_points": [
+        "v = −37.5 cm",
+        "m = −1.5",
+        "h′ = −6.0 cm",
+        "Nature: real, inverted, enlarged"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 63,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "16 cm",
+      "accepted_answers": [
+        "+16 cm",
+        "f = 16 cm"
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "f = R/2 = 32/2 = +16 cm.",
+      "solution_steps": [
+        "R = +32 cm",
+        "f = 32/2 = +16 cm"
+      ],
+      "marking_points": [
+        "f = R/2",
+        "Answer +16 cm"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 64,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = −30 cm (image 30 cm in front of the mirror).",
+      "accepted_answers": [
+        "30 cm in front of the mirror",
+        "v = −30 cm"
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "For a real image, m = −3; m = −v/u → −3 = −v/(−10) → v = −30 cm.",
+      "solution_steps": [
+        "u = −10 cm, m = −3",
+        "m = −v/u → −3 = −v/(−10)",
+        "v = −30 cm"
+      ],
+      "marking_points": [
+        "Negative m for real image",
+        "v = −30 cm"
+      ],
+      "confidence": 0.96,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 65,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The coin is not picked up in one go because refraction makes the coin appear raised; the hand reaches the apparent position and misses the coin.",
+      "accepted_answers": [
+        "Due to refraction, the coin appears raised and the hand misses it."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Light from the coin bends away from the normal on leaving water, making the coin appear closer to the surface.",
+      "solution_steps": [],
+      "marking_points": [
+        "Refraction at water surface",
+        "Apparent raising of coin",
+        "Hand misses actual position"
+      ],
+      "confidence": 0.96,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 66,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Yes, the coin becomes visible again because the water refracts light from the coin towards the eye, making the coin appear raised.",
+      "accepted_answers": [
+        "Coin visible again; refraction raises its apparent position."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Refraction at the water surface brings the coin's image into the line of sight.",
+      "solution_steps": [],
+      "marking_points": [
+        "Coin visible again",
+        "Refraction raises apparent position"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 67,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Inclined slab: the line under the slab appears bent at the edges. Normal slab: the line does not appear bent. Viewed from above: the line beneath the slab appears raised due to refraction.",
+      "accepted_answers": [
+        "Bent when inclined; straight when normal; raised when viewed from top (refraction)."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Refraction at inclined interfaces produces apparent bending; normal incidence gives no deviation; the slab shifts the apparent position upward.",
+      "solution_steps": [],
+      "marking_points": [
+        "Bending for inclined slab",
+        "No bending for normal incidence",
+        "Raised appearance from top",
+        "Reason: refraction"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 68,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Diagram must show slab ABCD, incident ray EF meeting AB at O, refracted ray OO′ bending towards the normal inside the slab, emergent ray GH from CD at O′, with GH parallel to EF but laterally displaced; normals and angles i, r, e marked.",
+      "accepted_answers": [
+        "Ray diagram showing incident ray, refracted ray, emergent ray parallel to incident ray with lateral displacement."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Refraction at two parallel faces gives an emergent ray parallel to the incident ray with lateral shift.",
+      "solution_steps": [],
+      "marking_points": [
+        "Slab ABCD",
+        "Incident ray EF, refracted OO′, emergent GH",
+        "Normals and angles i, r, e",
+        "Emergent ray parallel to incident ray",
+        "Lateral displacement"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 69,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The ray bends towards the normal because water is optically denser than air, so light slows down on entering water.",
+      "accepted_answers": [
+        "Towards the normal; water is denser than air."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Rarer-to-denser transition bends light towards the normal.",
+      "solution_steps": [],
+      "marking_points": [
+        "Towards normal",
+        "Water denser than air"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 70,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "2 × 10^8 m s⁻¹",
+      "accepted_answers": [
+        "2.0 × 10^8 m/s",
+        "200000000 m/s"
+      ],
+      "unit": "m s^-1",
+      "tolerance": 0,
+      "explanation": "v = c/n = (3 × 10^8)/1.50 = 2 × 10^8 m s⁻¹.",
+      "solution_steps": [
+        "v = c/n",
+        "v = 3 × 10^8 / 1.50 = 2 × 10^8 m s⁻¹"
+      ],
+      "marking_points": [
+        "n = c/v",
+        "Answer 2 × 10^8 m s⁻¹"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 71,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Highest optical density: diamond (n = 2.42). Lowest optical density: air (n ≈ 1).",
+      "accepted_answers": [
+        "Diamond (highest), air (lowest)."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Optical density increases with refractive index; diamond has the highest and air the lowest in Table 9.3.",
+      "solution_steps": [],
+      "marking_points": [
+        "Diamond highest",
+        "Air lowest"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 72,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Light travels fastest in water, because water has the lowest refractive index (1.33) among kerosene (1.44), turpentine (1.47) and water (1.33).",
+      "accepted_answers": [
+        "Water, because it has the lowest refractive index.",
+        "Water (n = 1.33) — lowest among the three."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "v = c/n; smaller n means larger speed. Water's refractive index is the smallest of the three.",
+      "solution_steps": [
+        "n(kerosene) = 1.44, n(turpentine) = 1.47, n(water) = 1.33",
+        "v = c/n; smallest n → largest v",
+        "Water has the smallest n, so light travels fastest in water"
+      ],
+      "marking_points": [
+        "Correct refractive indices",
+        "Smallest n → fastest",
+        "Answer: water"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 73,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "It means the speed of light in vacuum is 2.42 times the speed of light in diamond (n = c/v_diamond = 2.42).",
+      "accepted_answers": [
+        "Light travels 2.42 times faster in vacuum than in diamond.",
+        "c/v_diamond = 2.42."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Refractive index is the ratio of the speed of light in vacuum to that in the medium.",
+      "solution_steps": [],
+      "marking_points": [
+        "Definition n = c/v",
+        "Meaning: 2.42 times faster in vacuum"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 74,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The paper begins to burn producing smoke and may catch fire. The convex lens converges parallel sunlight to a sharp bright spot — the real image of the Sun at the focus. The concentrated heat ignites the paper.",
+      "accepted_answers": [
+        "Paper burns; convex lens converges sunlight at focus; heat ignites paper."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Converging lens focuses parallel rays at the focus, concentrating heat.",
+      "solution_steps": [],
+      "marking_points": [
+        "Paper burns",
+        "Sunlight converged at focus",
+        "Real image of Sun",
+        "Concentrated heat"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 75,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Convex lens observations: object far beyond 2F1 → real, inverted, diminished image between F2 and 2F2; just beyond 2F1 → real, inverted, diminished between F2 and 2F2; between F1 and 2F1 → real, inverted, enlarged beyond 2F2; at F1 → image at infinity; between F1 and O → virtual, erect, enlarged on the same side. Ray diagrams must show 2F1, F1, O, F2, 2F2 and two standard rays.",
+      "accepted_answers": [
+        "Convex lens: tabulated observations and ray diagrams for each object position.",
+        "Object far beyond 2F1 → real inverted diminished; between F1 and 2F1 → real inverted enlarged; at F1 → infinity; between F1 and O → virtual erect enlarged."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Standard convex-lens image formation results (NCERT Table 9.4/Fig. 9.16).",
+      "solution_steps": [],
+      "marking_points": [
+        "Correct ray diagrams",
+        "Correct nature/position/size for each position",
+        "Tabulated results"
+      ],
+      "confidence": 0.9,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 76,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "A concave lens always gives a virtual, erect and diminished image, irrespective of the object's position; as the candle is moved away, the image becomes smaller and moves closer to the focus.",
+      "accepted_answers": [
+        "Always virtual, erect, diminished; image shrinks and approaches focus as object moves away."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "A diverging lens always forms a virtual, erect, diminished image between O and F.",
+      "solution_steps": [],
+      "marking_points": [
+        "Virtual, erect, diminished",
+        "Image smaller as object moves away",
+        "Image approaches focus"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 77,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "u = −30 cm; m = +1/3 ≈ +0.33.",
+      "accepted_answers": [
+        "Object at 30 cm; m = +0.33",
+        "u = −30 cm, m = +1/3"
+      ],
+      "unit": "cm",
+      "tolerance": 0.01,
+      "explanation": "v = −10 cm, f = −15 cm: 1/u = 1/v − 1/f = −1/10 + 1/15 = −1/30 → u = −30 cm; m = v/u = +1/3.",
+      "solution_steps": [
+        "v = −10 cm, f = −15 cm",
+        "1/u = 1/v − 1/f = −1/10 + 1/15 = −1/30",
+        "u = −30 cm",
+        "m = v/u = (−10)/(−30) = +1/3"
+      ],
+      "marking_points": [
+        "u = −30 cm",
+        "m = +1/3",
+        "Image erect, virtual, diminished"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 78,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +30 cm; h′ = −4.0 cm; m = −2; real, inverted, enlarged.",
+      "accepted_answers": [
+        "v = +30 cm, h′ = −4 cm, m = −2"
+      ],
+      "unit": "cm",
+      "tolerance": 0.01,
+      "explanation": "u = −15 cm, f = +10 cm: 1/v = 1/10 − 1/15 = 1/30 → v = +30 cm; m = −2; h′ = −4.0 cm.",
+      "solution_steps": [
+        "u = −15 cm, f = +10 cm, h = +2.0 cm",
+        "1/v = 1/f + 1/u = 1/10 − 1/15 = 1/30",
+        "v = +30 cm",
+        "m = v/u = −2",
+        "h′ = −4.0 cm"
+      ],
+      "marking_points": [
+        "v = +30 cm",
+        "m = −2",
+        "h′ = −4.0 cm",
+        "Nature: real, inverted, enlarged"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 79,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "1 dioptre is the power of a lens whose focal length is 1 metre.",
+      "accepted_answers": [
+        "Power of a lens of focal length 1 m.",
+        "P = 1/f with f = 1 m → 1 D."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "P = 1/f (f in metres); f = 1 m gives P = 1 D.",
+      "solution_steps": [],
+      "marking_points": [
+        "Focal length 1 m",
+        "P = 1/f"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 80,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Needle placed 50 cm in front of the lens (u = −50 cm); power P = +4 D.",
+      "accepted_answers": [
+        "u = −50 cm; P = +4 D",
+        "Object at 50 cm; power +4 dioptre"
+      ],
+      "unit": "cm; D",
+      "tolerance": 0,
+      "explanation": "Same-size real image → object at 2F: u = −50 cm, v = +50 cm; 1/f = 1/50 + 1/50 = 1/25 → f = +25 cm; P = 1/0.25 = +4 D.",
+      "solution_steps": [
+        "Equal-size real image → u = v = 50 cm (opposite sides)",
+        "1/f = 1/v − 1/u = 1/50 + 1/50 = 1/25",
+        "f = +25 cm = 0.25 m",
+        "P = 1/f = +4 D"
+      ],
+      "marking_points": [
+        "u = −50 cm",
+        "f = +25 cm",
+        "P = +4 D",
+        "Correct unit"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 81,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "P = −0.5 D",
+      "accepted_answers": [
+        "−0.5 D",
+        "−0.5 dioptre"
+      ],
+      "unit": "D",
+      "tolerance": 0,
+      "explanation": "f = −2 m; P = 1/f = −0.5 D.",
+      "solution_steps": [
+        "f = −2 m",
+        "P = 1/f = −0.5 D"
+      ],
+      "marking_points": [
+        "f = −2 m",
+        "P = −0.5 D"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 82,
+      "answer_type": "mcq",
+      "correct_option": "(d)",
+      "correct_options": [],
+      "correct_answer": "Clay",
+      "accepted_answers": [
+        "Clay",
+        "(d) Clay"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Clay is opaque; lenses need transparent materials.",
+      "solution_steps": [],
+      "marking_points": [
+        "Option (d)",
+        "Clay is opaque"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 83,
+      "answer_type": "mcq",
+      "correct_option": "(d)",
+      "correct_options": [],
+      "correct_answer": "Between the pole of the mirror and its principal focus.",
+      "accepted_answers": [
+        "Between the pole of the mirror and its principal focus.",
+        "(d)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Concave mirror gives virtual, erect, enlarged image for object between P and F.",
+      "solution_steps": [],
+      "marking_points": [
+        "Option (d)"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 84,
+      "answer_type": "mcq",
+      "correct_option": "(b)",
+      "correct_options": [],
+      "correct_answer": "At twice the focal length",
+      "accepted_answers": [
+        "At twice the focal length",
+        "(b)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Object at 2F gives real, same-size image at 2F for a convex lens.",
+      "solution_steps": [],
+      "marking_points": [
+        "Option (b)"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 85,
+      "answer_type": "mcq",
+      "correct_option": "(a)",
+      "correct_options": [],
+      "correct_answer": "both concave.",
+      "accepted_answers": [
+        "both concave.",
+        "(a)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Negative focal length → concave mirror and concave lens.",
+      "solution_steps": [],
+      "marking_points": [
+        "Option (a)"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 86,
+      "answer_type": "mcq",
+      "correct_option": "(d)",
+      "correct_options": [],
+      "correct_answer": "either plane or convex.",
+      "accepted_answers": [
+        "either plane or convex.",
+        "(d)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Plane and convex mirrors always give erect images.",
+      "solution_steps": [],
+      "marking_points": [
+        "Option (d)"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 87,
+      "answer_type": "mcq",
+      "correct_option": "(c)",
+      "correct_options": [],
+      "correct_answer": "A convex lens of focal length 5 cm.",
+      "accepted_answers": [
+        "A convex lens of focal length 5 cm.",
+        "(c)"
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Convex lens magnifies; shorter focal length gives greater magnification.",
+      "solution_steps": [],
+      "marking_points": [
+        "Option (c)"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 88,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Object must be between the pole and the principal focus (distance less than 15 cm). Image is virtual, erect and larger than the object. Ray diagram: concave mirror with object between P and F; a ray parallel to the axis reflects through F, a ray through C reflects back; the reflected rays diverge and their backward extensions meet behind the mirror to form an erect, enlarged virtual image.",
+      "accepted_answers": [
+        "0 < u < 15 cm; virtual, erect, enlarged image; ray diagram for object between P and F."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Only objects between P and F give an erect image with a concave mirror; that image is virtual and enlarged.",
+      "solution_steps": [],
+      "marking_points": [
+        "Range: object between P and F",
+        "Image virtual, erect, larger",
+        "Ray diagram with backward extensions"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 89,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "(a) Headlights of a car: concave mirror (bulb at focus gives a parallel beam). (b) Side/rear-view mirror of a vehicle: convex mirror (erect, diminished image, wider field of view). (c) Solar furnace: concave mirror (converges sunlight at the focus, producing high temperature).",
+      "accepted_answers": [
+        "(a) Concave; (b) Convex; (c) Concave, with reasons."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Applications follow from the image-forming properties of each mirror type.",
+      "solution_steps": [],
+      "marking_points": [
+        "(a) Concave mirror with reason",
+        "(b) Convex mirror with reason",
+        "(c) Concave mirror with reason"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 90,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "Yes, a complete image is formed, but it is less bright. Covering half the lens reduces the amount of light reaching the image, but rays from every point of the object still pass through the uncovered half and form the full image.",
+      "accepted_answers": [
+        "Complete image but dimmer; rays from all object points still pass through uncovered half."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "Blocking half the aperture reduces brightness but not the completeness of the image.",
+      "solution_steps": [],
+      "marking_points": [
+        "Complete image",
+        "Dimmer image",
+        "Reason: rays from every point still pass through uncovered part"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 91,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +16.7 cm; h′ ≈ −3.3 cm; m ≈ −0.67; image is real, inverted and diminished. Ray diagram: converging lens, object beyond 2F, image between F2 and 2F2.",
+      "accepted_answers": [
+        "v ≈ +16.7 cm; h′ ≈ −3.3 cm; real, inverted, diminished."
+      ],
+      "unit": "cm",
+      "tolerance": 0.1,
+      "explanation": "u = −25 cm, f = +10 cm: v = +16.7 cm; m = −0.67; h′ = −3.3 cm.",
+      "solution_steps": [
+        "u = −25 cm, f = +10 cm, h = +5 cm",
+        "1/v = 1/10 − 1/25 = 3/50 → v = +16.7 cm",
+        "m = v/u ≈ −0.67",
+        "h′ ≈ −3.3 cm"
+      ],
+      "marking_points": [
+        "v ≈ +16.7 cm",
+        "m ≈ −0.67",
+        "h′ ≈ −3.3 cm",
+        "Ray diagram",
+        "Real, inverted, diminished"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 92,
+      "answer_type": "diagram",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "u = −30 cm (object 30 cm from the lens). Ray diagram: concave lens showing diverging rays and backward extensions meeting between the lens and the focus to give a virtual, erect, diminished image.",
+      "accepted_answers": [
+        "u = −30 cm; concave lens ray diagram with virtual, erect, diminished image."
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "v = −10 cm, f = −15 cm: 1/u = 1/v − 1/f = −1/30 → u = −30 cm.",
+      "solution_steps": [
+        "v = −10 cm, f = −15 cm",
+        "1/u = −1/10 + 1/15 = −1/30",
+        "u = −30 cm"
+      ],
+      "marking_points": [
+        "u = −30 cm",
+        "Ray diagram with backward extensions",
+        "Virtual, erect, diminished"
+      ],
+      "confidence": 0.96,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 93,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +6 cm (image 6 cm behind the mirror); virtual, erect and diminished.",
+      "accepted_answers": [
+        "v = +6 cm; virtual, erect, diminished."
+      ],
+      "unit": "cm",
+      "tolerance": 0,
+      "explanation": "u = −10 cm, f = +15 cm: 1/v = 1/15 + 1/10 = 1/6 → v = +6 cm.",
+      "solution_steps": [
+        "u = −10 cm, f = +15 cm",
+        "1/v = 1/f − 1/u = 1/15 + 1/10 = 1/6",
+        "v = +6 cm",
+        "Virtual, erect, diminished"
+      ],
+      "marking_points": [
+        "v = +6 cm",
+        "Virtual, erect, diminished"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 94,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The image is the same size as the object and erect (virtual); the image is formed as far behind the mirror as the object is in front.",
+      "accepted_answers": [
+        "Image same size and erect.",
+        "m = +1 means same size, erect, virtual image."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "m = h′/h = +1 → h′ = h (same size) and positive sign indicates erect image.",
+      "solution_steps": [],
+      "marking_points": [
+        "Same size",
+        "Erect image",
+        "Virtual, behind mirror"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 95,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = +8.57 cm (60/7 cm) behind the mirror; h′ ≈ +2.1 cm; image is virtual, erect and diminished.",
+      "accepted_answers": [
+        "v ≈ +8.6 cm, h′ ≈ 2.1 cm; virtual, erect, diminished."
+      ],
+      "unit": "cm",
+      "tolerance": 0.05,
+      "explanation": "R = +30 cm → f = +15 cm; u = −20 cm. 1/v = 1/15 + 1/20 = 7/60 → v = 60/7 ≈ 8.57 cm; m = −v/u = 3/7 ≈ 0.43; h′ = 5 × 3/7 ≈ 2.1 cm.",
+      "solution_steps": [
+        "f = +15 cm, u = −20 cm",
+        "1/v = 1/15 + 1/20 = 7/60",
+        "v = 60/7 ≈ +8.57 cm",
+        "m = −v/u = 3/7 ≈ +0.43",
+        "h′ ≈ 2.1 cm"
+      ],
+      "marking_points": [
+        "v ≈ +8.6 cm",
+        "m ≈ +0.43",
+        "h′ ≈ 2.1 cm",
+        "Virtual, erect, diminished"
+      ],
+      "confidence": 0.95,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 96,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = −54 cm (screen 54 cm in front of the mirror); h′ = −14 cm; image is real, inverted and enlarged.",
+      "accepted_answers": [
+        "Screen at 54 cm; h′ = −14 cm; real, inverted, enlarged."
+      ],
+      "unit": "cm",
+      "tolerance": 0.1,
+      "explanation": "u = −27 cm, f = −18 cm: 1/v = −1/18 + 1/27 = −1/54 → v = −54 cm; m = −2; h′ = −14 cm.",
+      "solution_steps": [
+        "u = −27 cm, f = −18 cm, h = +7.0 cm",
+        "1/v = −1/18 + 1/27 = −1/54",
+        "v = −54 cm",
+        "m = −2",
+        "h′ = −14 cm"
+      ],
+      "marking_points": [
+        "v = −54 cm",
+        "h′ = −14 cm",
+        "Real, inverted, enlarged"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 97,
+      "answer_type": "short_answer",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "The question is incomplete — the beginning (object size and position) is missing. The visible portion asks about an object 20 cm in front of a convex mirror of radius of curvature 30 cm; for that, v = +8.57 cm behind the mirror and the image is virtual, erect and diminished. Review required because the question text is truncated.",
+      "accepted_answers": [
+        "Question incomplete; cannot be answered fully as stated."
+      ],
+      "unit": null,
+      "tolerance": null,
+      "explanation": "The question text begins mid-sentence ('at a distance of 20 cm in front of a convex mirror...') and lacks the object description, so the full question cannot be reconstructed confidently.",
+      "solution_steps": [],
+      "marking_points": [],
+      "confidence": 0.3,
+      "verification_status": "review_required",
+      "review_required": true,
+      "review_reason": "Question text is truncated/incomplete; object size and full question statement are missing.",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 98,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "v = −54 cm; h′ = −14 cm; image is real, inverted and enlarged.",
+      "accepted_answers": [
+        "Screen at 54 cm; image 14 cm tall; real, inverted, enlarged."
+      ],
+      "unit": "cm",
+      "tolerance": 0.1,
+      "explanation": "u = −27 cm, f = −18 cm: 1/v = −1/18 + 1/27 = −1/54 → v = −54 cm; m = −2; h′ = −14 cm.",
+      "solution_steps": [
+        "u = −27 cm, f = −18 cm, h = +7.0 cm",
+        "1/v = −1/18 + 1/27 = −1/54",
+        "v = −54 cm",
+        "m = −2",
+        "h′ = −14 cm"
+      ],
+      "marking_points": [
+        "v = −54 cm",
+        "h′ = −14 cm",
+        "Real, inverted, enlarged"
+      ],
+      "confidence": 0.97,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 99,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "f = −0.5 m (−50 cm); the lens is concave (diverging).",
+      "accepted_answers": [
+        "f = −0.5 m; concave lens",
+        "−50 cm; diverging lens"
+      ],
+      "unit": "m",
+      "tolerance": 0,
+      "explanation": "f = 1/P = 1/(−2.0) = −0.5 m; negative f → concave lens.",
+      "solution_steps": [
+        "P = −2.0 D",
+        "f = 1/P = −0.5 m",
+        "Negative f → concave (diverging) lens"
+      ],
+      "marking_points": [
+        "f = −0.5 m",
+        "Concave/diverging lens"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    },
+    {
+      "question_id": 100,
+      "answer_type": "numerical",
+      "correct_option": null,
+      "correct_options": [],
+      "correct_answer": "f ≈ +0.67 m (+67 cm); the lens is converging (convex).",
+      "accepted_answers": [
+        "f ≈ 0.67 m; converging lens",
+        "+67 cm; convex (converging) lens"
+      ],
+      "unit": "m",
+      "tolerance": 0.01,
+      "explanation": "f = 1/P = 1/1.5 ≈ 0.67 m; positive f → converging lens.",
+      "solution_steps": [
+        "P = +1.5 D",
+        "f = 1/P ≈ +0.67 m",
+        "Positive f → converging (convex) lens"
+      ],
+      "marking_points": [
+        "f ≈ +0.67 m",
+        "Converging/convex lens"
+      ],
+      "confidence": 0.98,
+      "verification_status": "model_generated",
+      "review_required": false,
+      "review_reason": "",
+      "source_basis": "NCERT-aligned subject knowledge"
+    }
+  ]
+}

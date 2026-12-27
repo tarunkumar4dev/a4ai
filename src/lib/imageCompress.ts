@@ -2,8 +2,8 @@
 // Phone photos are 3–8 MB; a class of 40 × 8 pages would be gigabytes on school Wi-Fi.
 // Downscale to ~1600 px on the long side + JPEG ≈ 200–400 KB, still sharp enough for handwriting.
 
-const MAX_SIDE = 1600;
-const QUALITY = 0.72;
+export const MAX_SIDE = 1600;
+export const QUALITY = 0.72;
 
 async function decode(file: Blob): Promise<ImageBitmap | HTMLImageElement> {
   try {

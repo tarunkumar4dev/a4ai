@@ -3,7 +3,7 @@ import fixture from "./fixtures/markedCopy2Page.json";
 import type { GradedQuestion } from "../AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Rect, answerRegions, chipText, findSpot, inkGridFromLuma, inkIn, inkRowRuns, answerInkExtent,
-  layoutOnPage, questionComment, reviewFlags, subpartLine, summaryRows, tickOf, wrapText,
+  layoutOnPage, layoutSteps, stepsFor, marksText, questionComment, subpartLine, summaryRows, tickOf, wrapText,
 } from "../markedCopyLayout";
 
 // 10 px per character: deterministic stand-in for canvas measureText
@@ -28,7 +28,7 @@ const OPTS = {
 };
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const boxes = (placed: ReturnType<typeof layoutOnPage>["placed"]) =>
-  placed.flatMap(p => (p.block ? [p.chip, p.block] : [p.chip]));
+  placed.flatMap(p => [p.chip, ...(p.block ? [p.block] : [])]);
 
 describe("text helpers", () => {
   it("wraps without dropping a single word", () => {
@@ -48,7 +48,7 @@ describe("text helpers", () => {
   });
 
   it("chip text and tick like a teacher writes them", () => {
-    expect(qs.map(chipText)).toEqual(["2/2", "1/3", "2/4", "3/5", "1/3", "3.5/6", "N.A."]);
+    expect(qs.map(q => chipText(q))).toEqual(["2/2", "1/3", "2/4", "3/5", "1/3", "3.5/6", "N.A."]);
     expect(qs.map(tickOf)).toEqual(["full", "partial", "partial", "partial", "partial", "partial", "none"]);
   });
 });
@@ -96,6 +96,26 @@ describe("marks on the page (2-page fixture copy)", () => {
     expect(notes).toHaveLength(0);
   });
 
+  it("the remark is written ON the answer, under its last line, from the answer's left edge — not in a side column", () => {
+    const q2 = onPage(0).find(q => q.q_no === "2")!;
+    const end = q2.prefY + 400;
+    const g = grid((x, y) => x >= 90 && x < 700 && y >= q2.prefY && y < end);
+    const p = layoutOnPage(onPage(0), { ...OPTS, grid: g }).placed.find(x => x.q_no === "2")!;
+    expect(p.block).not.toBeNull();
+    expect(p.block!.y).toBeGreaterThanOrEqual(end);
+    expect(p.block!.y).toBeLessThanOrEqual(end + 40);
+    expect(p.block!.x).toBeLessThanOrEqual(100);               // starts where the answer starts, not at the right
+    expect(p.block!.ink).toBe(0);
+  });
+
+  it("an answer that runs to the page bottom: the remark goes to the notes, never beside the writing", () => {
+    const q2 = onPage(0).find(q => q.q_no === "2")!;
+    const g = grid((x, y) => x >= 90 && x < 700 && y >= q2.prefY);
+    const { placed, notes } = layoutOnPage(onPage(0), { ...OPTS, grid: g });
+    expect(placed.find(x => x.q_no === "2")!.block).toBeNull();
+    expect(notes.map(n => n.q_no)).toContain("2");
+  });
+
   it("the red pen avoids the student's writing", () => {
     const g = grid((x) => x < 800);
     const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: g });
@@ -123,6 +143,73 @@ describe("marks on the page (2-page fixture copy)", () => {
     expect(placed.find(p => p.q_no === "12")!.text).toBe("N.A.");   // nothing to say: no marker
   });
 
+  it("like a teacher: marks in the margin right beside the question number, on its line", () => {
+    // writing from x=160 (a ruled margin on the left), every line of the page
+    const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x >= 160 && x < 1150) });
+    for (const p of placed) {
+      const q = onPage(1).find(x => x.q_no === p.q_no)!;
+      expect(p.chip.ink).toBe(0);
+      expect(p.chip.x + p.chip.w).toBeLessThanOrEqual(160);             // in the margin, not the far right
+      expect(Math.abs(p.chip.y - q.prefY)).toBeLessThanOrEqual(2 * 50);  // on the question's own line
+    }
+  });
+
+  it("no margin: marks just above the 'Ans N)' label, at its left — not in the blank space at the far right", () => {
+    // each answer is written in a block from its start to 40 px before the next one: the gap above a label is blank
+    const qsP = onPage(0);
+    const inked = (x: number, y: number) => x < 1000 && qsP.some((q, i) => {
+      const end = i + 1 < qsP.length ? qsP[i + 1].prefY - 60 : H;
+      return y >= q.prefY && y < end;
+    });
+    const { placed } = layoutOnPage(qsP, { ...OPTS, grid: grid(inked) });
+    for (const p of placed) {
+      const q = qsP.find(x => x.q_no === p.q_no)!;
+      expect(p.chip.x).toBeLessThan(W * 0.3);
+      expect(p.chip.y).toBeLessThan(q.prefY);
+      expect(q.prefY - p.chip.y).toBeLessThanOrEqual(90);
+    }
+  });
+
+  it("hides a held grade and releases only its score after approval", () => {
+    const pending = { ...qs[0], review_required: true };
+    expect(chipText(pending)).toBe("Pending");
+    expect(summaryRows([pending])[0].marks).toBe("—");
+    expect(marksText(pending)).toContain("Pending");
+    const released = { ...pending, review_released: true };
+    expect(chipText(released)).toBe("2/2");
+    expect(summaryRows([released])[0].marks).toBe("2");
+    expect(stepsFor([released], 2)).toEqual([]);
+  });
+
+  it("uses no generic stroke or tick for a question", () => {
+    const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x < 800) });
+    expect(placed.every(p => p.tick === "none" && !("stroke" in p))).toBe(true);
+  });
+
+  it("keeps a verified error on the continuation page and preserves its note on blank or crowded scans", () => {
+    const point = { id:"r", text:"step", expected:"5", verdict:"none" as const, evidence:"2+3=6", reason:"Sum is 5.",
+      max_marks:1, marks_awarded:0, verified:true, region:{page_index:1, bbox:[50,200,300,240] as [number,number,number,number]} };
+    const q = {...qs[0], marks_awarded:0, page_index:0, points:[point], feedback:point.reason};
+    const steps = stepsFor([q], 2);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({page:1, tick:"zero"});
+    expect(stepsFor([{...q, teacher_marks:1}], 2)).toEqual([]);
+    expect(stepsFor([{...q, review_required:true}], 2)).toEqual([]);
+    expect(stepsFor([q], 1)).toEqual([]);
+    const start = layoutOnPage([{...q, prefY:200}], {...OPTS, grid:grid(), steps});
+    expect(start.notes).toEqual([]);
+    expect(start.placed[0].block).toBeNull();
+    const blank = layoutSteps(steps, grid(), W, H, 35, 3);
+    expect(blank.marks).toEqual([]);
+    expect(blank.notes[0].marker).toBe("③");
+    const crowded = layoutSteps([...steps, ...steps], grid(() => true), W, H, 35, 3);
+    expect(crowded.marks).toHaveLength(1);
+    const conflict = layoutSteps([...steps, { ...steps[0], tick: "full", comment: "" }], grid(() => true), W, H, 35, 3);
+    expect(conflict.marks).toEqual([]);
+    expect(conflict.notes).toHaveLength(1);
+    expect(crowded.notes.map(n => n.marker)).toEqual(["③","④"]);
+  });
+
   it("taken boxes (the total on page 1) are never written over", () => {
     const total = { x: W - 400, y: 0, w: 380, h: 200 };
     const { placed } = layoutOnPage(onPage(0), { ...OPTS, grid: grid(), taken: [total] });
@@ -141,9 +228,10 @@ describe("answer regions (advanced report crops)", () => {
         expect(got[i].bottom).toBeCloseTo(b, 6);
       });
     };
-    near(r[0], [[0, 0.065, 0.295]]);                        // Q1: 80 → stops just above Q2 at 300
-    near(r[1], [[0, 0.285, 1], [1, 0, 0.115]]);             // Q2 → stops just above Q8 on p.2
-    near(r[6], [[1, 0.915, 1]]);                            // last answer: to the page end
+    // tops start ~2 ruled lines above y_start (the AI's estimate often lands a line or two low)
+    near(r[0], [[0, 0.045, 0.295]]);                        // Q1: 80 → stops just above Q2 at 300
+    near(r[1], [[0, 0.265, 1], [1, 0, 0.115]]);             // Q2 → stops just above Q8 on p.2
+    near(r[6], [[1, 0.895, 1]]);                            // last answer: to the page end
   });
 
   it("inkRowRuns groups written rows; stray dots don't count", () => {
@@ -184,7 +272,7 @@ describe("answer regions (advanced report crops)", () => {
 });
 
 describe("summary page", () => {
-  it("one row per question with marks, max, full comment and review flags", () => {
+  it("one row per question with marks, max and full comment", () => {
     const rows = summaryRows(qs);
     expect(rows.map(r => [r.q_no, r.marks, r.max])).toEqual([
       ["1", "2", "2"], ["2", "1", "3"], ["8", "2", "4"], ["9", "3", "5"], ["10", "1", "3"], ["11", "3.5", "6"], ["12", "—", "2"],
@@ -192,7 +280,46 @@ describe("summary page", () => {
     expect(rows[0].comment).toBe("Correct");
     expect(rows[6].comment).toBe("Not attempted");
     expect(rows[5].sub).toBe("(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6");
-    expect(rows[3].review).toEqual(["Hard to read", "Low confidence"]);
-    expect(reviewFlags(["bad_scan"], rows)).toEqual(["Bad scan", "Q9: Hard to read, Low confidence", "Q11: Low confidence"]);
+  });
+
+  it("carries no review flag or confidence, even for answers the check flagged", () => {
+    // Q9 is flagged (hard to read + needs_review) and Q11 has a sub-part to review in the fixture: the student's
+    // copy says nothing about it. The teacher sees those flags in the checker view, not on this PDF.
+    expect(qs.some(q => q.needs_review || q.legibility_issue)).toBe(true);
+    const rows = summaryRows(qs);
+    expect(rows.every(r => !("review" in r))).toBe(true);
+    const printed = rows.flatMap(r => [r.marks, r.max, r.sub ?? "", r.comment]).join(" ");
+    expect(printed).not.toMatch(/review|confiden|unsure|hard to read/i);
+  });
+});
+
+describe("what the parent reads", () => {
+  const base = qs[1];
+  const q = (o: Partial<GradedQuestion>) => ({ ...base, teacher_note: undefined, ...o }) as GradedQuestion;
+  const pt = (reason: string, got = 0) => ({ id: "p", text: "", expected: "", max_marks: 1, marks_awarded: got,
+    verdict: "none", evidence: "", reason, borderline: false });
+
+  it("drops a stored reason that names the AI or hedges, and keeps the others", () => {
+    const c = questionComment(q({ has_subparts: false, marks_awarded: 0, max_marks: 3, points: [
+      pt("Units missing in the final answer."), pt("The AI could not verify this step."), pt("The student seems to have misread it."),
+      pt("Formula is correct.", 1),
+    ] as never }));
+    expect(c).toBe("Units missing in the final answer.");
+  });
+
+  it("falls back to feedback only when the feedback itself is clean", () => {
+    const none = { has_subparts: false, marks_awarded: 0, max_marks: 3, points: [] as never };
+    expect(questionComment(q({ ...none, feedback: "Derivation incomplete." }))).toBe("Derivation incomplete.");
+    expect(questionComment(q({ ...none, feedback: "This is likely an AI misread." }))).toBeNull();
+  });
+
+  it("prints the teacher's own note as written", () => {
+    expect(questionComment(q({ teacher_note: "Seen in class; AI was strict here." }))).toBe("Seen in class; AI was strict here.");
+  });
+
+  it("a wrong assignment answer says Revise, never Review", () => {
+    const wrong = q({ marks_awarded: 0, max_marks: 2, not_attempted: false, teacher_marks: undefined });
+    expect(marksText(wrong, true)).toBe(`Q${wrong.q_no} ✗ Revise`);
+    expect(summaryRows([wrong], true)[0].marks).toBe("Revise");
   });
 });

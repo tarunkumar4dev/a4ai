@@ -195,7 +195,7 @@ export function CheckingLinkModal({ open, onOpenChange, test, links, onLinked }:
               </p>
             )}
             {coverage && coverage.withKey > 0 && coverage.withKey < coverage.total && (
-              <p className="text-xs text-muted-foreground">{coverage.total - coverage.withKey} questions have no answer — the AI will make their marking scheme.</p>
+              <p className="text-xs text-muted-foreground">{coverage.total - coverage.withKey} questions have no answer — their marking scheme will be prepared for you.</p>
             )}
             <div className="space-y-1">
               <Label htmlFor="cl-batch">Class / section</Label>

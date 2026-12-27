@@ -64,20 +64,22 @@ describe("delete guards", () => {
     expect(batchDeleteBlock({ ...eco.batches[0], students: 0 }, 4)).toMatch(/Attendance exists/);
     expect(batchDeleteBlock({ ...eco.batches[0], students: 0 }, 0)).toBeNull();
   });
-  it("subject: blocked by batches, old batches, attendance, timetable", () => {
-    expect(subjectDeleteBlock(eco, { sessions: 0, slots: 0, allBatches: 2 })).toMatch(/2 batches/);
+  it("subject: blocked by batches, attendance, timetable", () => {
+    expect(subjectDeleteBlock(eco, { sessions: 0, slots: 0 })).toMatch(/2 batches/);
     const empty = { ...eco, batches: [] };
-    expect(subjectDeleteBlock(empty, { sessions: 0, slots: 0, allBatches: 1 })).toMatch(/Old \(deleted\) batches/);
-    expect(subjectDeleteBlock(empty, { sessions: 3, slots: 0, allBatches: 0 })).toMatch(/Attendance exists/);
-    expect(subjectDeleteBlock(empty, { sessions: 0, slots: 1, allBatches: 0 })).toMatch(/timetable/);
-    expect(subjectDeleteBlock(empty, { sessions: 0, slots: 0, allBatches: 0 })).toBeNull();
+    expect(subjectDeleteBlock(empty, { sessions: 3, slots: 0 })).toMatch(/Attendance exists/);
+    expect(subjectDeleteBlock(empty, { sessions: 0, slots: 1 })).toMatch(/timetable/);
+    // deleted / lab batches are hidden from the tree: deleteSubject clears the empty ones instead of blocking here
+    expect(subjectDeleteBlock(empty, { sessions: 0, slots: 0 })).toBeNull();
   });
-  it("class: blocked by subjects, loose batches and students", () => {
+  it("class: blocked by subjects with batches, loose batches and students", () => {
     const c11 = t.classes[0];
-    expect(classDeleteBlock(c11, 0)).toMatch(/2 subjects/);
+    expect(classDeleteBlock(c11, 0)).toMatch(/2 subjects have batches/);
     expect(classDeleteBlock({ ...c11, subjects: [] }, 0)).toMatch(/without a subject/);
     expect(classDeleteBlock({ ...c11, subjects: [], looseBatches: [] }, 5)).toMatch(/5 students belong/);
     expect(classDeleteBlock(t.classes[1], 0)).toBeNull();
+    const emptySubjects = c11.subjects.map(s => ({ ...s, batches: [] }));
+    expect(classDeleteBlock({ ...c11, subjects: emptySubjects, looseBatches: [] }, 0)).toBeNull();
   });
 });
 

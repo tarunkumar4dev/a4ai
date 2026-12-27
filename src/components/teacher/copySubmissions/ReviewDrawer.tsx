@@ -8,8 +8,9 @@ import { toast } from "sonner";
 import { Download, FileText, PenLine } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { AiQuestionList, effectiveTotal } from "@/components/checker/AiGradeBreakdown";
+import { AiQuestionList, CopyReliabilitySummary, effectiveTotal } from "@/components/checker/AiGradeBreakdown";
 import { buildMarkedCopyPdf, downloadMarkedCopy } from "@/components/checker/markedCopyExport";
+import { announceDownload } from "@/components/checker/reportDownload";
 import type { CheckSession, CheckSheet } from "@/components/checker/copyCheckerApi";
 import { supabase } from "@/lib/supabaseClient";
 import { fmtIST } from "@/lib/uploadFlow";
@@ -23,7 +24,7 @@ import { BLACK_BTN } from "@/lib/uploadLink/styles";
 
 const EVENT_LABEL: Record<string, string> = {
   publish: "Published", auto_publish: "Auto-published", unpublish: "Unpublished",
-  teacher_override: "Marks changed", regrade: "Re-graded", ai_check: "AI check",
+  teacher_override: "Marks changed", regrade: "Re-graded", ai_check: "Checked",
 };
 
 export default function ReviewDrawer({ attempt, student, onClose, onChanged }: {
@@ -110,7 +111,7 @@ export default function ReviewDrawer({ attempt, student, onClose, onChanged }: {
   async function downloadRedPen() {
     if (!sheet || !session) return;
     setPenBusy(true);
-    try { await downloadMarkedCopy(session, sheet, { urls: {}, blind: false }); }
+    try { announceDownload(await downloadMarkedCopy(session, sheet, { urls: {}, blind: false })); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Download failed."); }
     setPenBusy(false);
   }
@@ -129,7 +130,7 @@ export default function ReviewDrawer({ attempt, student, onClose, onChanged }: {
                 {student?.name || "Student"}{student?.guest ? " (guest)" : ""} · Upload-{attempt.attempt_no}
                 <ToneChip badge={teacherBadge(attempt.status)} />
                 {attempt.is_late && <Chip tone="amber">Late</Chip>}
-                {markedByBackupModel(attempt.sheet) && attempt.sheet?.model_version && <Chip tone="red">AI: {attempt.sheet.model_version}</Chip>}
+                {markedByBackupModel(attempt.sheet) && <Chip tone="red">Please verify</Chip>}
               </SheetTitle>
               <SheetDescription>
                 {fmtIST(attempt.submitted_at)} · {attempt.files.length} file
@@ -142,7 +143,7 @@ export default function ReviewDrawer({ attempt, student, onClose, onChanged }: {
             )}
             {mustApprove && (
               <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-violet-300 bg-violet-50 p-3 dark:bg-violet-900/30" data-testid="approve-bar">
-                <p className="flex-1 text-sm">The AI flagged this copy. <b>The student doesn't see these marks</b> until you approve them or change one.</p>
+                <p className="flex-1 text-sm">This copy needs a quick review. <b>The student doesn't see these marks</b> until you approve them or change one.</p>
                 <Button size="sm" className={BLACK_BTN} onClick={approve} disabled={approving} data-testid="approve-publish">
                   {approving ? <Spinner /> : "Approve & publish"}
                 </Button>
@@ -182,9 +183,10 @@ export default function ReviewDrawer({ attempt, student, onClose, onChanged }: {
                   <h4 className="flex-1 text-sm font-semibold">Marks + comments</h4>
                   {r && <span className="text-lg font-extrabold">{effectiveTotal(r)}/{r.max_marks}</span>}
                 </div>
-                {!r ? <p className="text-sm text-muted-foreground">No AI result yet.</p> : (
+                {!r ? <p className="text-sm text-muted-foreground">No result yet.</p> : (
                   <>
                     {r.overall_remarks && <p className="rounded-lg bg-muted p-2 text-sm">{r.overall_remarks}</p>}
+                    <CopyReliabilitySummary r={r.reliability} />
                     <AiQuestionList questions={r.graded_questions || []}
                       onOverride={["checked", "approved"].includes(sheet?.status || "") ? onOverride : undefined} />
                     <div className="flex flex-wrap gap-2">

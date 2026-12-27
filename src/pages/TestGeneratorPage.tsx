@@ -1,16 +1,25 @@
 // src/pages/TestGeneratorPage.tsx
-import React, { useEffect, useRef, useState } from "react";
-import { BookOpen, ClipboardCheck, FileUp, Wand2, type LucideIcon } from "lucide-react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { BookOpen, ClipboardCheck, FileUp, Loader2, Wand2, type LucideIcon } from "lucide-react";
 import { ChevronLeft } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
-import TestGeneratorForm from "@/components/TestGeneratorForm";
-import TestBuilderPage from "./TestBuilderPage";
 import { useAuth } from "@/providers/AuthProvider";
 import { useGuestAccess } from "@/hooks/useGuestAccess";
 import LoginModal from "@/components/LoginModal";
-import CopyChecker from "@/components/checker/CopyChecker";
-import ImportContestFromPdf from "@/components/contest/ImportContestFromPdf";
 import "@/components/checker/checker.css";
+
+const TestGeneratorForm = lazy(() => import("@/components/TestGeneratorForm"));
+const TestBuilderPage = lazy(() => import("./TestBuilderPage"));
+const CopyChecker = lazy(() => import("@/components/checker/CopyChecker"));
+const ImportContestFromPdf = lazy(() => import("@/components/contest/ImportContestFromPdf"));
+const SavedTestEditor = lazy(() => import("@/components/SavedTestEditor"));
+
+const ToolTabFallback = () => (
+  <div className="flex flex-col items-center justify-center py-20 gap-3 text-gray-500">
+    <Loader2 className="w-7 h-7 animate-spin text-gray-700" />
+    <span className="text-xs font-semibold">Loading workspace...</span>
+  </div>
+);
 
 type Tab = "ai" | "builder" | "check" | "contest-pdf";
 const TABS: Tab[] = ["ai", "builder", "check", "contest-pdf"];
@@ -28,19 +37,29 @@ export default function TestGeneratorPage() {
 
   // ?tab=check opens "Check Answer Sheets"; &test=<id> starts a check for that saved test (Test History button)
   // ?tab=contest-pdf opens "Contest from PDF" (also linked from /contests)
+  // ?tab=ai&test=<id> opens that saved test in the paper editor (deep link, e.g. from the voice assistant)
   const [params, setParams] = useSearchParams();
   const [activeTab, setActiveTabState] = useState<Tab>(() => {
     const t = params.get("tab") as Tab | null;
     return t && TABS.includes(t) ? t : "ai";
   });
   const checkTestId = params.get("test");
+  const editTestId = activeTab === "ai" ? params.get("test") : null;
+  const checkSessionId = params.get("session");
   const setActiveTab = (t: Tab) => {
     setActiveTabState(t);
     const next = new URLSearchParams(params);
     if (t === "ai") next.delete("tab"); else next.set("tab", t);
     next.delete("test");
+    next.delete("session");
     setParams(next, { replace: true });
   };
+
+  // A link followed while this page is already open (the voice assistant) changes ?tab=; follow it.
+  const urlTab = params.get("tab");
+  useEffect(() => {
+    setActiveTabState(urlTab && TABS.includes(urlTab as Tab) ? (urlTab as Tab) : "ai");
+  }, [urlTab]);
 
   // phones: the 4th tab sits off-screen in the scrolling tab bar — keep the active one visible
   const tabBar = useRef<HTMLDivElement>(null);
@@ -95,9 +114,6 @@ export default function TestGeneratorPage() {
               <div className="min-w-0">
                 <h1 className="text-[13px] sm:text-base md:text-xl font-bold tracking-tight text-[#1B1B1B] truncate leading-tight">
                   a4ai
-                  <span className="text-[#1B1B1B]">
-                    Engine V1
-                  </span>
                 </h1>
                 <p className="text-[9px] sm:text-[10px] md:text-[11px] font-semibold text-gray-400 uppercase tracking-wider hidden sm:block">
                   Test Generator
@@ -144,46 +160,55 @@ export default function TestGeneratorPage() {
           ))}
         </div>
 
-        {activeTab === "ai" ? (
-          <>
-            {/* Guest Banner */}
-            {isGuest && (
-              <div className="mb-4 p-4 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between">
-                <div>
-                  <p className="font-bold text-indigo-900 text-sm">Demo mode</p>
-                  <p className="text-xs text-indigo-600 mt-0.5">
-                    {remainingTests > 0
-                      ? `${remainingTests} free test${remainingTests > 1 ? "s" : ""} remaining — no login needed!`
-                      : "Login to generate more tests"}
-                  </p>
-                </div>
-                {remainingTests === 0 && (
-                  <button
-                    onClick={() => setShowLoginModal(true)}
-                    className="px-4 py-2 bg-indigo-600 text-white text-xs font-bold rounded-xl hover:bg-indigo-700"
-                  >
-                    Login
-                  </button>
-                )}
-              </div>
-            )}
-
-            <TestGeneratorForm
-              canGenerate={!isGuest || canGenerate}
-              onBlocked={() => setShowLoginModal(true)}
-              onGenerated={() => { if (isGuest) incrementGuestCount(); }}
+        <Suspense fallback={<ToolTabFallback />}>
+          {activeTab === "ai" && editTestId ? (
+            <SavedTestEditor
+              testId={editTestId}
+              onNewTest={() => { const n = new URLSearchParams(params); n.delete("test"); setParams(n, { replace: true }); }}
             />
-          </>
-        ) : activeTab === "builder" ? (
-          <TestBuilderPage />
-        ) : activeTab === "contest-pdf" ? (
-          <ImportContestFromPdf />
-        ) : (
-          <CopyChecker
-            initialTestId={checkTestId}
-            onConsumeTestId={() => { const n = new URLSearchParams(params); n.delete("test"); setParams(n, { replace: true }); }}
-          />
-        )}
+          ) : activeTab === "ai" ? (
+            <>
+              {/* Guest Banner */}
+              {isGuest && (
+                <div className="mb-4 p-4 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between">
+                  <div>
+                    <p className="font-bold text-indigo-900 text-sm">Demo mode</p>
+                    <p className="text-xs text-indigo-600 mt-0.5">
+                      {remainingTests > 0
+                        ? `${remainingTests} free test${remainingTests > 1 ? "s" : ""} remaining — no login needed!`
+                        : "Login to generate more tests"}
+                    </p>
+                  </div>
+                  {remainingTests === 0 && (
+                    <button
+                      onClick={() => setShowLoginModal(true)}
+                      className="px-4 py-2 bg-indigo-600 text-white text-xs font-bold rounded-xl hover:bg-indigo-700"
+                    >
+                      Login
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <TestGeneratorForm
+                canGenerate={!isGuest || canGenerate}
+                onBlocked={() => setShowLoginModal(true)}
+                onGenerated={() => { if (isGuest) incrementGuestCount(); }}
+              />
+            </>
+          ) : activeTab === "builder" ? (
+            <TestBuilderPage />
+          ) : activeTab === "contest-pdf" ? (
+            <ImportContestFromPdf />
+          ) : (
+            <CopyChecker
+              initialTestId={checkTestId}
+              onConsumeTestId={() => { const n = new URLSearchParams(params); n.delete("test"); setParams(n, { replace: true }); }}
+              initialSessionId={checkSessionId}
+              onConsumeSessionId={() => { const n = new URLSearchParams(params); n.delete("session"); setParams(n, { replace: true }); }}
+            />
+          )}
+        </Suspense>
 
       </main>
 

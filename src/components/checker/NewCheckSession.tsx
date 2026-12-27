@@ -10,7 +10,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useMyScope } from "@/hooks/useMyScope";
 import { humanError } from "./checkerFetch";
 import {
-  compressedText, prepareUpload, requestRubric, uploadPage, MAX_PAGES, STRICTNESS_LABEL, REPORT_LEVEL_LABEL, DEFAULT_REPORT_LEVEL,
+  compressedText, prepareUploads, requestRubric, uploadPages, MAX_PAGES, STRICTNESS_LABEL, REPORT_LEVEL_LABEL, DEFAULT_REPORT_LEVEL,
   type PdfShrinkEvent, type PreparedUpload, type ReportLevel, type Strictness,
 } from "./copyCheckerApi";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
@@ -49,6 +49,10 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
   const [batchId, setBatchId] = useState("");
   const [strictness, setStrictness] = useState<Strictness>("medium");
   const [reportLevel, setReportLevel] = useState<ReportLevel>(DEFAULT_REPORT_LEVEL);
+  /** The paper's total marks as printed on it ("Maximum Marks: 35"). Optional; the scheme must add up to it. */
+  const [paperTotal, setPaperTotal] = useState("");
+  const totalNum = Number(paperTotal);
+  const totalValid = paperTotal.trim() === "" || (Number.isFinite(totalNum) && totalNum > 0 && totalNum <= 1000);
   const [busy, setBusy] = useState<string | null>(null);
   /** UI only: the test list folds to the chosen test (with "Change") so the next fields are in view. */
   const [pickingTest, setPickingTest] = useState(!initialTestId);
@@ -90,7 +94,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
     }
   }, [source, chosenTest, qpFiles, titleEdited]);
 
-  const canCreate = !!title.trim() && (source === "test" ? !!testId : qpFiles.length > 0) && !busy;
+  const canCreate = !!title.trim() && (source === "test" ? !!testId : qpFiles.length > 0) && !busy && totalValid;
 
   async function create() {
     if (!user || !canCreate) return;
@@ -106,9 +110,11 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
           else toast.success(compressedText(ev));
         };
         setBusy("Preparing files…");
-        for (const f of qpFiles) qpReady.push(await prepareUpload(f, { onPdf }));
-        if (keyFiles.length) setBusy("Preparing answer key…");
-        for (const f of keyFiles) keyReady.push(await prepareUpload(f, { onPdf }));
+        // Question paper and answer key are prepared together, a few files at a time; the first file (in the
+        // order picked) that can't be uploaded is the error shown.
+        const [qp, key] = await Promise.all([prepareUploads(qpFiles, { onPdf }), prepareUploads(keyFiles, { onPdf })]);
+        qpReady.push(...qp);
+        keyReady.push(...key);
       }
 
       setBusy("Creating…");
@@ -118,16 +124,23 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
         batch_id: batchId || null,
         subject: chosenTest?.subject || null, class_grade: chosenTest?.class_grade || null,
         strictness, report_level: reportLevel,
+        // read by the server when it builds the scheme: the paper's own total wins over AI-guessed marks
+        total_marks: source === "upload" && paperTotal.trim() && totalValid ? totalNum : null,
       }).select("id").single();
       if (error) throw error;
 
       if (source === "upload") {
-        setBusy("Uploading question paper…");
-        const qp: string[] = [];
-        for (const f of qpReady) qp.push(await uploadPage(user.id, s.id, "paper", f));
-        const key: string[] = [];
-        if (keyReady.length) setBusy("Uploading answer key…");
-        for (const f of keyReady) key.push(await uploadPage(user.id, s.id, "key", f));
+        setBusy(keyReady.length ? "Uploading question paper and answer key…" : "Uploading question paper…");
+        // One pool for both lists (a few uploads in flight at once); each list keeps the order it was picked in.
+        const results = await uploadPages(user.id, s.id, [
+          ...qpReady.map(file => ({ file, folder: "paper" })),
+          ...keyReady.map(file => ({ file, folder: "key" })),
+        ]);
+        const failed = results.find(r => !r.ok);
+        if (failed) throw failed.error;
+        const paths = results.map(r => r.path as string);
+        const qp = paths.slice(0, qpReady.length);
+        const key = paths.slice(qpReady.length);
         const { error: uErr } = await supabase.from("check_sessions").update({ qp_paths: qp, key_paths: key }).eq("id", s.id);
         if (uErr) throw uErr;
       }
@@ -156,6 +169,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
     : source === "test" && !testId ? "Pick a test from your list to continue."
     : source === "upload" && !qpFiles.length ? "Add a photo or PDF of the question paper to continue."
     : !title.trim() ? "Give this check a name to continue."
+    : !totalValid ? "Total marks must be a number between 1 and 1000."
     : null;
 
   return (
@@ -247,7 +261,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
             {keyFiles.length === 0 && qpFiles.length > 0 && (
               <p role="status" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-                No answer key: AI will write the answers itself. Check the marking scheme before adding copies.
+                <span><strong>Answer key recommended, especially for Maths and numericals.</strong> Without it the answers are worked out from the paper itself and a calculated answer can be wrong. Check the marking scheme before adding copies.</span>
               </p>
             )}
           </div>
@@ -266,6 +280,19 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
             <input value={title} onChange={e => { setTitle(e.target.value); setTitleEdited(true); }} placeholder="e.g. Unit Test 2 – Science"
               id="check-title" required aria-required="true" className="ck-input mt-1.5" />
           </div>
+          {source === "upload" && (
+            <div>
+              <label htmlFor="check-total" className="flex items-baseline justify-between text-[13px] font-semibold text-gray-800">
+                Total marks of the paper <span aria-hidden="true" className="text-[11px] font-medium text-gray-500">Recommended</span>
+              </label>
+              <input id="check-total" inputMode="decimal" value={paperTotal} onChange={e => setPaperTotal(e.target.value.replace(/[^0-9.]/g, ""))}
+                placeholder="e.g. 35" aria-describedby="check-total-help" aria-invalid={!totalValid}
+                className="ck-input mt-1.5 sm:max-w-[10rem]" />
+              <p id="check-total-help" className="mt-1.5 text-xs leading-5 text-gray-600">
+                As printed on the paper ("Maximum Marks"). If the paper doesn't show marks for each question, this total is split across them automatically — otherwise it has to be guessed.
+              </p>
+            </div>
+          )}
           {scope.batches.length > 0 && (
             <div>
               <label htmlFor="check-batch" className="text-[13px] font-semibold text-gray-800">Class</label>
