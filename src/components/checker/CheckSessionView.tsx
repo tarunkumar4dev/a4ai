@@ -23,7 +23,7 @@ import {
   approveCheckedCopy,
   adviceMissingNote, applyLeniency, leniencyPlan, LENIENCY_ENABLED, type LeniencyPlan,
   editQuestionMarks, TEACHER_EDIT_ENABLED,
-  requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPages, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
+  requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPages, upgradeCheckSession, freshAdvancedParts, setPaperTotal, acceptScheme,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
   countedTotal, keyConfirmStage, keyVersions, recheckForKey, uploadAnswerKey,
@@ -386,6 +386,33 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       setSession(s => s && { ...s, rubric_status: "failed", rubric_error: humanError(e) }); // banner only, no toast
     }
     setRubricBusy(false);
+  }
+
+  /** CHECKER_VERIFY: the scheme's marks did not add up and the build was blocked. The teacher accepts the
+   *  mismatch and checks against the scheme as read — marks are not padded, and every copy is held for review
+   *  until the teacher approves it. Copies that failed only because the scheme was not ready are re-queued. */
+  async function acceptSchemeAnyway() {
+    const blocked = session?.rubric?.verify_blocked;
+    if (!blocked) return;
+    if (!(await ask({
+      title: "Check against this scheme anyway?",
+      description: `The marks don't add up: ${blocked.message} Nothing is adjusted — the scheme is used exactly as read, `
+        + "and every copy is held for your review so you can fix the marks before anyone sees them.",
+      confirmLabel: "Check anyway",
+    }))) return;
+    setRubricBusy(true);
+    try {
+      const { full_rubric } = await acceptScheme(sessionId);
+      setSession(s => s && { ...s, rubric: full_rubric, rubric_status: "ready", rubric_error: null });
+      const waiting = sheetsRef.current.filter(s => s.status === "failed" && s.pages.length > 0).map(s => s.id);
+      if (waiting.length) await enqueueChecks(waiting);
+      await load();
+      toast.success("Checking against the scheme as read. Each copy waits for your approval before it goes out.");
+    } catch (e) {
+      toast.error(humanError(e, "Could not accept the scheme"));
+    } finally {
+      setRubricBusy(false);
+    }
   }
 
   async function addStudent() {
@@ -837,12 +864,34 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   );
 
   const schemeQuestions = session.rubric?.questions ?? [];
+  const schemeBlocked = session.rubric?.verify_blocked;    // CHECKER_VERIFY: marks don't add up; offer "check anyway"
   const schemeCard = session.rubric_status === "failed" ? (
       <div className="rounded-2xl border border-red-200 bg-red-50 p-4 sm:p-5" role="alert">
-        <p className="flex items-start gap-2 text-sm leading-5 text-red-800"><AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" /><span><b>Marking scheme failed.</b> {session.rubric_error}</span></p>
-        <button disabled={rubricBusy} onClick={retryRubric} className={`ck-btn ck-btn-danger mt-3 min-h-[44px] w-full px-4 text-[13px] ${rubricBusy ? "ck-btn--busy" : ""}`}>
-          <RotateCw size={14} className={rubricBusy ? "animate-spin" : ""} aria-hidden="true" /> Retry
-        </button>
+        <p className="flex items-start gap-2 text-sm leading-5 text-red-800"><AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" /><span><b>{schemeBlocked ? "The marks don't add up." : "Marking scheme failed."}</b> {session.rubric_error}</span></p>
+        {schemeBlocked && schemeBlocked.problems.length > 0 && (
+          <ul className="mt-2 space-y-0.5 text-xs leading-5 text-red-700">
+            {schemeBlocked.problems.map((pr, i) => (
+              <li key={i}>{pr.kind === "total"
+                ? `The questions add up to ${pr.counted}, but the paper says ${pr.printed}.`
+                : `Q${pr.q_no}: the paper prints ${pr.printed} marks, but its parts add up to ${pr.counted}.`}</li>
+            ))}
+          </ul>
+        )}
+        {schemeBlocked ? (
+          <div className="mt-3 flex flex-col gap-2">
+            <button disabled={rubricBusy} onClick={() => void acceptSchemeAnyway()} className={`ck-btn ck-btn-primary min-h-[44px] w-full px-4 text-[13px] ${rubricBusy ? "ck-btn--busy" : ""}`}>
+              Check anyway
+            </button>
+            <button disabled={rubricBusy} onClick={retryRubric} className="ck-btn ck-btn-secondary min-h-[40px] w-full px-4 text-[13px]">
+              <RotateCw size={14} className={rubricBusy ? "animate-spin" : ""} aria-hidden="true" /> Read the paper again
+            </button>
+            <p className="text-xs leading-5 text-red-700">If you check anyway, nothing is adjusted and every copy waits for your approval before anyone sees it.</p>
+          </div>
+        ) : (
+          <button disabled={rubricBusy} onClick={retryRubric} className={`ck-btn ck-btn-danger mt-3 min-h-[44px] w-full px-4 text-[13px] ${rubricBusy ? "ck-btn--busy" : ""}`}>
+            <RotateCw size={14} className={rubricBusy ? "animate-spin" : ""} aria-hidden="true" /> Retry
+          </button>
+        )}
       </div>
     ) : !rubricReady ? (
       <div className="ck-panel rounded-2xl p-4 sm:p-5">

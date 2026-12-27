@@ -72,6 +72,13 @@ export interface Rubric {
   document_type?: "test" | "assignment" | string;
   /** the paper's total as the teacher typed it; the scheme is built to add up to it */
   teacher_total?: number;
+  /** CHECKER_VERIFY: the scheme's marks did not add up after re-reads, so the build was blocked. Holds the
+   *  per-question mismatch details for the "check anyway" prompt. Absent once accepted. */
+  verify_blocked?: { problems: { kind: "total" | "question"; q_no?: string; printed: number; counted: number }[];
+                     message: string };
+  /** CHECKER_VERIFY: the teacher accepted the mismatch and chose to check against the scheme as read.
+   *  marks_mismatch stays; copies are held for review until the teacher approves each. */
+  verify_accepted?: boolean;
   key_pin?: KeyPin;
   answers_from?: "saved_test";
 }
@@ -267,6 +274,11 @@ export const leniencyPlan = (sessionId: string, subId: string) =>
  *  (CHECKER_MAPPING=v2). Until then the copy is not shared with a parent. */
 export const confirmSheetName = (sheetId: string) =>
   post(`/sheets/${sheetId}/name-check/confirm`) as Promise<{ ok: boolean; sheet: CheckSheet }>;
+
+/** "Check anyway" (CHECKER_VERIFY): accept a scheme whose marks do not add up and check against it as read.
+ *  The marks are not padded; copies stay held for review until the teacher approves each. */
+export const acceptScheme = (sessionId: string) =>
+  post(`/sessions/${sessionId}/accept-scheme`) as Promise<{ ok: boolean; full_rubric: Rubric }>;
 
 export const applyLeniency = (sessionId: string, subId: string, undo = false) =>
   post(`/sessions/${sessionId}/leniency`, { sub_id: subId, undo }) as
