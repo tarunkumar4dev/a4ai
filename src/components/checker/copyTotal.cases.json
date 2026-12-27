@@ -142,6 +142,12 @@
       "expect": { "earned": 24, "grace": 2, "total": 26, "text": "26", "out_of": "26/30", "breakdown": "24 + 2 grace = 26" }
     },
     {
+      "name": "quarter marks survive approval and export",
+      "sheet": { "status": "approved", "final_marks": 22.75, "grace_marks": 0.5, "max_marks": 30 },
+      "paper_max": 30,
+      "expect": { "earned": 22.25, "grace": 0.5, "total": 22.75, "text": "22.75", "out_of": "22.75/30", "breakdown": "22.25 + 0.5 grace = 22.75" }
+    },
+    {
       "name": "not checked yet",
       "sheet": { "status": "pending", "final_marks": null, "grace_marks": 2, "ai_marks": null, "max_marks": 40, "ai_result": null },
       "paper_max": 40,

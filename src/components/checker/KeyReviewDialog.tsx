@@ -11,14 +11,15 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, Camera, Check, ChevronDown, Loader2, Pencil, X } from "lucide-react";
 import { toast } from "sonner";
 import { humanError } from "./checkerFetch";
-import { saveAnswerKey, type CheckSession, type KeyEdit, type Rubric } from "./copyCheckerApi";
+import { saveAnswerKey, type CheckSession, type KeyVersion, type KeyEdit, type Rubric } from "./copyCheckerApi";
 import { draftError, keyPin, newDraft, reviewLeaves, toEdit, type KeyDraft as Draft, type ReviewLeaf } from "./keyReview";
 
 const VALUE_LABEL: Record<string, string> = { draft: "First draft", a: "Working 1", b: "Working 2", c: "Third working" };
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 
-export default function KeyReviewDialog({ session, mode, pendingCount = 0, onClose, onDecided, onStart, onUploadKey }: {
+export default function KeyReviewDialog({ session, versions = [], mode, pendingCount = 0, onClose, onDecided, onStart, onUploadKey }: {
   session: CheckSession;
+  versions?: KeyVersion[];
   mode: "gate" | "review";
   /** copies waiting to be checked (gate) */
   pendingCount?: number;
@@ -35,7 +36,9 @@ export default function KeyReviewDialog({ session, mode, pendingCount = 0, onClo
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [editing, setEditing] = useState<string | null>(null);
   const [showRest, setShowRest] = useState(false);
-  const [busy, setBusy] = useState<null | "confirm" | "skip" | "upload">(null);
+  const [busy, setBusy] = useState<null | "confirm" | "skip" | "upload" | "restore">(null);
+  const [restore, setRestore] = useState(0);
+  const past = versions.filter(v => v.version < pin.version);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -45,7 +48,7 @@ export default function KeyReviewDialog({ session, mode, pendingCount = 0, onClo
   const edits = Object.entries(drafts).map(([id, d]) => toEdit(leaves.find(l => l.id === id)!, d)).filter(Boolean) as KeyEdit[];
   const invalid = Object.entries(drafts).map(([id, d]) => draftError(leaves.find(l => l.id === id)!, d)).find(Boolean);
 
-  async function decide(action: "confirm" | "skip") {
+  async function decide(action: "confirm" | "skip" | "restore") {
     setError(null);
     if (!ready) {                       // nothing to pin yet: the copies wait for the key on the server
       if (action === "skip") { onStart?.(); onClose(); }
@@ -55,7 +58,7 @@ export default function KeyReviewDialog({ session, mode, pendingCount = 0, onClo
     setBusy(action);
     try {
       const res = await saveAnswerKey(session.id, edits.length && action === "confirm" ? "edit" : action, pin.version,
-        action === "confirm" ? edits : []);
+        action === "confirm" ? edits : [], action === "restore" ? restore : undefined);
       onDecided(res.full_rubric);
       if (res.changed_questions.length) toast.success(`Answer key saved. Changed: Q${res.changed_questions.join(", Q")}.`);
       if (mode === "gate") onStart?.();
@@ -103,10 +106,10 @@ export default function KeyReviewDialog({ session, mode, pendingCount = 0, onClo
             </div>
             <p id="ck-key-desc" className="mt-2 text-xs leading-5 text-gray-600">
               {!ready ? "The answer key is still being prepared from the question paper."
-                : `Every copy${pendingCount ? ` (${pendingCount} waiting)` : ""} is marked against this key. Each answer was worked out twice; `
+                : `Every copy${pendingCount ? ` (${pendingCount} waiting)` : ""} uses answer key v${pin.version}. `
                   + (urgent.length + check.length
                     ? `${urgent.length + check.length} need${urgent.length + check.length === 1 ? "s" : ""} a look.`
-                    : "all of them agreed.")}
+                    : "Review the answers before confirming.")}
             </p>
           </header>
 
@@ -117,6 +120,23 @@ export default function KeyReviewDialog({ session, mode, pendingCount = 0, onClo
               </p>
             ) : (
               <>
+                {mode === "review" && past.length > 0 && (
+                  <details className="mb-3 rounded-xl bg-gray-50 p-3 text-sm">
+                    <summary className="cursor-pointer font-semibold">Answer key history</summary>
+                    <p className="my-2">Restore a previous key as a new version. Existing grades stay until you recheck the affected copies.</p>
+                    <select aria-label="Previous answer key" className="w-full rounded-lg border bg-white p-2"
+                      value={restore} onChange={e => setRestore(Number(e.target.value))}>
+                      <option value="0">Choose a version</option>
+                      {past.map(v => <option key={v.version} value={v.version}>
+                        v{v.version} · {v.status} · {new Date(v.created_at).toLocaleDateString()}
+                      </option>)}
+                    </select>
+                    <button type="button" className="ck-btn ck-btn-secondary mt-2 min-h-11 px-3"
+                      disabled={!restore || !!busy || !!editing || edits.length > 0} onClick={() => void decide("restore")}>
+                      Restore as new version
+                    </button>
+                  </details>
+                )}
                 {urgent.length > 0 && <Section title="Check these first" tone="urgent" leaves={urgent} {...{ drafts, setDrafts, editing, setEditing }} />}
                 {check.length > 0 && <Section title="Check this answer" tone="check" leaves={check} {...{ drafts, setDrafts, editing, setEditing }} />}
                 {rest.length > 0 && (
@@ -200,8 +220,9 @@ function LeafCard({ leaf, tone, draft, editing, onEdit, onChange, onUndo }: {
   onEdit: () => void; onChange: (d: Draft) => void; onUndo: () => void;
 }) {
   const values = Object.entries(leaf.check?.values || {}).filter(([, v]) => v);
+  const accepted = draft?.accepted ?? leaf.accepted ?? (leaf.option ? [leaf.option] : []);
   const answer = leaf.finals.length ? leaf.finals.map((p, i) => draft?.finals[i] ?? p.final_value).join(" · ")
-    : leaf.option ? `Option (${draft?.option ?? leaf.option})` : null;
+    : leaf.option ? `Option (${accepted.join(") or (")})` : null;
   const marks = leaf.points.map(p => draft?.marks[p.id] ?? fmt(p.marks));
   const err = draft ? draftError(leaf, draft) : null;
   const border = tone === "urgent" ? "border-red-300 bg-red-50/60" : tone === "check" ? "border-amber-300 bg-amber-50/60" : "border-gray-200";
@@ -237,19 +258,26 @@ function LeafCard({ leaf, tone, draft, editing, onEdit, onChange, onUndo }: {
             </label>
           ))}
           {!leaf.finals.length && leaf.option && (
-            <label className="block text-xs font-semibold text-gray-700">Correct option
-              <select className="ck-input mt-1 w-full text-base" value={draft.option ?? leaf.option}
-                onChange={e => onChange({ ...draft, option: e.target.value })}>
-                {["a", "b", "c", "d"].map(o => <option key={o} value={o}>({o})</option>)}
-              </select>
-            </label>
+            <fieldset>
+              <legend className="text-xs font-semibold text-gray-700">Accepted options</legend>
+              <div className="flex gap-4">
+                {["a", "b", "c", "d"].map(o => (
+                  <label key={o} className="flex min-h-10 items-center gap-1">
+                    <input type="checkbox" checked={accepted.includes(o)}
+                      onChange={e => onChange({ ...draft, accepted: e.target.checked
+                        ? [...accepted, o].sort() : accepted.filter(x => x !== o) })} />
+                    ({o})
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           )}
           <fieldset>
             <legend className="text-xs font-semibold text-gray-700">Marks for each point (total {fmt(leaf.marks)})</legend>
             <div className="mt-1 space-y-1.5">
               {leaf.points.map(p => (
                 <label key={p.id} className="flex items-center gap-2 text-xs text-gray-700">
-                  <input type="number" inputMode="decimal" step="0.5" min="0" max={leaf.marks}
+                  <input type="number" inputMode="decimal" step="0.25" min="0" max={leaf.marks}
                     className="ck-input w-20 text-base tabular-nums" value={draft.marks[p.id] ?? fmt(p.marks)}
                     onChange={e => onChange({ ...draft, marks: { ...draft.marks, [p.id]: e.target.value } })} />
                   <span className="min-w-0 flex-1 truncate">{p.text || p.expected}</span>

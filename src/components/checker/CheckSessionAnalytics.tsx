@@ -2,6 +2,7 @@
 // Class-level analytics for a Check Copies session — computed in the browser from check_sheets.
 // Uses checked copies (final at once: AI marks + grace). Plain CSS bars: no chart library, no animation (lite mode).
 
+import { consistencyAlerts } from "./consistency";
 import React, { useMemo } from "react";
 import { effectiveMarks } from "./AiGradeBreakdown";
 import { isChecked, questionNumbers } from "./checkerExport";
@@ -49,13 +50,28 @@ export default function CheckSessionAnalytics({ session, sheets, nameOf, onOpen 
 
     const buckets = BUCKETS.map(b => ({ ...b, count: pcts.filter(p => p >= b.min && p < b.max).length }));
     const review = sheets.filter(s => isChecked(s) && (s.ai_result?.needs_review_count || 0) > 0);
-    return { approved: approved.length, avg, perQuestion, buckets, review };
+    return { alerts: consistencyAlerts(sheets), approved: approved.length, avg, perQuestion, buckets, review };
   }, [session, sheets]);
 
   const maxBucket = Math.max(1, ...stats.buckets.map(b => b.count));
 
   return (
     <div className="mt-2 space-y-5">
+      {stats.alerts.length > 0 && (
+        <section className="space-y-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+          <h3 className="font-semibold">Questions to compare</h3>
+          {stats.alerts.map(({ question, issue, ids }, index) => (
+            <details key={index}>
+              <summary className="cursor-pointer">Q{question} · {issue} ({ids.length} copies)</summary>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {sheets.filter(s => ids.includes(s.id)).map(s => (
+                  <button type="button" key={s.id} className="underline" onClick={() => onOpen(s.id)}>{nameOf(s)}</button>
+                ))}
+              </div>
+            </details>
+          ))}
+        </section>
+      )}
       {/* 1. Class average */}
       <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-end sm:gap-4">
         <div>

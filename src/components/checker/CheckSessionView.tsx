@@ -329,7 +329,13 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       });
     }
     const keep: Record<string, string[]> = {};
-    if (keepOverrides) for (const s of withOverrides) keep[s.id] = affectedOverrides(s, stale.get(s.id)!).map(q => String(q.q_no));
+    if (withOverrides.length && !keepOverrides && !(await ask({
+      title: "Replace your marks on the changed questions?",
+      description: "Use the new grades on these questions. Cancel to leave every copy as it is.",
+      confirmLabel: "Use new grades",
+    }))) return;
+    for (const s of withOverrides) keep[s.id] = keepOverrides
+      ? affectedOverrides(s, stale.get(s.id)!).map(q => String(q.q_no)) : [];
     setRecheckBusy(true);
     try {
       const { queued } = await recheckForKey(session.id, ids, keep);
@@ -972,7 +978,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       {dialog}
       {editDialog}
       {keyDialog && session && (
-        <KeyReviewDialog session={session} mode={keyDialog.mode} pendingCount={keyDialog.ids.length}
+        <KeyReviewDialog session={session} versions={versions} mode={keyDialog.mode} pendingCount={keyDialog.ids.length}
           onClose={() => setKeyDialog(null)} onDecided={keyDecided} onUploadKey={keyPhoto}
           onStart={() => void enqueue(keyDialog.ids)} />
       )}
