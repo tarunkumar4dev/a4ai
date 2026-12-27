@@ -24,7 +24,7 @@ import {
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { ApiError } from "@/lib/api";
-import { insertWithBankLink } from "@/lib/ncert/bankLink";
+import { insertWithBankLink, savedBankLinkField } from "@/lib/ncert/bankLink";
 import { downloadTestDocument, fetchQuestionsForTest, type TestQuestionData } from "@/utils/testPdfExporter";
 import { type TestLinkInfo, testLinks } from "@/lib/uploadLink/testLink";
 import { saveDraft } from "@/lib/testGenDraft";
@@ -325,7 +325,7 @@ export default function MyTestsView({
           position: q.position || idx + 1,
           image_url: q.image_url || undefined,
           // keeps the question-bank link (migration 74) so the copy still counts for real-result difficulty
-          ...(Number.isSafeInteger(q.bank_question_id) && q.bank_question_id > 0 ? { bank_question_id: q.bank_question_id } : {}),
+          ...savedBankLinkField(q),
         }));
         await insertWithBankLink((rows) => supabase.from("questions").insert(rows), qRows);
       }

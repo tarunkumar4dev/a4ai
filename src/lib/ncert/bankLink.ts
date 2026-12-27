@@ -34,6 +34,12 @@ export function bankLinkField(q: BankLinkSource | null | undefined): { bank_ques
   return id === null ? {} : { [BANK_LINK_COLUMN]: id };
 }
 
+/** `{ bank_question_id: n }` from an already-saved questions row (copy, re-save): only a safe positive integer is carried. */
+export function savedBankLinkField(row: { bank_question_id?: unknown } | null | undefined): { bank_question_id?: number } {
+  const id = positiveInt(row?.bank_question_id);
+  return id === null ? {} : { [BANK_LINK_COLUMN]: id };
+}
+
 export interface InsertError {
   message?: string | null;
   details?: string | null;

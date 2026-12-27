@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BANK_LINK_COLUMN,
   bankLinkField,
+  savedBankLinkField,
   bankQuestionId,
   insertWithBankLink,
   isMissingBankColumn,
@@ -43,6 +44,14 @@ describe("bankLinkField", () => {
     expect({ text: "q", ...bankLinkField({ id: 5 }) }).toEqual({ text: "q", bank_question_id: 5 });
     expect({ text: "q", ...bankLinkField({ id: "x" }) }).toEqual({ text: "q" });
     expect(Object.keys({ text: "q", ...bankLinkField({ id: "x" }) })).toEqual(["text"]);
+  });
+});
+
+describe("savedBankLinkField", () => {
+  it("carries a saved row's link, and nothing for anything unsafe", () => {
+    expect(savedBankLinkField({ bank_question_id: 48213 })).toEqual({ bank_question_id: 48213 });
+    for (const v of [null, undefined, 0, -2, 1.5, "7", 1e30, 2 ** 63]) expect(savedBankLinkField({ bank_question_id: v })).toEqual({});
+    expect(savedBankLinkField(null)).toEqual({});
   });
 });
 
