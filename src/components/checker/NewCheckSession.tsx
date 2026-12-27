@@ -15,6 +15,7 @@ import {
 } from "./copyCheckerApi";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
 import FilePicker from "./FilePicker";
+import { EMPTY_CLASS_HELP, EMPTY_CLASS_LABEL, isEmptyClass, useRosterCounts } from "./classRoster";
 import { computeUsability, fetchQuestionRows, sortByUsability, NO_QUESTIONS_TEXT, UNKNOWN_QUESTIONS_TEXT, type Usability } from "./testUsability";
 
 /** A usable check name from a question-paper file, or "" for camera / chat names like IMG_2031.jpg. */
@@ -38,6 +39,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
 }) {
   const { user } = useAuth();
   const scope = useMyScope();
+  const rosterCounts = useRosterCounts(scope.batches.map(b => b.id));
   const [source, setSource] = useState<"test" | "upload">("test");
   const [tests, setTests] = useState<SavedTest[]>([]);
   const [testsLoading, setTestsLoading] = useState(true);
@@ -331,9 +333,16 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
               <select value={batchId} onChange={e => setBatchId(e.target.value)}
                 id="check-batch" aria-describedby="check-batch-help" className="ck-input mt-1.5">
                 <option value="">Choose later</option>
-                {scope.batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                {scope.batches.map(b => isEmptyClass(rosterCounts, b.id)
+                  ? <option key={b.id} value={b.id} disabled>{b.name} — {EMPTY_CLASS_LABEL}</option>
+                  : <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
               <p id="check-batch-help" className="mt-1.5 text-xs leading-5 text-gray-600">Next you'll see its students, all ticked — untick anyone absent.</p>
+              {scope.batches.some(b => isEmptyClass(rosterCounts, b.id)) && (
+                <p data-testid="empty-class-note" className="mt-1 text-xs font-semibold leading-5 text-amber-800">
+                  {EMPTY_CLASS_HELP} Ask your admin to add students to it, or choose another class.
+                </p>
+              )}
             </div>
           )}
           <div>
