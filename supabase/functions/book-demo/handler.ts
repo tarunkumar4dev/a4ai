@@ -1,7 +1,7 @@
 // The whole book-demo function without Deno or Supabase imports, so src/lib/demo.test.ts can run it as is.
 // index.ts connects it to the database and to Gmail.
 import {
-  agenda, googleCalendarUrl, icsFile, isOpenSlot, MAX_TOPICS, openDays, ORG_TYPES, slotLabel, slotsOn, TEAM_PHONE, TOPICS,
+  agenda, googleCalendarUrl, icsFile, isOpenSlot, MAX_TOPICS, openDays, ORG_TYPES, slotLabel, slotsOn, TOPICS,
   topicLabels, visitorEvent,
 } from "./rules.ts";
 
@@ -94,7 +94,7 @@ export function visitorMail(b: Booking, id: string, now: number, team: string): 
   const intro = event
     ? "Your a4ai demo is booked. We'll send the joining link to this email address before it starts."
     : "Thank you for asking for an a4ai demo. We'll write or call soon to fix a time that suits you.";
-  const change = `To change something, reply to this email or call ${TEAM_PHONE.label}.`;
+  const change = "To change something, reply to this email.";
   const ignore = "If you didn't ask for a demo, you can ignore this email.";
   const plan = agenda(b.topics);
   const calendar = event && googleCalendarUrl(event);

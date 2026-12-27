@@ -2,11 +2,11 @@
 // Saved and mailed to the a4ai team by the book-demo Edge Function; its rules.ts decides which times are open.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { ArrowRight, CalendarPlus, Check, Download, Loader2, Mail, Phone } from "lucide-react";
+import { ArrowRight, CalendarPlus, Check, Download, Loader2, Mail } from "lucide-react";
 import PageShell, { BTN_PRIMARY, BTN_SECONDARY, Container } from "@/components/site/PageShell";
 import DemoPass from "@/components/demo/DemoPass";
 import { topicLook } from "@/components/demo/topicLook";
-import { bookDemo, fetchTaken, TEAM_EMAIL, TEAM_PHONE } from "@/lib/demoApi";
+import { bookDemo, fetchTaken, TEAM_EMAIL } from "@/lib/demoApi";
 import {
   dayLabel, dayParts, googleCalendarUrl, icsFile, istDay, MAX_TOPICS, openDays, ORG_TYPES, slotLabel, slotsOn, timeLabel, TOPICS, topicLabels, visitorEvent, type TopicId,
 } from "../../supabase/functions/book-demo/rules";
@@ -219,9 +219,8 @@ export default function ContactPage() {
           </div>
           <div className="text-[15px] text-ink-secondary lg:pb-1 lg:text-right">
             <p>Only have a question?</p>
-            <p className="mt-1.5 flex flex-wrap gap-x-5 gap-y-2 lg:justify-end">
+            <p className="mt-1.5">
               <a href={`mailto:${TEAM_EMAIL}`} className="inline-flex items-center gap-2 font-semibold text-ink hover:underline"><Mail className="h-4 w-4 text-coral-strong" aria-hidden="true" />{TEAM_EMAIL}</a>
-              <a href={TEAM_PHONE.href} className="inline-flex items-center gap-2 font-semibold text-ink hover:underline"><Phone className="h-4 w-4 text-coral-strong" aria-hidden="true" />{TEAM_PHONE.label}</a>
             </p>
           </div>
         </div>

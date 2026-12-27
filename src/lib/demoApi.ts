@@ -1,7 +1,7 @@
 // Calls to the book-demo Edge Function (supabase/functions/book-demo).
 const BASE = ((import.meta.env.VITE_SUPABASE_FUNCTIONS_URL as string) || `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`).replace(/\/$/, "");
 
-export { TEAM_EMAIL, TEAM_PHONE } from "../../supabase/functions/book-demo/rules";
+export { TEAM_EMAIL } from "../../supabase/functions/book-demo/rules";
 
 /** Start times already booked. Empty when the check fails: the server still refuses a booked time. */
 export async function fetchTaken(): Promise<string[]> {
