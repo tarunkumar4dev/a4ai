@@ -28,9 +28,11 @@ export function requestVoiceStart(): void {
 }
 
 // ---------------------------------------------------------------------------
-// Voice status broadcasting (idle | listening | processing | speaking)
+// Voice status broadcasting (idle | listening | processing | speaking | error | denied)
+// error = voice can't work right now (STT down, network dropped, limit, no recorder); denied = mic permission
+// refused. Both only change what the floating mic shows (FloatingMic.tsx); tapping it still opens the agent.
 // ---------------------------------------------------------------------------
-export type VoiceStatus = "idle" | "listening" | "processing" | "speaking";
+export type VoiceStatus = "idle" | "listening" | "processing" | "speaking" | "error" | "denied";
 let currentVoiceStatus: VoiceStatus = "idle";
 const statusListeners = new Set<(status: VoiceStatus) => void>();
 

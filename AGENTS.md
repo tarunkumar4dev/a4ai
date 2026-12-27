@@ -803,6 +803,24 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   Six unrelated unit failures and 55 TypeScript errors also reproduce at b29ba9c4. Live logins, physical
   WebView and deployment remain unverified.
 
+- [x] Parent WhatsApp sharing (24 Dec, test/WA). Removed batch preparation and selection.
+  Send to parents opens one chat at a time. Opened and manually marked sent persist in this browser
+  only, with Undo. Storage holds a fingerprint and status per teacher, test, sheet, result and parent
+  number. Quick-add numbers must be retyped to restore their markers. Native file shares remain
+  session-only. No delivery receipts, new SQL or API credentials.
+
+- [x] 25 Dec, test/WA. Merged main. A revoked parent link takes priority over a saved sent marker.
+  Verified with 19 focused unit tests and 11 mocked parent-sharing browser tests.
+
+- [x] Test Checker evidence review (26 Dec, bugs). Added teacher-only comparisons for matching
+  answers and repeated key disputes, ambiguous reading details, multiple accepted choices and
+  restore as a new key version. Rechecks preserve overrides unless the teacher explicitly replaces
+  them. Downloads put small evidence marks outside the scan and group comments by source page.
+  Shared copy totals preserve quarter marks. Works with RAG bugs backend JSON and the existing
+  review and key-version migrations. Production build and 33 mocked Check Copies Chrome tests passed.
+  Five unit failures and all 49 remaining TypeScript errors reproduce on 3d11d0fe. Live roles, live model grading
+  and deployment remain unverified.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

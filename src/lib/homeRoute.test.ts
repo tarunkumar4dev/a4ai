@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isStudentOnly, resolveHomeRoute } from "./homeRoute";
+import { effectiveRole, isStudentOnly, resolveHomeRoute } from "./homeRoute";
 import { HOD_ENABLED } from "@/config/features";
 
 const auth = { role: "student" as string | null };
@@ -51,6 +51,29 @@ describe("resolveHomeRoute", () => {
   });
 });
 
+describe("teacher list (72: staff_access)", () => {
+  const with72 = (staff_access: string, base: { primary_role: "none" | "hod" | "admin"; home_route: string } = none) => ({ ...base, staff_access });
+  it("not on the list → student, whatever role the account carries", () => {
+    for (const s of ["none", "verify", "other_login"]) for (const r of ["teacher", "institute", "admin", null]) {
+      expect(effectiveRole(with72(s), r)).toBe("student");
+      expect(resolveHomeRoute(with72(s), r)).toBe("/student/dashboard");
+      expect(isStudentOnly(with72(s), r)).toBe(true);
+    }
+  });
+  it("taken off the list → out, even as an institute admin", () => {
+    expect(resolveHomeRoute(with72("none", { primary_role: "admin", home_route: "/institute" }), "institute")).toBe("/student/dashboard");
+  });
+  it("on the list → staff, even when the account signed up as a student", () => {
+    expect(resolveHomeRoute(with72("teacher"), "student")).toBe("/dashboard");
+    expect(isStudentOnly(with72("teacher"), "student")).toBe(false);
+    expect(resolveHomeRoute(with72("institute"), null)).toBe("/institute");
+    expect(resolveHomeRoute(with72("teacher", { primary_role: "admin", home_route: "/institute" }), null)).toBe("/institute");
+  });
+  it("a teacher account is not sent to 'create an institute' by its old signup role", () => {
+    expect(resolveHomeRoute(with72("teacher"), "institute")).toBe("/dashboard");
+  });
+});
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
 let root: Root | null = null;
@@ -85,6 +108,16 @@ describe("RoleRoute /dashboard", () => {
   });
   it("an independent teacher still gets the teacher dashboard", () => {
     auth.role = "teacher"; access.value = none;
+    render("/dashboard");
+    expect(host.textContent).toBe("TEACHER-DASH");
+  });
+  it("an account that isn't on the teacher list never sees the teacher dashboard", () => {
+    auth.role = "teacher"; access.value = { ...none, staff_access: "none" };
+    render("/dashboard");
+    expect(host.textContent).toBe("STUDENT-DASH");
+  });
+  it("a listed teacher does, whatever they signed up as", () => {
+    auth.role = "student"; access.value = { ...none, staff_access: "teacher" };
     render("/dashboard");
     expect(host.textContent).toBe("TEACHER-DASH");
   });

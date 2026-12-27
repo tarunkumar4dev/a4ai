@@ -1,10 +1,17 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAccess } from '../../context/AccessProvider';
 import { useAuth } from '@/providers/AuthProvider';
-import { isStudentOnly, resolveHomeRoute } from '@/lib/homeRoute';
+import { effectiveRole, isStudentOnly, resolveHomeRoute } from '@/lib/homeRoute';
+import { rememberRedirectAfterLogin } from '@/lib/authHelpers';
 
 type Role = 'admin' | 'hod' | 'proctor' | 'teacher';
+
+/** Every page behind RoleRoute is for teachers. `remember`: come back to this page after signing in. */
+const ToTeacherLogin = ({ remember }: { remember: boolean }) => {
+  useState(() => { if (remember) rememberRedirectAfterLogin(); }); // before <Navigate> changes the address
+  return <Navigate to="/login?as=teacher" replace />;
+};
 
 export const RoleRoute: React.FC<{
   children: React.ReactNode;
@@ -15,6 +22,8 @@ export const RoleRoute: React.FC<{
   const { access, loading, error, refresh } = useAccess();
   const { role: signupRole } = useAuth();
   const location = useLocation();
+  const wasSignedIn = useRef(false); // signing out here must not send the next person back to this page
+  if (access) wasSignedIn.current = true;
 
   if (loading) return <div role="status" style={{ padding: 40, textAlign: 'center' }}>Loading…</div>;
   // Signed in, but the access check failed (offline / server error): offer a retry — sending a signed-in
@@ -33,12 +42,12 @@ export const RoleRoute: React.FC<{
       </div>
     );
   }
-  if (!access) return <Navigate to="/login" replace />;
-  if (allowNewInstituteOwner && access.primary_role === 'none' && signupRole === 'institute') {
+  if (!access) return <ToTeacherLogin remember={!wasSignedIn.current && location.pathname + location.search !== '/dashboard'} />;
+  if (allowNewInstituteOwner && access.primary_role === 'none' && effectiveRole(access, signupRole) === 'institute') {
     return <>{children}</>;
   }
-  // No institute membership = independent teacher: they get the personal teacher dashboard —
-  // unless they signed up as a student (they go to the student dashboard instead).
+  // On the teacher list without an institute = independent teacher: the personal teacher dashboard.
+  // Everyone who isn't on the list is a student (lib/homeRoute.ts) and goes to the student dashboard.
   const role: Role = access.primary_role === 'none' ? 'teacher' : (access.primary_role as Role);
   if (isStudentOnly(access, signupRole) || !allow.includes(role)) {
     const target = resolveHomeRoute(access, signupRole);

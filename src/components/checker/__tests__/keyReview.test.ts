@@ -116,6 +116,9 @@ describe("the review screen", () => {
     expect(draftError(leaf, { finals: { 0: " " }, marks: {} })).toBe("Q1 (a): write the final answer.");
     const mcq = reviewLeaves(rubric("generated")).find(l => l.id === "3")!;
     expect(toEdit(mcq, { finals: {}, option: "c", marks: {} })).toEqual({ id: "3", option: "c" });
+    expect(toEdit(mcq, { ...newDraft(mcq), accepted: ["b", "c"] }))
+      .toEqual({ id: "3", accepted_options: ["b", "c"] });
+    expect(draftError(mcq, { ...newDraft(mcq), accepted: [] })).toMatch(/at least one/);
   });
 });
 

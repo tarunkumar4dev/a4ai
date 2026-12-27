@@ -12,6 +12,8 @@ export type Action = {
   onSelect: () => void;
   danger?: boolean;
   disabled?: boolean;
+  /** native tooltip on hover, e.g. "Coming soon" on a disabled item */
+  title?: string;
   /** extra classes for the item, e.g. "sm:hidden" for an item that has its own button on larger screens */
   className?: string;
 };
@@ -35,7 +37,7 @@ export default function ActionsMenu({ actions, label, buttonClassName = "h-10 w-
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className={`min-w-[13rem] rounded-xl p-1 font-halenoir ${contentClassName}`}>
         {list.map(a => (
-          <DropdownMenuItem key={a.label} disabled={a.disabled} onSelect={() => setTimeout(a.onSelect, 0)}
+          <DropdownMenuItem key={a.label} disabled={a.disabled} title={a.title} onSelect={() => setTimeout(a.onSelect, 0)}
             className={`min-h-[44px] gap-2 rounded-lg font-semibold ${a.danger ? "text-red-600 focus:text-red-700" : ""} ${a.className ?? ""}`}>
             <a.icon size={15} aria-hidden="true" className="shrink-0" /> {a.label}
           </DropdownMenuItem>

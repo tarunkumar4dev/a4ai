@@ -2,6 +2,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import "./styles/tokens.css"; // design tokens (docs/design-system.md), before every stylesheet that reads them
 import "./index.css";
 import "./styles/lite.css"; // no animations / blur (Play Store WebView speed)
 import { installChunkReload } from "./lib/chunkReload";

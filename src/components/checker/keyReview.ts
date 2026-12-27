@@ -39,14 +39,14 @@ export const showKeyButton = (stage: KeyStage, session: CheckSession | null): bo
 
 export interface ReviewLeaf {
   id: string; label: string; marks: number; points: RubricPoint[];
-  finals: RubricPoint[]; option?: string; status: KeyCheck["status"]; check?: KeyCheck;
+  accepted?: string[]; finals: RubricPoint[]; option?: string; status: KeyCheck["status"]; check?: KeyCheck;
   provenance?: string; method: string; answerType: string;
 }
 
 /** A question without sub-parts is its own leaf; `q` is the question a leaf belongs to. */
 type Leaf = {
   q: RubricQuestion; sub_id?: string; marks: number; points: RubricPoint[]; correct_option?: string;
-  key_check?: KeyCheck; provenance?: string; model_answer?: string; answer_type?: string;
+  accepted_options?: string[]; ambiguity?: string; key_check?: KeyCheck; provenance?: string; model_answer?: string; answer_type?: string;
 };
 
 function leaves(r: Rubric): Leaf[] {
@@ -62,12 +62,13 @@ export function reviewLeaves(rubric: Rubric | null | undefined): ReviewLeaf[] {
   if (!rubric) return [];
   const out = leaves(rubric).map((l, order) => {
     const id = l.sub_id || l.q.q_no;
-    const check = l.key_check;
+    const check: KeyCheck | undefined = l.ambiguity && l.provenance !== "teacher_edited" && rubric?.key_pin?.status !== "confirmed"
+      ? { ...l.key_check, status: "teacher_check", reasons: [l.ambiguity] } : l.key_check;
     const sub = l.sub_id ? l.sub_id.replace(l.q.q_no, "") : "";
     return {
       order,
       id, label: `Q${l.q.q_no}${sub ? ` (${sub})` : ""}`, marks: l.marks, points: l.points || [],
-      finals: (l.points || []).filter(p => p.final_value), option: l.correct_option ?? l.q.correct_option,
+      accepted: l.accepted_options, finals: (l.points || []).filter(p => p.final_value), option: l.correct_option ?? l.q.correct_option,
       status: check?.status ?? "ok", check, provenance: l.provenance,
       method: (check?.method || l.model_answer || "").slice(0, 220), answerType: l.answer_type || l.q.answer_type || "",
     };
@@ -113,7 +114,7 @@ export const affectedOverrides = (sheet: CheckSheet, changed: string[]): GradedQ
 
 // ── the teacher's corrections on the review screen ──
 /** Unsaved edits to one answer: final values by position, the option, each point's marks (as typed). */
-export type KeyDraft = { finals: Record<number, string>; option?: string; marks: Record<string, string> };
+export type KeyDraft = { accepted?: string[]; finals: Record<number, string>; option?: string; marks: Record<string, string> };
 
 export const newDraft = (_leaf: ReviewLeaf): KeyDraft => ({ finals: {}, marks: {} });
 
@@ -126,13 +127,15 @@ export function toEdit(leaf: ReviewLeaf, d: KeyDraft): KeyEdit | null {
   const finals = Object.entries(d.finals).filter(([i, v]) => v.trim() && v.trim() !== leaf.finals[Number(i)]?.final_value);
   if (finals.length) { out.final_value = finals[0][1].trim(); out.final_index = Number(finals[0][0]); }
   if (d.option && d.option !== leaf.option) out.option = d.option;
+  if (d.accepted?.length && d.accepted.join() !== (leaf.accepted || [leaf.option]).join()) out.accepted_options = d.accepted;
   const marks = leaf.points.map(p => typed(d.marks[p.id] ?? shown(p.marks)));
   if (leaf.points.some((p, i) => marks[i] !== p.marks)) out.points = leaf.points.map((p, i) => ({ id: p.id, marks: marks[i] }));
-  return out.final_value || out.option || out.points ? out : null;
+  return out.final_value || out.option || out.points || out.accepted_options ? out : null;
 }
 
 /** What is wrong with the teacher's change to one answer (null = fine). */
 export function draftError(leaf: ReviewLeaf, d: KeyDraft): string | null {
+  if (d.accepted?.length === 0) return "Select at least one accepted option.";
   for (const [i, v] of Object.entries(d.finals)) if (!v.trim() && leaf.finals[Number(i)]) return `${leaf.label}: write the final answer.`;
   const e = splitError(leaf.points.map(p => typed(d.marks[p.id] ?? shown(p.marks))), leaf.marks);
   return e ? `${leaf.label}: ${e}` : null;

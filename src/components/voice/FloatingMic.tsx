@@ -1,14 +1,19 @@
 // src/components/voice/FloatingMic.tsx
-// Zomato-inspired floating AI voice agent button for a4ai.
+// Floating voice button for the a4ai agent (staff dashboards, phones only).
 // Features:
-// - Jewel purple gradient (#D8B4FE -> #8B35E8 -> #581C87) with a subtle warm-gold halo behind it
-// - 68px circular button, docked at the bottom navigation center overlapping the bar like Zomato
+// - Design tokens: ink circle with an accent ring at rest (the colour picker reaches it); no glow, halo or ripples.
+//   Each state has its own icon AND a text label (not colour alone): listening, thinking, speaking, voice
+//   unavailable, mic blocked.
+// - 56px circle. Institute / HOD: docked at the centre of their bottom nav. Teacher and other routes: bottom-right,
+//   left of the help bubble. z-45: below every modal, menu, drawer and bottom action bar (z-50+).
 // - Long-press (380ms) to pick up and drag; a plain tap always opens the agent sheet
 // - Magnetic snapping to the nearest screen edge or back to the bottom dock on release
 // - Audio-reactive animation rings and state indicators (idle, listening, processing, speaking)
 // - Architectural obstruction hiding: smoothly vanishes when the mobile sidebar / drawer opens
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, Volume2, Loader2 } from "lucide-react";
+import { useLocation } from "react-router-dom";
+import { useHideOnScroll } from "@/hooks/useHideOnScroll";
+import { AlertTriangle, Loader2, Mic, MicOff, Volume2 } from "lucide-react";
 import { useVoiceConfig } from "@/lib/voice/useVoiceConfig";
 import { recordingSupported } from "@/lib/voice/ptt";
 import {
@@ -30,7 +35,13 @@ interface FloatingMicProps {
   dockVariant?: "center" | "right";
 }
 
-const BUTTON_SIZE = 68; // px
+const BUTTON_SIZE = 56; // px
+// routes with a 5-slot bottom nav, where the mic sits in its centre notch
+const BOTTOM_NAV_ROUTES = /^\/(institute|hod)(\/|$)/;
+// routes whose phone layout has a fixed bottom action bar (Generate / New check / Done & next…): the mic sits
+// above it instead of on its right-hand button (TestGeneratorForm, GeneratedTestView, checker/*, TestBuilderPage)
+const ACTION_BAR_ROUTES = /^\/dashboard\/(test-generator|test-builder)(\/|$)/;
+const ACTION_BAR_CLEARANCE_PX = 96;
 // A short, deliberate press before the mic can be dragged. A tap never moves it; a scroll never
 // moves it; only a hold. Matches the Zomato / Material "pick up" gesture.
 const LONG_PRESS_MS = 380;
@@ -44,7 +55,11 @@ const SAFE_TOP = 64; // below mobile sticky header
 // Teacher dashboard has no bottom nav → the mic just floats a bit higher than before.
 const DOCK_BOTTOM_PX = 32;
 
-export default function FloatingMic({ uid, onOpen, dockVariant = "center" }: FloatingMicProps) {
+export default function FloatingMic({ uid, onOpen, dockVariant: dockProp = "center" }: FloatingMicProps) {
+  const { pathname } = useLocation();
+  // centre only where there is a bottom nav to sit on; elsewhere a centred mic covered page buttons (teacher Home)
+  const dockVariant = dockProp === "center" && BOTTOM_NAV_ROUTES.test(pathname) ? "center" : "right";
+  const dockBottomPx = ACTION_BAR_ROUTES.test(pathname) ? ACTION_BAR_CLEARANCE_PX : 12;
   const canRecord = recordingSupported();
   const config = useVoiceConfig(canRecord ? uid : null);
   const isObstructed = useVoiceAgentObstructed();
@@ -222,12 +237,22 @@ export default function FloatingMic({ uid, onOpen, dockVariant = "center" }: Flo
   const isListening = voiceStatus === "listening";
   const isProcessing = voiceStatus === "processing";
   const isSpeaking = voiceStatus === "speaking";
+  const isError = voiceStatus === "error";
+  const isDenied = voiceStatus === "denied";
+  // what the state is called (shown in a label above the button and read by screen readers)
+  const stateLabel = isListening ? "Listening…" : isProcessing ? "Thinking…" : isSpeaking ? "Speaking…"
+    : isDenied ? "Mic blocked" : isError ? "Voice unavailable" : null;
+  // scrolling down on a phone: slide the mic out of the way; back on scroll up / when scrolling stops.
+  // Never while it is busy (listening, thinking, speaking) or being dragged.
+  const scrolledAway = useHideOnScroll(isListening || isProcessing || isSpeaking || isDragging || heldDown);
+  const hidden = isObstructed || scrolledAway;
 
   return (
     <div
-      className={`fixed z-[105] select-none transition-opacity duration-200 ease-out sm:hidden ${
-        isObstructed ? "pointer-events-none opacity-0 scale-90" : "opacity-100 scale-100"
+      className={`fixed z-[45] select-none transition-[opacity,transform] duration-200 ease-out sm:hidden ${
+        hidden ? "pointer-events-none translate-y-6 opacity-0" : "opacity-100"
       }`}
+      data-scrolled-away={scrolledAway || undefined}
       style={
         pos
           ? {
@@ -235,115 +260,76 @@ export default function FloatingMic({ uid, onOpen, dockVariant = "center" }: Flo
               top: `${pos.y}px`,
               width: `${BUTTON_SIZE}px`,
               height: `${BUTTON_SIZE}px`,
-              transition: isDragging
-                ? "transform 0.1s ease-out, opacity 0.2s ease-out"
-                : "all 0.25s cubic-bezier(0.16, 1, 0.3, 1)",
             }
           : dockVariant === "right"
           ? {
-              // Teacher dashboard: no bottom nav, so sit at the bottom-right, tucked to the
-              // left of the help-bot bubble (bubble is w-12 h-12 at right-4/bottom-4; w-14/h-14
-              // from sm+). Same vertical as the bubble so they read as a pair.
-              right: `calc(16px + 48px + 14px + env(safe-area-inset-right, 0px))`,
-              bottom: `calc(16px + env(safe-area-inset-bottom, 0px))`,
+              // bottom-right, left of the help bubble (48px at right-4 / bottom-4): centres line up
+              right: `calc(16px + 48px + 12px + env(safe-area-inset-right, 0px))`,
+              bottom: `calc(${dockBottomPx}px + env(safe-area-inset-bottom, 0px))`,
               width: `${BUTTON_SIZE}px`,
               height: `${BUTTON_SIZE}px`,
-              transition: "all 0.25s cubic-bezier(0.16, 1, 0.3, 1)",
             }
           : {
-              // Zomato-style notch: the mic sits on top of the Institute / HOD 5-slot mobile
-              // nav without colliding with its centre slot.
+              // centre notch of the Institute / HOD 5-slot nav (translate on the mic itself, not on an ancestor)
               bottom: `calc(${DOCK_BOTTOM_PX}px + env(safe-area-inset-bottom, 0px))`,
-              left: "50%",
-              transform: "translateX(-50%)",
+              left: `calc(50% - ${BUTTON_SIZE / 2}px)`,
               width: `${BUTTON_SIZE}px`,
               height: `${BUTTON_SIZE}px`,
-              transition: "all 0.25s cubic-bezier(0.16, 1, 0.3, 1)",
             }
       }
-      aria-hidden={isObstructed}
+      aria-hidden={hidden}
     >
-      {/* Outer audio-reactive ripple rings when listening */}
-      {isListening && (
-        <>
-          <span
-            className="absolute inset-0 rounded-full bg-purple-500/30 anim-agent-ripple pointer-events-none"
-            style={{ animationDelay: "0s" }}
-          />
-          <span
-            className="absolute inset-0 rounded-full bg-purple-400/20 anim-agent-ripple pointer-events-none"
-            style={{ animationDelay: "0.75s" }}
-          />
-        </>
-      )}
-
-      {/* Warm gold halo behind the mic — the soft, premium glow the designer asked for.
-          Sits behind everything (-z-10), scaled slightly larger than the button, very low opacity.
-          Not animated; it's a static ambient wash, not an "AI-generated" shimmer. */}
-      {!isObstructed && (
+      <span className="sr-only" aria-live="polite">{stateLabel ?? ""}</span>
+      {stateLabel && !hidden && (
         <span
-          className="absolute inset-0 rounded-full pointer-events-none -z-10"
+          className={`pointer-events-none absolute bottom-full mb-2 whitespace-nowrap rounded-ds-full border px-2.5 py-1 text-ds-xs font-semibold shadow-ds-sm ${
+            dockVariant === "right" ? "right-0" : "left-1/2 -translate-x-1/2"
+          } ${isError || isDenied ? "border-line bg-surface-raised text-status-danger" : "border-line bg-surface-raised text-ink"}`}
           aria-hidden="true"
-          style={{
-            transform: "scale(1.35)",
-            background:
-              "radial-gradient(circle at 50% 55%, rgba(253, 224, 71, 0.38) 0%, rgba(251, 191, 36, 0.18) 45%, rgba(251, 191, 36, 0) 72%)",
-            filter: "blur(2px)",
-          }}
-        />
+        >
+          {stateLabel}
+        </span>
       )}
 
-      {/* Ambient purple breathing glow when idle (subtle, behind the gold halo) */}
-      {!isListening && !isObstructed && (
-        <span className="absolute inset-0 rounded-full bg-purple-600/20 anim-agent-glow pointer-events-none -z-10" />
-      )}
-
-      {/* Main Zomato-inspired Jewel Circular Button */}
       <button
         ref={buttonRef}
         type="button"
         data-testid="floating-mic"
-        aria-label="Ask a4ai (AI Voice Agent)"
+        data-state={voiceStatus}
+        tabIndex={hidden ? -1 : 0}
+        aria-label={stateLabel ? `Ask a4ai by voice — ${stateLabel}` : "Ask a4ai by voice"}
         title="Bol kar poochhiye"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className={`group relative flex h-full w-full items-center justify-center rounded-full text-white cursor-pointer touch-none active:scale-95 ${
-          isDragging ? "scale-110 shadow-2xl cursor-grabbing" : heldDown ? "scale-[1.04]" : ""
-        }`}
-        style={{
-          background: isListening
-            ? "radial-gradient(circle at 35% 30%, #FF8A80 0%, #E53935 60%, #B71C1C 100%)"
-            : "radial-gradient(circle at 32% 28%, #D8B4FE 0%, #8B35E8 52%, #581C87 100%)",
-          boxShadow: isListening
-            ? "0 0 0 3px rgba(255,255,255,0.4), 0 14px 32px -4px rgba(229, 57, 53, 0.6)"
-            : "0 0 0 2px rgba(255,255,255,0.35), 0 14px 30px -4px rgba(139, 53, 232, 0.55), inset 0 2px 4px rgba(255,255,255,0.4), inset 0 -3px 6px rgba(0,0,0,0.25)",
-        }}
+        className={`relative flex h-full w-full touch-none items-center justify-center rounded-ds-full shadow-ds-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 ${
+          isListening
+            ? "bg-brand text-brand-on ring-4 ring-brand-soft"
+            : isError
+            ? "border-2 border-status-danger bg-surface text-status-danger"
+            : isDenied
+            ? "border-2 border-line-strong bg-surface text-ink-secondary"
+            : "bg-cta text-cta-fg ring-2 ring-brand"
+        } ${isDragging ? "cursor-grabbing" : "cursor-pointer"} ${heldDown || isDragging ? "ring-offset-2" : ""}`}
       >
-        {/* Subtle glass reflection highlight on upper curve */}
-        <span
-          className="absolute top-1.5 inset-x-3 h-5 rounded-full bg-gradient-to-b from-white/35 to-transparent pointer-events-none"
-          aria-hidden="true"
-        />
-
-        {/* Center icon / status animation */}
-        <div className="relative z-10 flex items-center justify-center">
-          {isProcessing ? (
-            <Loader2 className="h-7 w-7 animate-spin text-white drop-shadow" />
-          ) : isSpeaking ? (
-            <Volume2 className="h-7 w-7 text-white animate-pulse drop-shadow" />
-          ) : isListening ? (
-            <div className="flex items-center gap-1">
-              <span className="h-5 w-1 rounded-full bg-white anim-agent-wave" />
-              <span className="h-7 w-1.5 rounded-full bg-white anim-agent-wave" style={{ animationDelay: "0.2s" }} />
-              <span className="h-4 w-1 rounded-full bg-white anim-agent-wave" style={{ animationDelay: "0.4s" }} />
-            </div>
-          ) : (
-            <Mic className="h-7 w-7 text-white drop-shadow-md transition-transform duration-200 group-hover:scale-110" />
-          )}
-        </div>
-
+        {isProcessing ? (
+          <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+        ) : isSpeaking ? (
+          <Volume2 className="h-6 w-6" aria-hidden="true" />
+        ) : isListening ? (
+          <span className="flex items-center gap-1" aria-hidden="true">
+            <span className="h-4 w-1 rounded-ds-full bg-current anim-agent-wave" />
+            <span className="h-6 w-1 rounded-ds-full bg-current anim-agent-wave" style={{ animationDelay: "0.2s" }} />
+            <span className="h-3 w-1 rounded-ds-full bg-current anim-agent-wave" style={{ animationDelay: "0.4s" }} />
+          </span>
+        ) : isError ? (
+          <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+        ) : isDenied ? (
+          <MicOff className="h-6 w-6" aria-hidden="true" />
+        ) : (
+          <Mic className="h-6 w-6" aria-hidden="true" />
+        )}
       </button>
     </div>
   );

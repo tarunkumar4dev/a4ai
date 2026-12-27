@@ -27,6 +27,8 @@ export const BLOCK_REASON: Record<string, string> = {
   pages_have_ink_but_no_answers:
     "The pages have writing on them, but none of it matched a question — this may not be the answer sheet.",
   almost_nothing_attempted: "Almost none of the paper was attempted, and nothing scored.",
+  assessment_conflict: "Check the answer key, reading or marks on the flagged questions.",
+  mapping_conflict: "Check for a missing, repeated or misplaced answer page.",
   upload_incomplete: "Some pages never reached the checker.",
   upload_telemetry_missing: "The checker could not confirm that every page was read.",
   fallback_model: "A backup system checked this copy.",

@@ -12,7 +12,7 @@
 //   2. Neither (not approved and no ai_result yet)                       → no total (null).
 //   3. Grace marks on top, lowered so that earned + grace never goes above the paper's maximum
 //      (in half marks, as the database does after a re-check). Earned marks themselves are never cut.
-//   4. Final total = earned + grace, to one decimal.
+//   4. Final total = earned + grace, to two decimals.
 //
 // Who sees what:
 //   - students and parents: only the final number — totalText() "21", totalOutOf() "21/40". Never "19+2*",
@@ -21,7 +21,7 @@
 
 import type { GradedQuestion } from "./AiGradeBreakdown";
 
-const round1 = (n: number) => Math.round(n * 10) / 10;
+const roundMarks = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown): number | null => {
   if (v == null || v === "") return null;
   const n = Number(v);
@@ -78,13 +78,13 @@ export function copyTotal(s: TotalInput, paperMax?: number | null): CopyTotal | 
     earned = num(r.teacher_total) ?? num(r.total_marks_awarded) ?? num(s.ai_marks)
       ?? (r.graded_questions ?? []).filter(q => q.counted !== false).reduce((a, q) => a + questionMarks(q), 0);
   }
-  earned = round1(earned);
+  earned = roundMarks(earned);
 
   const max = num(paperMax) || sheetMax(s);
   let grace = stored;
   if (max != null && max > 0 && earned + grace > max) grace = Math.max(0, Math.floor((max - earned) * 2) / 2);
 
-  return { earned, grace, total: round1(earned + grace), max };
+  return { earned, grace, total: roundMarks(earned + grace), max };
 }
 
 /** The final total as a number. null = not checked yet. */

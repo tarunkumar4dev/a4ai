@@ -7,6 +7,7 @@ import { graceOf, isPublishable } from "./checkerExport";
 import { finalTotal } from "./copyTotal";
 import { BUCKET, countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
 import { buildMarkedCopyPdf, markedCopyFileName, markedCopyPages } from "./markedCopyExport";
+export { resendNote } from "./parentResend";
 
 export const LINK_DAYS = 7;
 /** Part of the stored parent PDF's name. Bump it whenever what the PDF draws changes, or an old file with the same
