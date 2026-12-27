@@ -45,6 +45,7 @@ import CopyChecksPanel from "./CopyChecksPanel";
 import KeyReviewDialog from "./KeyReviewDialog";
 import { affectedOverrides, keyPin, needsKeyConfirm, shouldGate, showKeyButton, staleCopies } from "./keyReview";
 import { isTest } from "./parentCopy";
+import { notQueuedNotice } from "./queueNotice";
 import { RESEND_TOAST, resendNote } from "./parentResend";
 import CheckSteps, { currentStep } from "./CheckSteps";
 import { useConfirm } from "./useConfirm";
@@ -295,7 +296,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     const now = new Date().toISOString();   // fresh updated_at: a just-queued copy is never "stuck"
     setSheets(prev => prev.map(s => before.has(s.id) ? { ...s, status: "checking", error: null, updated_at: now } : s));
     try {
-      await enqueueChecks(ids);
+      const { queued } = await enqueueChecks(ids);
+      const notice = notQueuedNotice(ids.length, queued);
+      if (notice) toast.warning(notice, { duration: 10000 });   // the refresh below puts the skipped copies back as they are
       void refresh();
     } catch (e) {
       setSheets(prev => prev.map(s => before.has(s.id) && s.status === "checking" ? before.get(s.id)! : s));
