@@ -76,6 +76,7 @@ import {
 
 const LazyPaperPreviewModal = lazy(() => import("@/components/preview/PaperPreviewModal"));
 import { getBackendApiBase } from "@/lib/apiBase";
+import { bankLinkField, insertWithBankLink } from "@/lib/ncert/bankLink";
 import { contentHash } from "@/lib/ncert/contentHash";
 import { parseOptions } from "@/lib/ncert/optionLabel";
 import {
@@ -1638,9 +1639,10 @@ export default function TestBuilderPage() {
             format: (q as any).format || (q as any).question_type || (q.options && q.options.length > 0 ? "mcq" : "short_answer"),
             position: idx + 1,
             image_url: q.image_url || undefined,
+            ...bankLinkField(q),   // questions.bank_question_id (74): lets real results find this question again
           };
         });
-        const { error: qErr } = await supabase.from("questions").insert(qRows);
+        const { error: qErr } = await insertWithBankLink((rows) => supabase.from("questions").insert(rows), qRows);
         if (!qErr) {
           setSavedPaper({ id: testId, sig });
           return testId;
