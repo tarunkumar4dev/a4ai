@@ -7,11 +7,34 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import ModuleCreator from '../components/ModuleCreator';
 import { supabase } from '@/lib/supabaseClient';
+import { toast } from 'sonner';
+import { LimitCard } from '@/components/LimitCard';
+import { getAuthHeaders } from '@/lib/contestApi';
+import { backendError, planLimitOf, usageChanged, type PlanLimit } from '@/lib/quota';
 import {
-  BookOpen, FileText, Clock, AlertCircle, ChevronDown, ChevronUp,
-  Trash2, Loader2, Sparkles, CheckCircle, XCircle, RefreshCw,
-  Beaker, Lightbulb, AlertTriangle, Brain, ListChecks, Table2,
-  FileImage, Target, Zap, BookMarked, FlaskConical
+  BookOpen,
+  FileText,
+  Clock,
+  AlertCircle,
+  ChevronDown,
+  ChevronUp,
+  Trash2,
+  Loader2,
+  Sparkles,
+  CheckCircle,
+  XCircle,
+  RefreshCw,
+  Lightbulb,
+  AlertTriangle,
+  Brain,
+  ListChecks,
+  Table2,
+  FileImage,
+  Target,
+  Zap,
+  BookMarked,
+  FlaskConical,
+  X,
 } from 'lucide-react';
 
 const API_URL = (
@@ -149,6 +172,7 @@ export const ModulesPage: React.FC = () => {
   const [deletingModule, setDeletingModule] = useState<string | null>(null);
   const [generatingTest, setGeneratingTest] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<any>(null);
+  const [limit, setLimit] = useState<{ moduleId: string; limit: PlanLimit } | null>(null);
   const [expandedTopics, setExpandedTopics] = useState<Record<string, Set<number>>>({});
 
   const fetchModules = useCallback(async () => {
@@ -159,7 +183,7 @@ export const ModulesPage: React.FC = () => {
         setLoading(false);
         return;
       }
-      const res = await fetch(`${API_URL}/modules/list?teacher_id=${teacherId}`);
+      const res = await fetch(`${API_URL}/modules/list?teacher_id=${teacherId}`, { headers: await getAuthHeaders() });
       const data = await res.json();
       if (data.success) {
         setModules(data.modules || []);
@@ -196,7 +220,7 @@ export const ModulesPage: React.FC = () => {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
         const teacherId = sessionData?.session?.user?.id;
-        const res = await fetch(`${API_URL}/modules/${moduleId}?teacher_id=${teacherId}`);
+        const res = await fetch(`${API_URL}/modules/${moduleId}?teacher_id=${teacherId}`, { headers: await getAuthHeaders() });
         const data = await res.json();
         if (data.success && data.summary) {
           setModuleSummary((prev) => ({ ...prev, [moduleId]: data.summary }));
@@ -220,6 +244,7 @@ export const ModulesPage: React.FC = () => {
       const teacherId = sessionData?.session?.user?.id;
       const res = await fetch(`${API_URL}/modules/${moduleId}?teacher_id=${teacherId}`, {
         method: 'DELETE',
+        headers: await getAuthHeaders(),
       });
       const data = await res.json();
       if (data.success) {
@@ -232,72 +257,17 @@ export const ModulesPage: React.FC = () => {
       setDeletingModule(null);
     }
   };
-  
-    const handleDownloadPDF = (moduleId: string) => {
-    const element = document.getElementById(`module-content-${moduleId}`);
-    if (!element) return;
-
-    const printWindow = window.open('', '_blank', 'width=900,height=1200');
-    if (!printWindow) {
-      alert('Please allow popups to download PDF');
-      return;
-    }
-
-    // Grab all stylesheets from parent
-    const styles = Array.from(document.styleSheets)
-      .map(sheet => {
-        try {
-          return Array.from(sheet.cssRules).map(rule => rule.cssText).join('\n');
-        } catch {
-          return '';
-        }
-      })
-      .join('\n');
-
-    const mod = modules.find(m => m.id === moduleId);
-    const title = mod?.title || 'Module';
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>${title}</title>
-          <meta charset="utf-8" />
-          <style>
-            ${styles}
-            @media print {
-              body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-              .no-print { display: none !important; }
-              @page { margin: 15mm; size: A4; }
-            }
-            body { font-family: system-ui, -apple-system, sans-serif; padding: 20px; background: white; }
-          </style>
-        </head>
-        <body>
-          ${element.outerHTML}
-          <script>
-            window.onload = () => {
-              setTimeout(() => {
-                window.print();
-                setTimeout(() => window.close(), 500);
-              }, 500);
-            };
-          </script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
-  };
 
   const handleGenerateTest = async (moduleId: string) => {
     setGeneratingTest(moduleId);
     setTestResult(null);
+    setLimit(null);
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const teacherId = sessionData?.session?.user?.id;
       const res = await fetch(`${API_URL}/modules/${moduleId}/generate-test`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           teacher_id: teacherId,
           num_questions: 10,
@@ -306,10 +276,13 @@ export const ModulesPage: React.FC = () => {
         }),
       });
       const data = await res.json();
-      if (data.success) setTestResult(data.test);
-      else alert(data.error || 'Test generation failed');
+      if (!data.success) throw backendError(data, 'Test generation failed. Please try again.');
+      setTestResult(data.test);
+      usageChanged();
     } catch (err) {
-      alert('Test generation failed. Please try again.');
+      const refused = planLimitOf(err);
+      if (refused) { setLimit({ moduleId, limit: refused }); usageChanged(); }
+      else toast.error('Test generation failed. Please try again.');
     } finally {
       setGeneratingTest(null);
     }
@@ -516,36 +489,38 @@ export const ModulesPage: React.FC = () => {
                       )}
                     </div>
 
-                        {/* Expanded Module Content */}
-                        {expandedModule === mod.id && (
-                          <div className="border-t border-gray-100">
-                            {loadingSummary === mod.id ? (
-                              <div className="flex flex-col items-center justify-center py-12 gap-3">
-                                <div className="w-8 h-8 border-3 border-indigo-200 border-t-indigo-500 rounded-full animate-spin" />
-                                <p className="text-sm text-gray-400">Generating beautiful module...</p>
+                    {/* Expanded Module Details */}
+                    {expandedModule === mod.id && (
+                      <div className="border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 p-4 sm:p-6 space-y-5">
+                        {loadingSummary === mod.id ? (
+                          <div className="flex flex-col items-center justify-center py-10 gap-2">
+                            <Loader2 className="w-6 h-6 border-2 border-orange-500 border-t-transparent rounded-full animate-spin text-orange-500" />
+                            <p className="text-xs text-slate-400 font-semibold">Loading module summary...</p>
+                          </div>
+                        ) : moduleSummary[mod.id] ? (
+                          <>
+                            {/* Overview Box */}
+                            <div className="bg-[#F95D6A] rounded-2xl p-4 sm:p-5 text-white shadow-sm space-y-2">
+                              <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider opacity-90">
+                                <BookOpen className="w-4 h-4" />
+                                <span>Module Overview</span>
                               </div>
-                            ) : moduleSummary[mod.id] ? (
-                              <div className="p-5">
-                                {/* Overview Card */}
-                                <div className="bg-gradient-to-r from-indigo-500 to-blue-600 rounded-2xl p-5 text-white mb-6 shadow-lg">
-                                  <div className="flex items-center gap-2 mb-2 opacity-80">
-                                    <BookOpen className="w-4 h-4" />
-                                    <span className="text-xs font-semibold uppercase tracking-wider">Module Overview</span>
-                                  </div>
-                                  <p className="text-sm leading-relaxed opacity-95">{moduleSummary[mod.id].overview}</p>
-                                  <div className="flex flex-wrap gap-2 mt-4">
-                                    {moduleSummary[mod.id].difficulty_level && (
-                                      <span className="px-3 py-1 bg-white/20 rounded-full text-xs font-semibold backdrop-blur-sm">
-                                        Difficulty: {moduleSummary[mod.id].difficulty_level}
-                                      </span>
-                                    )}
-                                    {moduleSummary[mod.id].estimated_study_time && (
-                                      <span className="px-3 py-1 bg-white/20 rounded-full text-xs font-semibold backdrop-blur-sm">
-                                        ⏱ {moduleSummary[mod.id].estimated_study_time}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
+                              <p className="text-xs sm:text-sm leading-relaxed font-medium opacity-95">
+                                {asText(moduleSummary[mod.id].overview)}
+                              </p>
+                              <div className="flex flex-wrap gap-2 pt-2 border-t border-white/20 text-xs font-black">
+                                {moduleSummary[mod.id].difficulty_level && (
+                                  <span className="bg-white/20 px-2.5 py-0.5 rounded-lg">
+                                    Difficulty: {asText(moduleSummary[mod.id].difficulty_level)}
+                                  </span>
+                                )}
+                                {moduleSummary[mod.id].estimated_study_time && (
+                                  <span className="bg-white/20 px-2.5 py-0.5 rounded-lg">
+                                    ⏱ {asText(moduleSummary[mod.id].estimated_study_time)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
 
                             {/* Topics Accordion */}
                             {asList(moduleSummary[mod.id].topics).length > 0 && (
@@ -617,39 +592,35 @@ export const ModulesPage: React.FC = () => {
                                             </div>
                                           ) : null}
 
-                                              {/* Expanded content */}
-                                              {isExpanded && (
-                                                <div className="mt-2 space-y-2">
-                                                  {renderFormulas(topic.formulas || [])}
-                                                  {renderTables(topic.tables || [])}
-                                                  {renderDiagrams(topic.diagrams_description || [])}
-                                                  {renderApps(topic.real_life_applications || [])}
-                                                  {renderMisconceptions(topic.misconceptions || [])}
-                                                </div>
-                                              )}
-
-                                              {/* Expand hint */}
-                                              {!isExpanded && (topic.formulas?.length || topic.tables?.length || topic.misconceptions?.length || topic.real_life_applications?.length) ? (
-                                                <button
-                                                  onClick={() => toggleTopicExpand(mod.id, i)}
-                                                  className={`mt-2 text-xs ${color.text} font-semibold flex items-center gap-1 hover:opacity-70 transition-opacity`}
+                                          {/* Formulas */}
+                                          {asList(topic.formulas).length > 0 && (
+                                            <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800 space-y-2">
+                                              <p className="text-[11px] font-black uppercase text-purple-700 dark:text-purple-400 flex items-center gap-1">
+                                                <FlaskConical className="w-3.5 h-3.5" />
+                                                <span>Formulas & Equations</span>
+                                              </p>
+                                              {asList(topic.formulas).map((f: any, fi) => (
+                                                <div
+                                                  key={fi}
+                                                  className="bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-purple-200/70 dark:border-purple-900/40"
                                                 >
-                                                  <ChevronDown className="w-3 h-3" /> Show formulas, tables & more
-                                                </button>
-                                              ) : null}
+                                                  <p className="font-mono text-xs font-bold text-purple-800 dark:text-purple-300">
+                                                    {typeof f === 'object' && f ? asText(f.formula) : asText(f)}
+                                                  </p>
+                                                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                                                    {typeof f === 'object' && f ? asText(f.meaning) : ''}
+                                                  </p>
+                                                </div>
+                                              ))}
                                             </div>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                )}
-
-                                {/* Extracted Images */}
-                                {renderImages(moduleImages[mod.id] || [])}
-
-                                {/* Mind Map */}
-                                {moduleSummary[mod.id].mind_map && renderMindMap(moduleSummary[mod.id].mind_map)}
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
 
                             {/* Important Terms */}
                             {asList(moduleSummary[mod.id].important_terms).length > 0 && (
@@ -672,28 +643,46 @@ export const ModulesPage: React.FC = () => {
                               </div>
                             )}
 
-                                {/* Action Buttons */}
-                                <div className="flex items-center gap-3 mt-6 pt-4 border-t border-gray-100">
-                                  <button
-                                    onClick={() => handleGenerateTest(mod.id)}
-                                    disabled={generatingTest === mod.id}
-                                    className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-indigo-500 to-blue-600 text-white text-sm font-semibold rounded-xl hover:from-indigo-600 hover:to-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-md hover:shadow-lg"
-                                  >
-                                    {generatingTest === mod.id ? <><Loader2 className="w-4 h-4 animate-spin" />Generating Test...</> : <><Sparkles className="w-4 h-4" />Generate Test Paper</>}
-                                  </button>
-                                  <button
-                                    onClick={() => handleDelete(mod.id)}
-                                    disabled={deletingModule === mod.id}
-                                    className="flex items-center gap-1.5 px-4 py-3 text-red-500 text-sm font-semibold rounded-xl hover:bg-red-50 border border-red-200 disabled:opacity-50 transition-all"
-                                  >
-                                    {deletingModule === mod.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                                    Delete
-                                  </button>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="p-6 text-center text-gray-400 text-sm">No summary available.</div>
-                            )}
+                            {limit?.moduleId === mod.id && <LimitCard limit={limit.limit} />}
+
+                            {/* Action Buttons */}
+                            <div className="flex items-center gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                              <button
+                                onClick={() => handleGenerateTest(mod.id)}
+                                disabled={generatingTest === mod.id}
+                                className="flex-1 py-3 px-4 rounded-xl font-black text-xs sm:text-sm text-white transition-all shadow-md active:scale-[0.99] disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
+                                style={{ background: 'linear-gradient(135deg, #FF7043, #E64A19)' }}
+                              >
+                                {generatingTest === mod.id ? (
+                                  <>
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                    <span>Generating Test Paper...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Sparkles className="w-4 h-4" />
+                                    <span>Generate Test Paper</span>
+                                  </>
+                                )}
+                              </button>
+
+                              <button
+                                onClick={() => handleDelete(mod.id)}
+                                disabled={deletingModule === mod.id}
+                                className="px-4 py-3 text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-xl text-xs sm:text-sm font-bold disabled:opacity-50 transition-colors cursor-pointer flex items-center gap-1.5"
+                              >
+                                {deletingModule === mod.id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-4 h-4" />
+                                )}
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="p-4 text-center text-slate-400 text-xs">
+                            No summary available for this module.
                           </div>
                         )}
                       </div>

@@ -6,6 +6,8 @@
 
 import React, { useState, useRef } from 'react';
 import { supabase } from '@/lib/supabaseClient';
+import { LimitCard } from '@/components/LimitCard';
+import { backendError, planLimitOf, usageChanged, type PlanLimit } from '@/lib/quota';
 import { useAuth } from '@/providers/AuthProvider';
 import {
   Upload,
@@ -92,6 +94,7 @@ export const WorksheetGenerator: React.FC = () => {
   const [pdfs, setPdfs] = useState<Partial<Record<DocType, Blob>>>({});
   const [pdfState, setPdfState] = useState<Record<DocType, PdfState>>({ student: 'idle', answer_key: 'idle' });
   const buildIdRef = useRef(0); // a newer worksheet / reset ignores PDFs still on their way for the old one
+  const [limit, setLimit] = useState<PlanLimit | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -172,6 +175,7 @@ export const WorksheetGenerator: React.FC = () => {
     }
 
     setError('');
+    setLimit(null);
     setStep('generating');
 
     try {
@@ -217,24 +221,28 @@ export const WorksheetGenerator: React.FC = () => {
       if (!res.ok) {
         const text = await res.text();
         let msg = `Server error (${res.status})`;
+        let body: any = null;
         try {
-          const j = JSON.parse(text);
-          const d = j.detail;
-          msg = typeof d === 'string' ? d : (d?.message || d?.error || j.error || j.message || msg);
+          body = JSON.parse(text);
+          const d = body.detail;
+          msg = typeof d === 'string' ? d : (d?.message || d?.error || body.error || body.message || msg);
         } catch {}
-        throw new Error(msg);
+        const refusal = backendError(body, msg);
+        throw planLimitOf(refusal) ? refusal : new Error(msg);
       }
       const data = await res.json();
       if (!data.success) {
-        const d = data.detail;
-        throw new Error(typeof d === 'string' ? d : data.error || 'Generation failed');
+        throw backendError(data, 'Generation failed');
       }
 
+      usageChanged();
       setWorksheetData(data.worksheet);
       setStep('preview');
       void buildPdfs(data.worksheet);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to generate worksheet');
+      const refused = planLimitOf(err);
+      if (refused) { setLimit(refused); usageChanged(); }
+      else setError(err instanceof Error ? err.message : 'Failed to generate worksheet');
       setStep('upload');
     }
   };
@@ -266,13 +274,15 @@ export const WorksheetGenerator: React.FC = () => {
     });
     if (!res.ok) {
       let detail = `PDF could not be made (HTTP ${res.status})`;
+      let body: any = null;
       try {
-        const j = await res.json();
-        if (typeof j?.detail === 'string') detail = j.detail;
+        body = await res.json();
+        if (typeof body?.detail === 'string') detail = body.detail;
       } catch {
         // not JSON
       }
-      throw new Error(detail);
+      const refusal = backendError(body, detail);
+      throw planLimitOf(refusal) ? refusal : new Error(detail);
     }
     const blob = await res.blob();
     if (!blob.size) throw new Error('The PDF came back empty. Please try again.');
@@ -300,6 +310,7 @@ export const WorksheetGenerator: React.FC = () => {
 
   const handleDownload = async (docType: DocType) => {
     setError('');
+    setLimit(null);
     const ready = pdfs[docType];
     if (ready) {
       await saveBlob(ready, fileNameFor(docType));
@@ -316,7 +327,9 @@ export const WorksheetGenerator: React.FC = () => {
     } catch (err: any) {
       if (id !== buildIdRef.current) return;
       setPdfState((s) => ({ ...s, [docType]: 'error' }));
-      setError(err?.message || 'Download failed');
+      const refused = planLimitOf(err);
+      if (refused) { setLimit(refused); usageChanged(); }
+      else setError(err?.message || 'Download failed');
     }
   };
 
@@ -664,6 +677,7 @@ export const WorksheetGenerator: React.FC = () => {
             </div>
 
             {/* Error Message */}
+            {limit && <LimitCard limit={limit} />}
             {error && (
               <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-bold flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
@@ -771,6 +785,8 @@ export const WorksheetGenerator: React.FC = () => {
               ))}
             </div>
           </div>
+
+          {limit && <LimitCard limit={limit} />}
 
           {error && (
             <div role="alert" className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-bold flex items-start gap-2">
