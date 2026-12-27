@@ -52,7 +52,7 @@ export function regenerateErrorMessage(err: unknown): string {
   const e = err as { status?: number; detail?: unknown } | null;
   if (e?.status === 429 || e?.status === 502 || e?.status === 503) {
     if (typeof e.detail === "string" && e.detail.trim() && !e.detail.trim().startsWith("{")) return e.detail;
-    return e.status === 429 ? "Too many tries. Wait a minute and try again." : "The AI could not make a new question. Try again.";
+    return e.status === 429 ? "Too many tries. Wait a minute and try again." : "Could not generate a new question. Try again.";
   }
   if (e?.status === 401) return "Please sign in to regenerate a question.";
   return "Could not regenerate this question. Your paper is unchanged.";
