@@ -51,9 +51,10 @@ export function getDocumentPresentationConfig(
     return {
       documentType: "assignment",
       titleLabel: "Assignment",
-      showMarks: false,
+      // marks and the instructions line print only when the paper carries them; assignments have no time
+      showMarks: true,
       showTimeAllowed: false,
-      showGeneralInstructions: false,
+      showGeneralInstructions: true,
       showSectionHeadings: false,
       showTypeSubheadings: ASSIGNMENT_TYPE_SUBHEADINGS_ENABLED && distinctTypeCount > 1,
       continuousNumbering: true,
