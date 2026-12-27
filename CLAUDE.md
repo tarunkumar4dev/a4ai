@@ -961,7 +961,8 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   submit-contact is no longer called by the app. Teacher login: "Only teachers added by a4ai can sign in." + Book Demo; "Email me a sign-in link"
   shows only after a failed try. Landing THEMES moved to `src/components/landing/themes.ts`.
   Tests: `src/lib/demo.test.ts`, `supabase/tests/73_demo_bookings_test.py`, `tests/e2e/book-demo.spec.ts`.
-- [ ] Secret GMAIL_APP_PASSWORD (Edge Functions → Secrets) → `supabase functions deploy book-demo` → deploy frontend → one real test booking. Frontend before the function = visitors see "couldn't save" + an email link.
+- [x] Secret GMAIL_APP_PASSWORD set + book-demo deployed on live (26 Dec; GET answers 200).
+- [ ] Deploy the frontend → one real test booking from another email address (no real mail has been sent yet).
 - Known: changing the Google password deletes the App Password → mails stop (bookings are still saved, mail_error says why). The joining link
   is sent by hand: the team mail has a one-tap "Add to Google Calendar and invite them".
 
