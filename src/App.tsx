@@ -96,6 +96,7 @@ const PracticeHome = lazy(() => import("./pages/practice/PracticeHome"));
 const PracticeSession = lazy(() => import("./pages/practice/PracticeSession"));
 const PYQAdminPage = lazy(() => import("./pages/admin/PYQAdminPage"));
 const AnswerKeyAdminPage = lazy(() => import("./pages/admin/AnswerKeyAdminPage"));
+const CostDashboardPage = lazy(() => import("./pages/admin/CostDashboardPage"));
 
 /* ---------- Students / Notes / Settings ---------- */
 const StudentsPage = lazy(() => import("./pages/StudentsPage"));
@@ -488,6 +489,8 @@ const App = () => {
                       <Route path="/practice/pyq-session" element={<Navigate to="/practice" replace />} />
                       <Route path="/admin/pyq" element={<RoleRoute allow={['admin']}><PYQAdminPage /></RoleRoute>} />
                       <Route path="/admin/answer-keys" element={<RoleRoute allow={['admin']}><AnswerKeyAdminPage /></RoleRoute>} />
+                      {/* institute admins pass this guard; the endpoint answers 403 to all but the platform admin (page shows "Not allowed") */}
+                      <Route path="/admin/costs" element={<RoleRoute allow={['admin']}><CostDashboardPage /></RoleRoute>} />
 
                       <Route path="/dashboard/practice" element={<Navigate to="/practice" replace />} />
                       <Route path="/practice/chemistry" element={<Navigate to="/practice?class=10&subject=Science" replace />} />
