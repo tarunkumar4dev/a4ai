@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -8,11 +8,9 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabaseClient";
 import { isInAppBrowser, IN_APP_BROWSER_MESSAGE, rememberPassword, normalizeIndianPhone, INVALID_PHONE_MESSAGE, OTP_SENT_MESSAGE, friendlyOtpError } from "@/lib/authHelpers";
 import OtpHelp from "@/components/auth/OtpHelp";
-import { useAuth } from "@/providers/AuthProvider";
 import {
   Eye, EyeOff, User, Mail, ArrowLeft,
-  GraduationCap, School, Building2,
-  CheckCircle2, MailCheck
+  GraduationCap, MailCheck
 } from "lucide-react";
 import { Helmet } from "react-helmet";
 import Navbar from "@/components/Navbar";
@@ -23,30 +21,18 @@ import { WAF } from "@/lib/security/waf";
 import { SmartCaptcha } from "@/components/security/SmartCaptcha";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
-import { redirectToHome } from "@/lib/homeRoute";
-
-type Role = "student" | "teacher" | "institute";
-
-const VALID_ROLES: Role[] = ["student", "teacher", "institute"];
-const isValidRole = (r: string | null): r is Role => !!r && VALID_ROLES.includes(r as Role);
+import AccountChooser from "@/components/auth/AccountChooser";
+import { rememberLoginAs } from "@/lib/teacherLogin";
 
 const formatPhoneForIndia = (phone: string): string => normalizeIndianPhone(phone) || phone.trim();
 
-const ROLES = [
-  { id: "student" as Role, title: "Student", icon: GraduationCap, color: "text-blue-500", bg: "bg-blue-50", ring: "ring-blue-200", desc: "Contests, practice & flashcards" },
-  { id: "teacher" as Role, title: "Teacher", icon: School, color: "text-slate-900", bg: "bg-slate-50", ring: "ring-slate-200", desc: "Tests, copy checking & classes" },
-  { id: "institute" as Role, title: "Institute", icon: Building2, color: "text-green-600", bg: "bg-green-50", ring: "ring-green-200", desc: "Batches, staff & attendance" },
-];
-
 export default function SignupPage() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const { toast } = useToast();
-  const { session, role: existingRole } = useAuth();
 
-  // Role from ?role= query param (deep link / role-picker step)
+  // Only students can sign up; teachers are added by the a4ai team (72_teacher_access_list.sql)
   const roleParam = searchParams.get("role");
-  const selectedRole: Role | null = isValidRole(roleParam) ? roleParam : null;
 
   const [isLoading, setIsLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
@@ -68,13 +54,7 @@ export default function SignupPage() {
 
   const [formValues, setFormValues] = useState({
     name: "", email: "", password: "", confirmPassword: "", acceptTerms: false, phone: "",
-    instituteName: "",
   });
-
-  // If already logged in, redirect via the shared helper
-  useEffect(() => {
-    if (session) { void redirectToHome(navigate, existingRole); }
-  }, [session, existingRole, navigate]);
 
   // Timer countdown
   useEffect(() => {
@@ -96,18 +76,8 @@ export default function SignupPage() {
     setFormValues((p) => ({ ...p, [name]: type === "checkbox" ? checked : value }));
   };
 
-  const pickRole = (role: Role) => {
-    setSearchParams({ role }, { replace: false });
-    formMountTime.current = Date.now();
-  };
-
-  const goBackToRolePicker = () => {
-    setSearchParams({}, { replace: false });
-  };
-
-  // ── OAuth redirect URL with role encoded ──
-  const oauthRedirectUrl = (role: Role) =>
-    `${window.location.origin}/auth/callback?signup_role=${role}`;
+  // Email confirmation / Google come back here; the role travels with the account (metadata) or loginAs
+  const redirectUrl = `${window.location.origin}/auth/callback?signup_role=student`;
 
   // ── Send OTP ──
   const sendOtp = async () => {
@@ -150,19 +120,17 @@ export default function SignupPage() {
 
   // ── Google Signup ──
   const handleGoogleSignup = async () => {
-    if (!selectedRole) return;
     if (isInAppBrowser()) {
       toast({ title: "Switch browser", description: IN_APP_BROWSER_MESSAGE, variant: "destructive" });
       return;
     }
     setIsLoading(true);
     try {
-      // Primary: role in the redirect URL. Belt-and-suspenders: also in localStorage.
-      localStorage.setItem("a4ai_pending_role", selectedRole);
+      rememberLoginAs("student");
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: oauthRedirectUrl(selectedRole),
+          redirectTo: redirectUrl,
           queryParams: { access_type: "offline", prompt: "consent" },
         },
       });
@@ -173,47 +141,9 @@ export default function SignupPage() {
     }
   };
 
-  // ── After signup: institute role → create institute, then redirect ──
-  const afterSignup = async (role: Role) => {
-    if (role === "institute" && formValues.instituteName.trim()) {
-      try {
-        const { error } = await supabase.rpc("create_institute", { p_name: formValues.instituteName.trim() });
-        if (error) {
-          const msg = (error.message || "").toLowerCase();
-          if (msg.includes("duplicate") || msg.includes("slug") || msg.includes("unique")) {
-            toast({ title: "Name taken", description: "Try a different institute name.", variant: "destructive" });
-          } else {
-            console.warn("create_institute failed:", error.message);
-          }
-        }
-      } catch { /* non-fatal: user lands on /institute and can create it there */ }
-      // Full reload so get_my_access picks up the new admin role
-      window.location.assign("/institute");
-      return;
-    }
-    await redirectToHome(navigate, role);
-  };
-
-  // ── updateUser with one retry (for phone OTP path) ──
-  const updateUserRoleWithRetry = async (role: Role) => {
-    const attempt = () => supabase.auth.updateUser({ data: { role } });
-    const { error } = await attempt();
-    if (error) {
-      await new Promise((r) => setTimeout(r, 1000));
-      const { error: e2 } = await attempt();
-      if (e2) {
-        navigate("/select-role", { replace: true });
-        return false;
-      }
-    }
-    return true;
-  };
-
   // ── Submit (Email or Phone OTP) ──
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedRole) return;
-    const currentRole = selectedRole;
 
     const wafCheck = WAF.inspectPayload({ name: formValues.name, email: formValues.email, password: formValues.password, phone: formValues.phone, honeypot });
     if (!wafCheck.isSafe) {
@@ -234,6 +164,7 @@ export default function SignupPage() {
     }
 
     setIsLoading(true);
+    rememberLoginAs("student"); // FinishLogin (App: AuthGateForAuthPages) takes over once there is a session
     try {
       if (signupMethod === "email") {
         if (formValues.password !== formValues.confirmPassword) {
@@ -242,29 +173,19 @@ export default function SignupPage() {
         if (!formValues.acceptTerms) {
           toast({ title: "Accept terms to continue", variant: "destructive" }); setIsLoading(false); return;
         }
-        if (currentRole === "institute" && !formValues.instituteName.trim()) {
-          toast({ title: "Enter your institute name", variant: "destructive" }); setIsLoading(false); return;
-        }
-
-        const metadata: Record<string, string> = { full_name: formValues.name, role: currentRole };
-        if (currentRole === "institute") metadata.institute_name = formValues.instituteName.trim();
         const { data, error } = await supabase.auth.signUp({
           email: formValues.email.trim(),
           password: formValues.password,
           options: {
-            data: metadata,
-            emailRedirectTo: oauthRedirectUrl(currentRole),
+            data: { full_name: formValues.name, role: "student" },
+            emailRedirectTo: redirectUrl,
           },
         });
         if (error) throw error;
         if (data.session) {
           RiskEngine.recordSuccess(identifier);
-          await rememberPassword(formValues.email.trim(), formValues.password, formValues.name);
-          await afterSignup(currentRole);
+          void rememberPassword(formValues.email.trim(), formValues.password, formValues.name);
         } else {
-          if (currentRole === "institute" && formValues.instituteName.trim()) {
-            localStorage.setItem("a4ai_pending_institute_name", formValues.instituteName.trim());
-          }
           setEmailVerificationSent(true);
           toast({ title: "Verification Email Sent", description: "Click the confirmation link sent to your inbox." });
         }
@@ -273,18 +194,13 @@ export default function SignupPage() {
         if (otpCode.length !== 6) {
           toast({ title: "Enter 6-digit OTP", variant: "destructive" }); setIsLoading(false); return;
         }
-        const { data, error } = await supabase.auth.verifyOtp({
+        const { error } = await supabase.auth.verifyOtp({
           phone: formatPhoneForIndia(formValues.phone),
           token: otpCode,
           type: "sms",
         });
         if (error) throw error;
-        if (data.user && !data.user.user_metadata?.role) {
-          const ok = await updateUserRoleWithRetry(currentRole);
-          if (!ok) return;
-        }
         RiskEngine.recordSuccess(identifier);
-        await afterSignup(currentRole);
       }
     } catch (error: unknown) {
       const err = error as Error;
@@ -302,59 +218,19 @@ export default function SignupPage() {
     }
   };
 
-  // ── STEP 1: Role Picker ──
-  const renderRolePicker = () => (
-    <div className="w-full max-w-[440px] mx-auto rounded-[24px] border border-[#E5E7EB] bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(17,17,17,0.06)] flex flex-col">
-      <Button variant="ghost" size="sm" onClick={() => navigate("/login")} className="mb-4 -ml-2 rounded-full w-fit text-[#5D6570] hover:bg-[#F7F8FA]">
-        <ArrowLeft className="w-4 h-4 mr-2" /> Back to Sign In
-      </Button>
-
-      <div className="mb-6">
-        <h1 className="font-halenoir text-3xl sm:text-4xl font-bold tracking-[-0.02em] text-[#1B1B1B]">Who are you?</h1>
-        <p className="text-sm text-slate-500 mt-2">Choose your role to get started</p>
-      </div>
-
-      <div className="space-y-3">
-        {ROLES.map((r) => (
-          <button
-            key={r.id}
-            onClick={() => pickRole(r.id)}
-            className={`w-full flex items-center gap-4 p-5 rounded-2xl border-2 transition-all text-left hover:shadow-md hover:border-[#111111] bg-white border-[#E5E7EB]`}
-          >
-            <div className={`w-12 h-12 ${r.bg} rounded-xl flex items-center justify-center shrink-0`}>
-              <r.icon className={`w-6 h-6 ${r.color}`} />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[15px] font-bold text-slate-900">{r.title}</p>
-              <p className="text-[12px] text-slate-500 mt-0.5">{r.desc}</p>
-            </div>
-          </button>
-        ))}
-      </div>
-
-      <p className="text-center text-sm font-medium text-slate-600 mt-6">
-        Already have an account?{" "}
-        <Link to="/login" className="font-bold text-black hover:underline">Sign in</Link>
-      </p>
-    </div>
-  );
-
-  // ── STEP 2: Signup Form (scoped to selectedRole) ──
   const renderForm = () => {
-    const roleMeta = ROLES.find((r) => r.id === selectedRole)!;
-
     return (
       <div className="w-full max-w-[440px] mx-auto rounded-[24px] border border-[#E5E7EB] bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(17,17,17,0.06)] flex flex-col">
-        <Button variant="ghost" size="sm" onClick={goBackToRolePicker} className="mb-4 -ml-2 rounded-full w-fit text-[#5D6570] hover:bg-[#F7F8FA]">
-          <ArrowLeft className="w-4 h-4 mr-2" /> Change role
+        <Button variant="ghost" size="sm" onClick={() => navigate("/signup")} className="mb-4 -ml-2 rounded-full w-fit text-[#5D6570] hover:bg-[#F7F8FA]">
+          <ArrowLeft className="w-4 h-4 mr-2" /> Back
         </Button>
 
         <div className="mb-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className={`w-9 h-9 ${roleMeta.bg} rounded-lg flex items-center justify-center`}>
-              <roleMeta.icon className={`w-4.5 h-4.5 ${roleMeta.color}`} />
+            <div className="w-9 h-9 bg-blue-50 rounded-lg flex items-center justify-center">
+              <GraduationCap className="w-5 h-5 text-blue-500" />
             </div>
-            <span className="text-xs font-bold uppercase tracking-widest text-slate-500">{roleMeta.title} Account</span>
+            <span className="text-xs font-bold uppercase tracking-widest text-slate-500">Student account</span>
           </div>
           <h1 className="font-halenoir text-3xl sm:text-4xl font-bold tracking-[-0.02em] text-[#1B1B1B]">Create Account</h1>
         </div>
@@ -398,7 +274,7 @@ export default function SignupPage() {
                   <p className="mt-1 opacity-90 leading-relaxed">
                     We have sent a verification link to <strong>{formValues.email}</strong>. Check your inbox and click the link to activate your account.
                   </p>
-                  <Link to="/login" className="inline-block mt-2 font-bold underline text-emerald-800">Go to Sign In &rarr;</Link>
+                  <Link to="/login?as=student" className="inline-block mt-2 font-bold underline text-emerald-800">Go to Sign In &rarr;</Link>
                 </div>
               </div>
             )}
@@ -443,17 +319,6 @@ export default function SignupPage() {
               </div>
             ) : (
               <div className="space-y-3">
-                {/* Institute Name — only for institute signup */}
-                {selectedRole === "institute" && (
-                  <div className="space-y-1">
-                    <Label htmlFor="signup-institute" className="text-[12px] font-semibold text-[#374151] ml-1">Institute Name</Label>
-                    <div className="relative">
-                      <Building2 className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                      <Input id="signup-institute" name="instituteName" required value={formValues.instituteName} onChange={onChange} className="h-11 rounded-xl pl-11 bg-white border-[#E5E7EB] text-[#1B1B1B]" placeholder="Delhi Public School" />
-                    </div>
-                  </div>
-                )}
-
                 <div className="space-y-1">
                   <Label htmlFor="signup-name" className="text-[12px] font-semibold text-[#374151] ml-1">Full Name</Label>
                   <div className="relative">
@@ -515,7 +380,7 @@ export default function SignupPage() {
 
             <p className="text-center text-sm font-medium text-slate-600">
               Already have an account?{" "}
-              <Link to="/login" className="font-bold text-black hover:underline">Sign in</Link>
+              <Link to="/login?as=student" className="font-bold text-black hover:underline">Sign in</Link>
             </p>
           </form>
         </div>
@@ -523,17 +388,26 @@ export default function SignupPage() {
     );
   };
 
+  // old links: a teacher / institute can only sign in
+  if (roleParam === "teacher" || roleParam === "institute") return <Navigate to="/login?as=teacher" replace />;
+
   return (
     <div className="min-h-screen w-full flex flex-col items-center bg-white px-4 sm:px-6 overflow-x-hidden">
       <Helmet>
-        <title>{selectedRole ? `Create ${selectedRole} account — a4ai` : "Create your account — a4ai"}</title>
-        <meta name="description" content="Sign up for a4ai as a student, teacher or institute. Create test papers, check copies and run classes." />
+        <title>Create your account — a4ai</title>
+        <meta name="description" content="Create a student account on a4ai for contests, practice and flashcards." />
         <link rel="canonical" href="https://a4ai.in/signup" />
       </Helmet>
       <Navbar />
 
       <main id="main-content" className="max-w-6xl w-full grid grid-cols-1 lg:grid-cols-[440px_1fr] gap-8 lg:gap-12 items-center pt-24 sm:pt-28 pb-10">
-        {selectedRole ? renderForm() : renderRolePicker()}
+        {roleParam === "student" ? renderForm() : (
+          <AccountChooser
+            title="Create your account"
+            onPick={(as) => navigate(as === "student" ? "/signup?role=student" : "/login?as=teacher")}
+            footer={<p>Already have an account? <Link to="/login" className="font-bold text-black hover:underline">Sign in</Link></p>}
+          />
+        )}
 
         <div className="hidden lg:flex items-center justify-center p-10 h-[560px] rounded-[28px] bg-[#7CC6FE]">
           <AuthCharacters />

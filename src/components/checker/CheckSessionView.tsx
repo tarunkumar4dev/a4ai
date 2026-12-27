@@ -13,15 +13,16 @@ import MathText from "../MathText";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ArrowLeft, Trash2, BarChart3, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, ClipboardList, Download, Eye, EyeOff, FileText, FileUp, Gauge, KeyRound, Loader2, MessageCircle, Pencil, Plus, RotateCw, ScanSearch, Sparkles, Trophy, UserPlus, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Trash2, BarChart3, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, ClipboardList, Download, DownloadCloud, Eye, EyeOff, FileText, FileUp, Gauge, KeyRound, Loader2, MessageCircle, Pencil, Plus, RotateCw, ScanSearch, Send, Sparkles, Trophy, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
-import { AiQuestionList, AdviceSummary, CopyReliabilitySummary, QuestionAdvice, type Advice, type GradedQuestion, type Solutions } from "./AiGradeBreakdown";
+import { AiQuestionList, AdviceSummary, CopyReliabilitySummary, QuestionAdvice, type Advice, type AiResult, type GradedQuestion, type OverrideFn, type Solutions } from "./AiGradeBreakdown";
 import {
   compressedText, deleteCheckSession, enqueueChecks, removeFiles, removeSheetOutputs, renameCheckSession,
   approveCheckedCopy,
   adviceMissingNote, applyLeniency, leniencyPlan, LENIENCY_ENABLED, type LeniencyPlan,
+  editQuestionMarks, TEACHER_EDIT_ENABLED,
   requestRubric, sessionJobs, sessionSheets, pollSheets, setGraceMarks, signedUrls, uploadPages, upgradeCheckSession, freshAdvancedParts, setPaperTotal,
   MAX_PAGES, STRICTNESS_LABEL,
   type CheckJob, type CheckSession, type CheckSheet, type PdfShrinkEvent, type SheetStatus,
@@ -39,6 +40,7 @@ import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import CheckLeaderboard from "./CheckLeaderboard";
 import StudentPicker from "./StudentPicker";
 import ParentCopiesDialog from "./ParentCopiesDialog";
+import type { ParentStatus } from "./useParentProgress";
 import CopyChecksPanel from "./CopyChecksPanel";
 import KeyReviewDialog from "./KeyReviewDialog";
 import { affectedOverrides, keyPin, needsKeyConfirm, shouldGate, showKeyButton, staleCopies } from "./keyReview";
@@ -50,6 +52,7 @@ import { useEditDialog } from "./useEditDialog";
 import ActionsMenu, { type Action } from "./ActionsMenu";
 import { useMyScope } from "@/hooks/useMyScope";
 import { useBackToClose } from "@/hooks/useBackToClose";
+import { showBothActions, SEND_BOTH_TOOLTIP } from "./downloadBoth";
 
 const STATUS: Record<SheetStatus, { label: string; cls: string; dot: string; tone: string }> = {
   pending:  { label: "No copy",   cls: "bg-gray-100 text-gray-600 ring-1 ring-inset ring-gray-200",         dot: "bg-gray-400",    tone: "text-gray-500" },
@@ -138,7 +141,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const noClassAssigned = !scope.loading && inInstitute && scope.batches.length === 0;
   const [picking, setPicking] = useState(false);
   const [showParents, setShowParents] = useState(false);
-  const openedChats = useRef(new Set<string>());
+  const parentProgress = useRef(new Map<string, ParentStatus>());
   const { ask, dialog } = useConfirm();
   const { edit, dialog: editDialog } = useEditDialog();
   const [pickAll, setPickAll] = useState(false);
@@ -536,6 +539,33 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     }
   }
 
+  /** The teacher's own marks for ONE question (server flag CHECKER_TEACHER_EDIT, UI flag VITE_TEACHER_EDIT).
+   *
+   *  The server keeps the AI's number (marks_awarded, and original_ai_marks from the first edit on), writes the
+   *  teacher's to teacher_marks and recomputes ai_result.teacher_total the OR-aware way, so every surface that
+   *  goes through copyTotal follows at once. It does NOT clear review_blocked: a held copy still has to be
+   *  approved afterwards, which is why editing is offered on copies waiting for review as well.
+   *
+   *  Errors are rethrown on purpose - the row shows the server's sentence next to the box. */
+  async function editMarks(sheetId: string, qNo: string, marks: number, note: string) {
+    const out = await editQuestionMarks(sheetId, qNo, marks, note);
+    const r = sheetsRef.current.find(x => x.id === sheetId)?.ai_result as AiResult | null | undefined;
+    if (r) {
+      const qs = (r.graded_questions || []).map(g => g.q_no !== out.question_label ? g : {
+        ...g, teacher_marks: out.teacher_marks,
+        original_ai_marks: g.original_ai_marks ?? out.original_ai_marks,
+        teacher_edit_reason: note.trim() || null,
+      });
+      patchSheet(sheetId, {
+        ai_result: { ...r, graded_questions: qs, teacher_total: out.new_total,
+          overridden_questions: qs.filter(g => g.teacher_marks != null).length },
+        teacher_edited: true,
+      });
+    }
+    void load();        // the stored row wins (final_marks on an approved copy, and anything the trigger does)
+    toast.success(`Q${out.question_label}: ${out.teacher_marks} / ${out.max_marks}`);
+  }
+
   /** Give one question to the whole class, or take it back (migration 56).
    *
    *  The decision is about the QUESTION, so it reaches every copy of this paper the teacher has checked,
@@ -619,6 +649,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     }
   }
 
+  /** "Download both" (advanced checks): the advanced report and the checked copy, one after the other. Each
+   *  download reuses downloadChecked, which shows its own progress / failure toast — so if one artifact can't
+   *  be made, the other is still downloaded and only the failing one reports an error. */
+  async function downloadBoth(s: CheckSheet) {
+    if (!session) return;
+    await downloadChecked(s, "report");
+    await downloadChecked(s, "marked");
+  }
+
   async function removeStudent(s: CheckSheet) {
     if (!(await ask({
       title: `Remove ${nameOf(s)} from this check?`,
@@ -642,6 +681,15 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
         label: pdfLabel[kind], icon: Download, disabled: downloading.has(`${s.id}/${kind}`),
         onSelect: () => void downloadChecked(s, kind),
       })),
+      // Advanced checks only (VITE_DOWNLOAD_BOTH=on). The whole check's report_level is "advanced" after an
+      // Upgrade to Advanced, so these follow the upgrade automatically. "Download both" reuses the two downloads
+      // above; "Send both to parents" is disabled until a function exists that sends BOTH to a parent.
+      showBothActions(session?.report_level, done) &&
+        { label: "Download both", icon: DownloadCloud,
+          disabled: downloading.has(`${s.id}/report`) || downloading.has(`${s.id}/marked`),
+          onSelect: () => void downloadBoth(s) },
+      showBothActions(session?.report_level, done) &&
+        { label: "Send both to parents", icon: Send, disabled: true, title: SEND_BOTH_TOOLTIP, onSelect: () => {} },
       done && { label: graceOf(s) ? `Change grace marks (+${graceOf(s)})` : "Give grace marks", icon: CirclePlus, onSelect: () => void giveGrace(s) },
       { label: "Edit name & roll no", icon: Pencil, onSelect: () => void editStudent(s) },
       s.status === "uploaded" && s.pages.length > 0 && { label: "Check this copy", icon: ScanSearch, onSelect: () => void enqueue([s.id]) },
@@ -1264,7 +1312,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
 
       {showParents && !blind && user && isTest(session) && (
         <ParentCopiesDialog session={session} sheets={sheets} teacherId={user.id} allowManual={canAddByName}
-          opened={openedChats.current} onClose={() => setShowParents(false)} stale={stale}
+          memory={parentProgress.current} onClose={() => setShowParents(false)} stale={stale}
           onResent={id => setSheets(prev => prev.map(x => x.id === id ? { ...x, parent_link_revoked_at: null, parent_link_revoked_reason: null } : x))} />
       )}
 
@@ -1308,6 +1356,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           onApprove={() => void approveCopy(open)}
           onGiveToClass={LENIENCY_ENABLED ? ((qNo, given) => void giveQuestionToClass(qNo, given)) : undefined}
           givenToClass={givenToClass}
+          onOverride={TEACHER_EDIT_ENABLED
+            ? ((qNo, marks, note) => editMarks(open.id, qNo, marks, note))
+            : undefined}
           onDownload={downloadChecked}
           downloading={downloading}
           onRemove={() => void removeStudent(open)}
@@ -1384,7 +1435,7 @@ function SchemeList({ session }: { session: CheckSession }) {
 }
 
 /* ── One student's copy: camera → pages → check → review → approve ── */
-function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onApprove, onRemove, onGiveToClass, givenToClass, onDownload, downloading }: {
+function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote, position, onClose, onPrev, onNext, onNextCopy, nextIsNew, onChange, onCheck, onEdit, onRecheck, onGrace, onApprove, onRemove, onGiveToClass, givenToClass, onOverride, onDownload, downloading }: {
   sheet: CheckSheet; displayName: string; blind: boolean; session: CheckSession; userId: string;
   /** while "checking": what the copy waits for (scheme / server / daily limit) */
   checkingNote: string;
@@ -1400,6 +1451,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
   /** Give one question to the whole class, or take it back (migration 56). Absent when the flag is off. */
   onGiveToClass?: (qNo: string, given: boolean) => void;
   givenToClass?: Set<string>;
+  /** Set this copy's marks question by question (CHECKER_TEACHER_EDIT). Absent when the flag is off. */
+  onOverride?: OverrideFn;
   onDownload: (s: CheckSheet, kind: PdfKind, urls: Record<string, string>) => void;
   downloading: Set<string>;
 }) {
@@ -1719,7 +1772,8 @@ function StudentCopy({ sheet, displayName, blind, session, userId, checkingNote,
               <div className="ck-panel overflow-hidden rounded-2xl">
                 {r.reliability && <div className="border-b border-gray-100 px-3 py-2.5 sm:px-6"><CopyReliabilitySummary r={r.reliability} /></div>}
                 <AiQuestionList questions={r.graded_questions || []}
-                  onGiveToClass={onGiveToClass} givenToClass={givenToClass} />
+                  onGiveToClass={onGiveToClass} givenToClass={givenToClass}
+                  onOverride={onOverride} halfStep={!!onOverride} showCheckedMarks={!!onOverride} />
               </div>
               {(sessionSolutions || sheetAdvice) && (
                 <AdvancedDetails questions={r.graded_questions || []} solutions={sessionSolutions} advice={sheetAdvice} />

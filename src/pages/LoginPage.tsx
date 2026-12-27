@@ -1,15 +1,15 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabaseClient";
-import { authRedirectUrl, isInAppBrowser, IN_APP_BROWSER_MESSAGE, GOOGLE_ACCOUNT_HINT, rememberPassword, takeRedirectAfterLogin, normalizeIndianPhone, INVALID_PHONE_MESSAGE, OTP_SENT_MESSAGE, friendlyOtpError } from "@/lib/authHelpers";
+import { authRedirectUrl, isInAppBrowser, IN_APP_BROWSER_MESSAGE, GOOGLE_ACCOUNT_HINT, rememberPassword, normalizeIndianPhone, INVALID_PHONE_MESSAGE, OTP_SENT_MESSAGE, friendlyOtpError } from "@/lib/authHelpers";
 import OtpBoxes, { emptyOtp } from "@/components/auth/OtpBoxes";
-import { useAuth } from "@/providers/AuthProvider";
-import { resolveHomeRoute } from "@/lib/homeRoute";
+import AccountChooser from "@/components/auth/AccountChooser";
+import { checkTeacherLogin, isLoginAs, rememberLoginAs, teacherRefusal, type LoginAs } from "@/lib/teacherLogin";
 import { Eye, EyeOff, ArrowLeft, Lock, Mail } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import AuthCharacters from "@/components/auth/AuthCharacters";
@@ -33,10 +33,54 @@ const WhatsAppIcon = ({ className = "w-5 h-5" }: { className?: string }) => (
 const METHOD_BTN =
   "h-16 sm:h-12 flex-col sm:flex-row rounded-xl font-bold gap-1 sm:gap-2 px-2 text-[13px] bg-white text-[#1B1B1B] min-w-0";
 
+/** /login = teacher or student? · /login?as=teacher|student = the sign-in form (its own URL, so Back works).
+ *  After the sign-in FinishLogin takes over (App: AuthGateForAuthPages). */
 export default function LoginPage() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [shakeSignal, setShakeSignal] = useState(0); // +1 on a confirmed wrong password → characters shake "no"
+  const param = params.get("as");
+  const as = isLoginAs(param) ? param : null;
+
+  return (
+    <div className="min-h-screen w-full flex flex-col items-center bg-white px-4 sm:px-6 overflow-x-hidden">
+      <Helmet>
+        <title>Sign in — a4ai</title>
+        <meta name="description" content="Sign in to a4ai to create test papers, check copies and manage your classes." />
+        <link rel="canonical" href="https://a4ai.in/login" />
+      </Helmet>
+      <Navbar />
+
+      <main id="main-content" className={`max-w-6xl w-full grid grid-cols-1 gap-8 lg:gap-12 items-center pt-24 sm:pt-28 pb-10 ${as ? "lg:grid-cols-[440px_1fr]" : "lg:grid-cols-[520px_1fr]"}`}>
+        {as ? (
+          <LoginForm key={as} as={as} onWrongPassword={() => setShakeSignal((n) => n + 1)} />
+        ) : (
+          <AccountChooser
+            title="Welcome to a4ai!"
+            onPick={(pick) => navigate(`/login?as=${pick}`)}
+            footer={
+              <>
+                <p>New student? <Link to="/signup?role=student" className="font-bold text-black hover:underline">Create a student account</Link></p>
+                <p>Got an access code from your school? <Link to="/student" className="font-bold text-black hover:underline">Open the student portal</Link></p>
+              </>
+            }
+          />
+        )}
+
+        {/* Right side illustration */}
+        <div className="hidden lg:flex items-center justify-center p-10 h-[560px] rounded-[28px] bg-[#7CC6FE]">
+          <AuthCharacters shakeSignal={shakeSignal} />
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function LoginForm({ as, onWrongPassword }: { as: LoginAs; onWrongPassword: () => void }) {
+  const navigate = useNavigate();
   const { toast } = useToast();
-  const { session, role } = useAuth();
+  const isTeacher = as === "teacher";
+  const refused = (useLocation().state as { refused?: string } | null)?.refused;
 
   const [isLoading, setIsLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
@@ -51,7 +95,7 @@ export default function LoginPage() {
   // The page is always light (white background); kept as a constant for the shared auth widgets' props.
   const isDarkMode = false;
   const [formError, setFormError] = useState("");
-  const [shakeSignal, setShakeSignal] = useState(0); // +1 on a confirmed wrong password → characters shake "no"
+  const [linkSentTo, setLinkSentTo] = useState(""); // teacher: the address we emailed a sign-in link to
 
   // Security, Bot Honeypot, Risk & Lockout States
   const formMountTime = useRef(Date.now());
@@ -67,20 +111,8 @@ export default function LoginPage() {
     if (mobileUA || window.innerWidth < 768) setLoginMethod("phone");
   }, []);
 
-  // Redirect if already logged in
-  useEffect(() => {
-    if (session) {
-      const checkAccess = async () => {
-        try {
-          const { data } = await supabase.rpc('get_my_access');
-          navigate(resolveHomeRoute(data?.[0], role), { replace: true });
-        } catch {
-          navigate(resolveHomeRoute(null, role), { replace: true });
-        }
-      };
-      checkAccess();
-    }
-  }, [session, role, navigate]);
+  // Signed in, but not on the teacher list (FinishLogin signed them out again): say why
+  useEffect(() => { if (refused) setFormError(refused); }, [refused]);
 
   // OTP Timer countdown
   useEffect(() => {
@@ -136,9 +168,12 @@ export default function LoginPage() {
       quotaFor.current = "";
       return;
     }
-    const t = setTimeout(() => { void refreshQuota(phoneDigits); }, 350); // not on every keystroke
+    const t = setTimeout(() => {
+      void refreshQuota(phoneDigits);
+      if (isTeacher) void checkTeacherLogin({ phone: phoneDigits }); // answered before "Send OTP" is tapped
+    }, 350); // not on every keystroke
     return () => clearTimeout(t);
-  }, [loginMethod, phoneDigits, refreshQuota]);
+  }, [loginMethod, phoneDigits, refreshQuota, isTeacher]);
 
   const resetOtp = () => {
     setOtp(emptyOtp());
@@ -157,6 +192,7 @@ export default function LoginPage() {
   const onChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormValues((s) => ({ ...s, [e.target.name]: e.target.value }));
     if (formError) setFormError("");
+    if (linkSentTo) setLinkSentTo("");
   };
 
   // ---------- AUTH METHODS ----------
@@ -215,11 +251,17 @@ export default function LoginPage() {
 
     setIsLoading(true);
     try {
+      // Teachers: only numbers on the teacher list get an OTP; a listed one may sign in for the first time.
+      const check = isTeacher ? await checkTeacherLogin({ phone: normalizeIndianPhone(phoneRaw)!.slice(3) }) : "unknown";
+      if (check !== "ok" && check !== "unknown") {
+        setFormError(teacherRefusal(check, "This number"));
+        return;
+      }
       const { error } = await supabase.auth.signInWithOtp({
         phone: formatPhoneForIndia(phoneRaw),
         // Login only — an unknown number must not silently become a new (role-less) account.
         // Supabase answers "Signups not allowed for otp" → friendlyOtpError says "Sign up first".
-        options: { shouldCreateUser: false },
+        options: { shouldCreateUser: check === "ok" },
       });
       if (error) throw error;
 
@@ -253,6 +295,7 @@ export default function LoginPage() {
     setIsLoading(true);
     try {
       const redirectTarget = authRedirectUrl();
+      rememberLoginAs(as);
 
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
@@ -269,19 +312,35 @@ export default function LoginPage() {
     }
   };
 
-  /** signupRole: the signed-in user's user_metadata.role (useAuth's `role` is still the previous render's here) */
-  const redirectAfterLogin = async (signupRole: string | null | undefined) => {
-    const back = takeRedirectAfterLogin(); // e.g. the test paper page that opened the login modal
-    if (back) {
-      navigate(back, { replace: true });
+  /** Teacher without a password (first time, or forgotten): a link that signs them in. Listed emails only. */
+  const sendEmailLink = async () => {
+    const email = formValues.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setFormError("Enter your email above first.");
       return;
     }
+    setIsLoading(true);
+    setFormError("");
     try {
-      const { data } = await supabase.rpc('get_my_access');
-      navigate(resolveHomeRoute(data?.[0], signupRole), { replace: true });
-    } catch (err) {
-      console.error("Failed to get_my_access:", err);
-      navigate(resolveHomeRoute(null, signupRole), { replace: true });
+      const check = await checkTeacherLogin({ email });
+      if (check !== "ok" && check !== "unknown") {
+        setFormError(teacherRefusal(check, "This email"));
+        return;
+      }
+      const { error } = await supabase.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: check === "ok", emailRedirectTo: authRedirectUrl() },
+      });
+      if (error) throw error;
+      setLinkSentTo(email);
+    } catch (error: unknown) {
+      const message = (error as Error).message || "";
+      const wait = message.match(/(\d+) seconds?\b/i)?.[1];
+      setFormError(wait ? `You can ask for another link in ${wait} seconds.`
+        : /rate limit/i.test(message) ? "Too many emails were sent just now. Try again in a few minutes, or sign in with Google."
+        : "Could not send the link. Try again, or sign in with Google.");
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -365,9 +424,10 @@ export default function LoginPage() {
     setIsLoading(true);
     setFormError("");
     let wrongPassword = false;
+    rememberLoginAs(as); // before the session exists: FinishLogin reads it the moment it does
     try {
       if (loginMethod === "email") {
-        const { data, error } = await supabase.auth.signInWithPassword({
+        const { error } = await supabase.auth.signInWithPassword({
           email: formValues.email.trim(),
           password: formValues.password,
         });
@@ -395,8 +455,7 @@ export default function LoginPage() {
         // Reset risk and rate limits on success
         RiskEngine.recordSuccess(identifier);
         RateLimiter.resetAttempts(`login_${identifier}`);
-        await rememberPassword(formValues.email.trim(), formValues.password); // browser "save password" prompt
-        await redirectAfterLogin(data.user?.user_metadata?.role ?? data.user?.app_metadata?.role);
+        void rememberPassword(formValues.email.trim(), formValues.password); // browser "save password" prompt
       } else {
         const otpToken = codeOverride ?? otp.join("");
         if (otpToken.length !== 6) {
@@ -404,7 +463,7 @@ export default function LoginPage() {
           setIsLoading(false);
           return;
         }
-        const { data, error } = await supabase.auth.verifyOtp({
+        const { error } = await supabase.auth.verifyOtp({
           phone: formatPhoneForIndia(formValues.phone),
           token: otpToken,
           type: "sms",
@@ -414,13 +473,12 @@ export default function LoginPage() {
         // Reset risk and rate limits on success
         RiskEngine.recordSuccess(identifier);
         RateLimiter.resetAttempts(`login_${identifier}`);
-        await redirectAfterLogin(data.user?.user_metadata?.role ?? data.user?.app_metadata?.role);
       }
     } catch (error: unknown) {
       const err = error as Error;
       if (loginMethod === "phone") err.message = friendlyOtpError(err.message);
       setFormError(wrongPassword ? "Wrong email or password. Try again." : err.message);
-      if (wrongPassword) setShakeSignal((n) => n + 1);
+      if (wrongPassword) onWrongPassword();
 
       // Record failure in risk engine and rate limiter
       const riskResult = RiskEngine.recordFailure(identifier);
@@ -450,27 +508,17 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen w-full flex flex-col items-center bg-white px-4 sm:px-6 overflow-x-hidden">
-      <Helmet>
-        <title>Sign in — a4ai</title>
-        <meta name="description" content="Sign in to a4ai to create test papers, check copies and manage your classes." />
-        <link rel="canonical" href="https://a4ai.in/login" />
-      </Helmet>
-      <Navbar />
-
-      <main id="main-content" className="max-w-6xl w-full grid grid-cols-1 lg:grid-cols-[440px_1fr] gap-8 lg:gap-12 items-center pt-24 sm:pt-28 pb-10">
-        
-        {/* -------- CARD -------- */}
         <div className="w-full max-w-[440px] mx-auto rounded-[24px] border border-[#E5E7EB] bg-white p-6 sm:p-8 shadow-[0_8px_30px_rgba(17,17,17,0.06)] flex flex-col">
-          <Button variant="ghost" size="sm" onClick={() => navigate("/")} className="mb-4 -ml-2 rounded-full w-fit text-[#5D6570] hover:bg-[#F7F8FA]">
+          <Button variant="ghost" size="sm" onClick={() => navigate("/login")} className="mb-4 -ml-2 rounded-full w-fit text-[#5D6570] hover:bg-[#F7F8FA]">
             <ArrowLeft className="w-4 h-4 mr-2" /> Back
           </Button>
 
           {/* HEADER AREA */}
           <div className="mb-6">
             <h1 className="font-halenoir text-3xl sm:text-4xl font-bold tracking-[-0.02em] text-[#1B1B1B]">
-              Sign In
+              {isTeacher ? "Teacher account" : "Student account"}
             </h1>
+            <p className="mt-2 text-sm font-semibold text-[#374151]">Sign in with</p>
           </div>
 
           <div className="space-y-5">
@@ -706,26 +754,40 @@ export default function LoginPage() {
                   : "Sign In"}
               </Button>
 
-              <p className={`text-center text-sm font-medium transition-colors pt-2 ${isDarkMode ? "text-slate-400" : "text-slate-600"}`}>
-                Don&apos;t have an account?{" "}
-                <Link to="/signup" className={`font-bold hover:underline ${isDarkMode ? "text-white" : "text-black"}`}>
-                  Sign up
-                </Link>
-              </p>
-              <p className="text-center text-sm font-medium text-slate-600">
-                Got an access code from your school?{" "}
-                <Link to="/student" className="font-bold text-black hover:underline">Open the student portal</Link>
-              </p>
+              {isTeacher ? (
+                <div className="space-y-2 pt-2 text-center text-sm font-medium text-slate-600">
+                  {loginMethod === "email" && (linkSentTo ? (
+                    <p role="status" className="rounded-xl bg-[#F0FFF4] px-3 py-2.5 text-[#0B6B37]">
+                      We sent a sign-in link to <b className="break-all">{linkSentTo}</b>. Open it in this browser.
+                    </p>
+                  ) : (
+                    <p>
+                      First time here, or no password?{" "}
+                      <button type="button" onClick={sendEmailLink} disabled={isLoading} className="font-bold text-black hover:underline disabled:opacity-50">
+                        Email me a sign-in link
+                      </button>
+                    </p>
+                  ))}
+                  <p>
+                    Only teachers added by a4ai can sign in.{" "}
+                    <Link to="/contact" className="font-bold text-black hover:underline">Contact us</Link>
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <p className="pt-2 text-center text-sm font-medium text-slate-600">
+                    Don&apos;t have an account?{" "}
+                    <Link to="/signup?role=student" className="font-bold text-black hover:underline">Sign up</Link>
+                  </p>
+                  <p className="text-center text-sm font-medium text-slate-600">
+                    Got an access code from your school?{" "}
+                    <Link to="/student" className="font-bold text-black hover:underline">Open the student portal</Link>
+                  </p>
+                </>
+              )}
             </form>
 
           </div>
         </div>
-
-        {/* Right side illustration */}
-        <div className="hidden lg:flex items-center justify-center p-10 h-[560px] rounded-[28px] bg-[#7CC6FE]">
-          <AuthCharacters shakeSignal={shakeSignal} />
-        </div>
-      </main>
-    </div>
   );
 }

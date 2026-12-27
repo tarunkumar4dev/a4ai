@@ -20,7 +20,9 @@ import type {
 } from "./AiGradeBreakdown";
 import { ERROR_LABEL, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGradeBreakdown";
 import { finalTotal, totalText } from "./copyTotal";
-import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
+// A teacher's ring round the total used to go here (reportOval.REPORT_OVAL). It was moved out of the advanced
+// report on 25 Dec 2026 — the report is a parent-facing document, not a teacher's marked copy. The flag and the
+// four hand-drawn rings stay for the marked copy's own page-1 total (markedCopyExport.ts).
 import { fitPages } from "./reportSize";
 import type { Delivery, TeacherDownloads } from "./reportDownload";
 import { safeList, safeText } from "./reportLanguage";
@@ -349,32 +351,20 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
     f.y += 52;
   }
 
-  if (REPORT_OVAL) f.y += 26;
   const total = finalTotal(sheet, paperMax) ?? 0;
   const totalStr = totalText(sheet, paperMax) ?? fmt(total);   // one final number (copyTotal.ts), never "19+2*"
   const pct = paperMax > 0 ? total / paperMax : 0;
   const scoreCol = pct >= 0.75 ? COL.green : pct >= 0.5 ? COL.amber : COL.red;
   ctx.font = `bold 88px ${SANS}`;
   const tw = ctx.measureText(totalStr).width;
-  // The teacher's ring round the total. It is clearly bigger than the number — about twice the height of the
-  // digits, with a gap at each end — so the number is set in from the margin by what the ring overhangs,
-  // keeping the ring a full 16px inside the page margin (44px from the paper's edge) instead of on it.
-  const ring = REPORT_OVAL ? ringSize(tw, 88) : null;
-  const textX = ring ? P + ring.padX - 16 : P;
-  if (ring) {
-    // room above it for the student's name and below it for the progress bar, which the old, snugger
-    // ring did not need
-    drawOval(ctx, { x: textX - ring.padX, y: f.y - ring.padY + 4, w: ring.w, h: ring.h },
-             variantFor(sheet.id, sheet.session_id));
-  }
   ctx.fillStyle = COL.fg; ctx.font = `bold 88px ${SANS}`;
-  ctx.fillText(totalStr, textX, f.y);
+  ctx.fillText(totalStr, P, f.y);
   ctx.fillStyle = COL.faint; ctx.font = `600 44px ${SANS}`;
-  ctx.fillText(` / ${fmt(paperMax)} marks`, textX + tw + (ring ? ring.padX + 10 : 0), f.y + 38);
+  ctx.fillText(` / ${fmt(paperMax)} marks`, P + tw, f.y + 38);
   ctx.textAlign = "right"; ctx.font = `bold 44px ${SANS}`; ctx.fillStyle = scoreCol;
   ctx.fillText(`${Math.round(pct * 100)}%`, P + CONTENT_W, f.y + 38);
   ctx.textAlign = "left";
-  f.y += 112 + (ring ? 26 : 0);
+  f.y += 112;
   roundRect(ctx, P, f.y, CONTENT_W, 16, 8, BAR.track);
   if (pct > 0) roundRect(ctx, P, f.y, Math.max(16, CONTENT_W * Math.min(1, pct)), 16, 8, barTint(scoreCol));
   f.y += 44;

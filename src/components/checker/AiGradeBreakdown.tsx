@@ -138,6 +138,12 @@ export interface GradedQuestion {
   /** Set when the teacher changed this question's marks (marks_awarded stays the AI's). */
   teacher_marks?: number | null;
   teacher_note?: string | null;
+  /** CHECKER_TEACHER_EDIT (the edit-marks route): the AI's mark as it was before the teacher's FIRST edit,
+   *  and the teacher's own reason. The older per-question route writes teacher_note and no original_ai_marks,
+   *  so both pairs can appear on one copy. */
+  original_ai_marks?: number | null;
+  teacher_edit_reason?: string | null;
+  teacher_edited_at?: string | null;
   /** Red-pen overlay: which page image (0-based) and where on it (0=top, 1000=bottom). */
   page_index?: number | null;
   y_start?: number | null;
@@ -295,8 +301,13 @@ export function feedbackFromAi(r: AiResult): string {
 }
 
 /** onOverride: when given, each question gets a ✎ to change its marks (Check Copies only). */
-export function AiQuestionList({ questions, onOverride, onGiveToClass, givenToClass }: {
+export function AiQuestionList({ questions, onOverride, onGiveToClass, givenToClass, halfStep, showCheckedMarks }: {
   questions: GradedQuestion[]; onOverride?: OverrideFn;
+  /** Only accept marks in steps of 0.5, the way the edit-marks endpoint does. Off by default so the older
+   *  assignment flow (ReviewDrawer), whose endpoint has no such rule, keeps taking any number. */
+  halfStep?: boolean;
+  /** Show what the AI gave beside the teacher's box, so the teacher can see what they are changing. */
+  showCheckedMarks?: boolean;
   /** Give this question to the whole class (migration 56). Teacher-only; absent when the flag is off. */
   onGiveToClass?: (qNo: string, given: boolean) => void;
   /** Questions already given to the class, so the row shows it and offers to take it back. */
@@ -306,7 +317,7 @@ export function AiQuestionList({ questions, onOverride, onGiveToClass, givenToCl
     <div className="divide-y divide-gray-100 dark:divide-gray-800">
       {questions.map((q, i) => (
         <QuestionRow key={i} q={q} onOverride={onOverride} onGiveToClass={onGiveToClass}
-          given={!!givenToClass?.has(q.q_no)} />
+          given={!!givenToClass?.has(q.q_no)} halfStep={halfStep} showCheckedMarks={showCheckedMarks} />
       ))}
     </div>
   );
@@ -316,9 +327,10 @@ export function AiQuestionList({ questions, onOverride, onGiveToClass, givenToCl
 // QUESTION ROW
 // ═══════════════════════════════════════════════════════════════════════
 
-export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
+export function QuestionRow({ q, onOverride, onGiveToClass, given = false, halfStep, showCheckedMarks }: {
   q: GradedQuestion; onOverride?: OverrideFn;
   onGiveToClass?: (qNo: string, given: boolean) => void; given?: boolean;
+  halfStep?: boolean; showCheckedMarks?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -334,7 +346,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
   const startEdit = (e: React.MouseEvent) => {
     e.stopPropagation();
     setDraft(String(got));
-    setNote(q.teacher_note || "");
+    setNote(q.teacher_note || q.teacher_edit_reason || "");
     setEditError(null);
     setEditing(true);
   };
@@ -342,6 +354,9 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
   const save = async () => {
     const m = parseFloat(draft);
     if (Number.isNaN(m) || m < 0 || m > q.max_marks) return setEditError(`Enter 0 to ${q.max_marks}.`);
+    // Caught here so the teacher sees it next to the box instead of as a 400 from the server.
+    if (halfStep && Math.abs(m * 2 - Math.round(m * 2)) > 1e-9)
+      return setEditError("Use half marks only, like 1, 1.5 or 2.");
     setSaving(true);
     setEditError(null);
     try {
@@ -379,7 +394,7 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
         </span>
         {overridden && (
           <span className="text-[10px] font-bold text-blue-700 bg-blue-50 dark:bg-blue-900/40 dark:text-blue-300 rounded px-1.5 py-0.5 shrink-0"
-            title={q.teacher_note || "Changed by teacher"}>edited · was {q.marks_awarded}</span>
+            title={q.teacher_note || q.teacher_edit_reason || "Changed by teacher"}>edited · was {q.original_ai_marks ?? q.marks_awarded}</span>
         )}
         {given && (
           // Teacher-side only. The student's report carries no trace that this question was given.
@@ -421,6 +436,9 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
             onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === "Enter" && save()}
             className="min-h-[40px] w-20 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1.5 text-base font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-gray-400 sm:text-sm" />
           <span className="text-xs text-gray-500">/ {q.max_marks}</span>
+          {showCheckedMarks && (
+            <span className="text-xs text-gray-500 tabular-nums" title="What the checking gave">was {q.original_ai_marks ?? q.marks_awarded}</span>
+          )}
           <input value={note} onChange={e => setNote(e.target.value)} maxLength={500} placeholder="Note (optional)"
             className="min-h-[40px] flex-1 min-w-[140px] rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2.5 py-1.5 text-base focus:outline-none focus:ring-2 focus:ring-gray-400 sm:text-xs" />
           <button onClick={save} disabled={saving} className="ck-btn ck-btn-primary min-h-[40px] px-3.5 py-1.5 rounded-lg bg-gray-900 text-white text-xs font-bold disabled:opacity-50">
@@ -433,8 +451,8 @@ export function QuestionRow({ q, onOverride, onGiveToClass, given = false }: {
 
       {expanded && (
         <div className="px-3 pb-4 space-y-3 sm:px-6">
-          {overridden && q.teacher_note && (
-            <p className="text-xs text-blue-700 dark:text-blue-300 sm:ml-10">Teacher's note: {q.teacher_note}</p>
+          {overridden && (q.teacher_note || q.teacher_edit_reason) && (
+            <p className="text-xs text-blue-700 dark:text-blue-300 sm:ml-10">Teacher's note: {q.teacher_note || q.teacher_edit_reason}</p>
           )}
           {q.needs_review && q.review_reasons && q.review_reasons.length > 0 && (
             <p className="text-xs text-orange-600 dark:text-orange-300 sm:ml-10">Review: <MathText text={q.review_reasons.join(" · ")} /></p>
