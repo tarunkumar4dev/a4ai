@@ -760,18 +760,21 @@ function LoginForm({ as, onWrongPassword }: { as: LoginAs; onWrongPassword: () =
                     <p role="status" className="rounded-xl bg-[#F0FFF4] px-3 py-2.5 text-[#0B6B37]">
                       We sent a sign-in link to <b className="break-all">{linkSentTo}</b>. Open it in this browser.
                     </p>
-                  ) : (
+                  ) : formError && (
+                    // only after a failed try: new teachers have no password yet, and Google may not be theirs
                     <p>
-                      First time here, or no password?{" "}
+                      No password yet?{" "}
                       <button type="button" onClick={sendEmailLink} disabled={isLoading} className="font-bold text-black hover:underline disabled:opacity-50">
                         Email me a sign-in link
                       </button>
                     </p>
                   ))}
-                  <p>
-                    Only teachers added by a4ai can sign in.{" "}
-                    <Link to="/contact" className="font-bold text-black hover:underline">Contact us</Link>
-                  </p>
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-[#F7F8FA] py-2 pl-3.5 pr-2 text-left">
+                    <p className="text-[13px] leading-snug">Only teachers added by a4ai can sign in.</p>
+                    <Link to="/contact" className="inline-flex min-h-[40px] shrink-0 items-center rounded-lg border-2 border-coral bg-white px-3.5 text-[13px] font-bold text-coral-strong hover:bg-coral-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2">
+                      Book Demo
+                    </Link>
+                  </div>
                 </div>
               ) : (
                 <>
