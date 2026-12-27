@@ -12,6 +12,15 @@ export const localToIso = (local: string | null | undefined): string | null => {
   return isNaN(d.getTime()) ? null : d.toISOString();
 };
 
+/** Contest mode (large class, proctored) fields of the POST /contests body; all default to false. */
+export interface ContestModeFields {
+  contest_mode: boolean;
+  shuffle_questions: boolean;
+  shuffle_options: boolean;
+  single_device: boolean;
+  face_check: boolean;
+}
+
 export interface ContestFormSettings {
   title: string;
   duration: number;
@@ -24,7 +33,48 @@ export interface ContestFormSettings {
   scheduledAt: string | null;
   expiresAt: string | null;
   maxAttempts: number;
+  contestMode?: boolean;
+  shuffleQuestions?: boolean;
+  shuffleOptions?: boolean;
+  singleDevice?: boolean;
+  faceCheck?: boolean;
 }
+
+/** The choices contest mode overrides; kept when it is switched on so switching it off puts them back. */
+export type ContestModeSnapshot = Pick<ContestFormSettings,
+  "answerMode" | "enableCamera" | "enableTabDetection" | "maxAttempts" | "shuffleQuestions" | "shuffleOptions" | "singleDevice" | "faceCheck">;
+
+export const snapshotBeforeContestMode = (s: ContestFormSettings): ContestModeSnapshot => ({
+  answerMode: s.answerMode, enableCamera: s.enableCamera, enableTabDetection: s.enableTabDetection, maxAttempts: s.maxAttempts,
+  shuffleQuestions: s.shuffleQuestions, shuffleOptions: s.shuffleOptions, singleDevice: s.singleDevice, faceCheck: s.faceCheck,
+});
+
+/** Switch contest mode on: proctoring flags on, one attempt, "instant" is not offered (becomes "after_test"). */
+export const enterContestMode = <S extends ContestFormSettings>(s: S): S => ({
+  ...s,
+  contestMode: true,
+  shuffleQuestions: true, shuffleOptions: true, singleDevice: true, faceCheck: true,
+  enableCamera: true, enableTabDetection: true,
+  maxAttempts: 1,
+  answerMode: s.answerMode === "instant" ? "after_test" : s.answerMode,
+});
+
+/** Switch contest mode off: the choices from before it was switched on come back. */
+export const leaveContestMode = <S extends ContestFormSettings>(s: S, before: ContestModeSnapshot | null): S => ({
+  ...s,
+  ...(before ?? {}),
+  contestMode: false,
+});
+
+/** Contest mode needs a start and an end time; null when fine. */
+export const contestModeError = (s: Pick<ContestFormSettings, "contestMode" | "scheduledAt" | "expiresAt">): string | null => {
+  if (!s.contestMode) return null;
+  const start = localToIso(s.scheduledAt), end = localToIso(s.expiresAt);
+  if (!start && !end) return "Contest mode needs a start time and an end time.";
+  if (!start) return "Contest mode needs a start time.";
+  if (!end) return "Contest mode needs an end time.";
+  return null;
+};
 
 /** The POST /contests body: duration_minutes is exactly the selected duration. */
 export function buildContestPayload(input: {
@@ -34,22 +84,28 @@ export function buildContestPayload(input: {
   board?: string | null;
   logoBase64?: string | null;
   questions: any[];
-}): CreateContestPayload {
+}): CreateContestPayload & ContestModeFields {
   const { settings: s } = input;
+  const contest = !!s.contestMode;
   return {
+    contest_mode: contest,
+    shuffle_questions: contest || !!s.shuffleQuestions,
+    shuffle_options: contest || !!s.shuffleOptions,
+    single_device: contest || !!s.singleDevice,
+    face_check: contest || !!s.faceCheck,
     title: s.title,
     subject: input.subject,
     class_grade: input.classGrade,
     board: input.board?.trim() || "CBSE",
     logo_base64: input.logoBase64 || undefined,
     duration_minutes: s.duration,
-    answer_mode: s.answerMode,
+    answer_mode: contest && s.answerMode === "instant" ? "after_test" : s.answerMode,
     show_explanation: s.showExplanation,
-    enable_camera: s.enableCamera,
-    enable_tab_detection: s.enableTabDetection,
+    enable_camera: contest || s.enableCamera,
+    enable_tab_detection: contest || s.enableTabDetection,
     allow_back_navigation: s.allowBackNavigation,
     max_warnings: s.maxWarnings,
-    max_attempts: s.maxAttempts,
+    max_attempts: contest ? 1 : s.maxAttempts,
     scheduled_at: localToIso(s.scheduledAt),
     expires_at: localToIso(s.expiresAt),
     questions: input.questions.map((q: any) => {

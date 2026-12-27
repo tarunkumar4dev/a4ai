@@ -1,0 +1,12 @@
+{
+  "_comment": "Exact event objects the contest page queues (ContestAttemptPage). POST /api/v1/contests/{contest_id}/attempts/{attempt_id}/events takes {\"session_token\": <token from /start>, \"events\": [ ...these... ]} with no auth header; every one is accepted (202). `at` is an ISO string or a number (epoch ms; seconds below 1e11); `detail` is a string, an object, or absent.",
+  "events": [
+    {"type": "tab_hidden", "at": 1796122860000},
+    {"type": "face_away", "at": 1796122860000, "detail": {"faces": 0}},
+    {"type": "paste_blocked", "at": "2026-12-24T10:00:00.000Z", "detail": "ctrl+v"}
+  ],
+  "request_example": {
+    "session_token": "<session_token returned by POST /start>",
+    "events": [{"type": "tab_hidden", "at": 1796122860000}]
+  }
+}
