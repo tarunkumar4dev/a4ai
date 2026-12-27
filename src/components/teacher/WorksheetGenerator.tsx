@@ -22,46 +22,49 @@ import {
   Sliders,
   Building,
   Check,
+  AlertCircle,
 } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
+import { compressImage } from '@/lib/imageCompress';
+import { saveBlob, safeFilePart } from '@/lib/saveFile';
 
-const API_URL = (
-  import.meta.env.VITE_API_URL ||
-  import.meta.env.VITE_API_BASE ||
-  'http://localhost:8000'
-).replace(/\/+$/, '');
+import { backendUrl } from '@/lib/apiBase';
 
+// Junior Zone (Class 1–5) — primary-school question formats. Labels match the backend prompt exactly.
 const QUESTION_TYPES = [
-  { id: 'MCQ', label: 'MCQ' },
-  { id: 'Fill in the Blanks', label: 'Fill in Blanks' },
-  { id: 'True/False', label: 'True / False' },
-  { id: 'Short Answer', label: 'Short Answer' },
-  { id: 'Long Answer', label: 'Long Answer' },
+  { id: 'Fill in the Blanks', label: 'Fill in the Blanks' },
   { id: 'Match the Following', label: 'Match the Following' },
+  { id: 'True/False', label: 'True / False' },
+  { id: 'Circle the Correct Answer', label: 'Circle the Correct' },
+  { id: 'Write the Answer', label: 'Write the Answer' },
+  { id: 'Word Problems', label: 'Word Problems' },
+  { id: 'Trace/Write', label: 'Trace / Write' },
 ];
 
 const SUBJECTS = [
   'Mathematics',
-  'Physics',
-  'Chemistry',
-  'Biology',
-  'Science',
   'English',
   'Hindi',
-  'Social Science',
-  'Computer Science',
-  'Economics',
-  'Accountancy',
-  'Business Studies',
+  'EVS',
+  'General Knowledge',
+  'Science',
   'Other',
 ];
 
-const CLASS_OPTIONS = [
-  { label: 'School', options: ['Less than 9th', '9', '10', '11', '12'].map((c) => ({ value: c, label: c === 'Less than 9th' ? c : `Class ${c}` })) },
-  { label: 'Higher Education / Degree', options: ['B.Tech', 'BCA', 'B.Sc', 'B.A', 'B.Com', 'BBA', 'M.Tech', 'MCA', 'MBA', 'Other'].map((d) => ({ value: d, label: d })) },
+const CLASS_OPTIONS = [1, 2, 3, 4, 5].map((c) => ({ value: String(c), label: `Class ${c}` }));
+
+const WORKSHEET_TYPES = [
+  { id: 'Homework Worksheet', label: 'Homework' },
+  { id: 'Revision Worksheet', label: 'Revision' },
+  { id: 'Activity Worksheet', label: 'Activity' },
 ];
 
-type Step = 'upload' | 'generating' | 'preview' | 'downloading';
+const QUESTION_COUNTS = [5, 10, 15, 20, 25];
+
+type Step = 'upload' | 'generating' | 'preview';
+type DocType = 'student' | 'answer_key';
+type PdfState = 'idle' | 'building' | 'ready' | 'error';
+const DOC_TYPES: DocType[] = ['student', 'answer_key'];
 
 export const WorksheetGenerator: React.FC = () => {
   const { user } = useAuth();
@@ -73,17 +76,22 @@ export const WorksheetGenerator: React.FC = () => {
   const [classLevel, setClassLevel] = useState('');
   const [customClass, setCustomClass] = useState('');
   const [numQuestions, setNumQuestions] = useState(10);
-  const [difficulty, setDifficulty] = useState('medium');
-  const [selectedTypes, setSelectedTypes] = useState<string[]>(['MCQ', 'Fill in the Blanks', 'Short Answer']);
+  const [difficulty, setDifficulty] = useState('easy');
+  const [worksheetType, setWorksheetType] = useState('Homework Worksheet');
+  const [selectedTypes, setSelectedTypes] = useState<string[]>(['Fill in the Blanks', 'Match the Following', 'Circle the Correct Answer']);
   const [schoolName, setSchoolName] = useState('');
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  const [logoUpload, setLogoUpload] = useState<Blob | null>(null);
   const [chapterName, setChapterName] = useState('');
 
   // Process State
   const [step, setStep] = useState<Step>('upload');
   const [worksheetData, setWorksheetData] = useState<any>(null);
   const [error, setError] = useState('');
+  const [pdfs, setPdfs] = useState<Partial<Record<DocType, Blob>>>({});
+  const [pdfState, setPdfState] = useState<Record<DocType, PdfState>>({ student: 'idle', answer_key: 'idle' });
+  const buildIdRef = useRef(0); // a newer worksheet / reset ignores PDFs still on their way for the old one
 
   const logoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -92,11 +100,11 @@ export const WorksheetGenerator: React.FC = () => {
   const handleFileDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const f = e.dataTransfer.files[0];
-    if (f && (f.type === 'application/pdf' || f.name.endsWith('.pdf') || f.name.endsWith('.docx'))) {
+    if (f && (f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))) {
       setFile(f);
       setError('');
     } else {
-      setError('Only PDF and DOCX files are supported');
+      setError('Please upload the chapter as a PDF');
     }
   };
 
@@ -114,36 +122,48 @@ export const WorksheetGenerator: React.FC = () => {
     );
   };
 
-  const handleLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
-    if (f) {
-      if (f.size > 2 * 1024 * 1024) {
-        setError('Logo must be under 2MB');
-        return;
-      }
-      setLogoFile(f);
-      const reader = new FileReader();
-      reader.onload = () => setLogoPreview(reader.result as string);
-      reader.readAsDataURL(f);
+    e.target.value = ''; // the same file can be picked again after removing it
+    if (!f) return;
+    if (f.size > 10 * 1024 * 1024) {
+      setError('Logo must be under 10 MB');
+      return;
     }
+    setError('');
+    setLogoFile(f);
+    // Drawn ~18 mm wide in the header and as a faint watermark: 600 px is plenty, and a small logo keeps
+    // every PDF request and file light on phones.
+    let upload: Blob = f;
+    try {
+      upload = (await compressImage(f, 600, 0.85)).blob;
+    } catch {
+      // keep the original
+    }
+    setLogoUpload(upload);
+    const reader = new FileReader();
+    reader.onload = () => setLogoPreview(reader.result as string);
+    reader.readAsDataURL(upload);
   };
 
   const getLogoBase64 = (): Promise<string | null> => {
     return new Promise((resolve) => {
-      if (!logoFile) {
+      const src = logoUpload || logoFile;
+      if (!src) {
         resolve(null);
         return;
       }
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
-      reader.readAsDataURL(logoFile);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(src);
     });
   };
 
   // Generate
   const handleGenerate = async () => {
     if (!file) {
-      setError('Please upload a PDF or DOCX file.');
+      setError('Please upload the chapter PDF.');
       return;
     }
     if (selectedTypes.length === 0) {
@@ -155,9 +175,9 @@ export const WorksheetGenerator: React.FC = () => {
     setStep('generating');
 
     try {
-      const teacherId = user?.id;
       const { data: { session } } = await supabase.auth.getSession();
       const accessToken = session?.access_token;
+      const teacherId = session?.user?.id;
       if (!teacherId || !accessToken) {
         setError('Please login first');
         setStep('upload');
@@ -177,7 +197,7 @@ export const WorksheetGenerator: React.FC = () => {
       const finalSubject = subject === 'Other' ? customSubject : subject;
       const finalClass = classLevel === 'Other' ? customClass : classLevel;
 
-      const res = await fetch(`${API_URL}/worksheet/generate-direct`, {
+      const res = await fetch(backendUrl('/v1/worksheet/generate-direct'), {
         method: 'POST',
         // the backend now verifies the login token and ignores body teacher_id (Gate 2 #1)
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
@@ -186,71 +206,124 @@ export const WorksheetGenerator: React.FC = () => {
           storage_path: storagePath,
           subject: finalSubject || 'General',
           class_level: finalClass || '',
-          chapter_name: chapterName || file.name.replace(/\.[^/.]+$/, ''),
+          chapter_name: chapterName.trim(),
           num_questions: numQuestions,
           question_types: selectedTypes,
           difficulty: difficulty,
+          worksheet_type: worksheetType,
         }),
       });
 
+      if (!res.ok) {
+        const text = await res.text();
+        let msg = `Server error (${res.status})`;
+        try {
+          const j = JSON.parse(text);
+          const d = j.detail;
+          msg = typeof d === 'string' ? d : (d?.message || d?.error || j.error || j.message || msg);
+        } catch {}
+        throw new Error(msg);
+      }
       const data = await res.json();
       if (!data.success) {
-        throw new Error(data.detail || data.error || 'Generation failed');
+        const d = data.detail;
+        throw new Error(typeof d === 'string' ? d : data.error || 'Generation failed');
       }
 
       setWorksheetData(data.worksheet);
       setStep('preview');
-    } catch (err: any) {
-      setError(err.message || 'Failed to generate worksheet');
+      void buildPdfs(data.worksheet);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to generate worksheet');
       setStep('upload');
     }
   };
 
-  // Download PDF
-  const handleDownload = async (withAnswers: boolean) => {
-    setStep('downloading');
+  // 'student' = worksheet (name/roll box, no answers); 'answer_key' = teacher key
+  const fileNameFor = (docType: DocType) => {
+    const ws = worksheetData || {};
+    const base = [
+      'JuniorZone',
+      ws.class ? `Class${safeFilePart(String(ws.class))}` : '',
+      safeFilePart(ws.subject || ''),
+      safeFilePart(ws.title || ''),
+    ].filter(Boolean).join('_');
+    return `${base}_${docType === 'answer_key' ? 'AnswerKey' : 'Worksheet'}.pdf`;
+  };
+
+  const fetchPdf = async (docType: DocType, worksheet: any, logoB64: string | null): Promise<Blob> => {
+    const res = await fetch(backendUrl('/v1/worksheet/download'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/pdf' },
+      body: JSON.stringify({
+        worksheet_data: worksheet,
+        doc_type: docType,
+        include_answers: docType === 'answer_key',
+        school_name: schoolName.trim() || null,
+        logo_base64: logoB64,
+        format: 'binary', // raw PDF bytes — no base64 decoding on the phone
+      }),
+    });
+    if (!res.ok) {
+      let detail = `PDF could not be made (HTTP ${res.status})`;
+      try {
+        const j = await res.json();
+        if (typeof j?.detail === 'string') detail = j.detail;
+      } catch {
+        // not JSON
+      }
+      throw new Error(detail);
+    }
+    const blob = await res.blob();
+    if (!blob.size) throw new Error('The PDF came back empty. Please try again.');
+    return blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+  };
+
+  // Both PDFs are built in the background right after generation, so a tap on Download saves at once.
+  const buildPdfs = async (worksheet: any) => {
+    const id = ++buildIdRef.current;
+    setPdfs({});
+    setPdfState({ student: 'building', answer_key: 'building' });
+    const logoB64 = await getLogoBase64();
+    await Promise.all(DOC_TYPES.map(async (docType) => {
+      try {
+        const blob = await fetchPdf(docType, worksheet, logoB64);
+        if (id !== buildIdRef.current) return;
+        setPdfs((p) => ({ ...p, [docType]: blob }));
+        setPdfState((s) => ({ ...s, [docType]: 'ready' }));
+      } catch {
+        if (id !== buildIdRef.current) return;
+        setPdfState((s) => ({ ...s, [docType]: 'error' })); // the tap retries and shows the reason
+      }
+    }));
+  };
+
+  const handleDownload = async (docType: DocType) => {
     setError('');
-
+    const ready = pdfs[docType];
+    if (ready) {
+      await saveBlob(ready, fileNameFor(docType));
+      return;
+    }
+    const id = buildIdRef.current;
+    setPdfState((s) => ({ ...s, [docType]: 'building' }));
     try {
-      const teacherId = user?.id;
-      const logoB64 = await getLogoBase64();
-
-      const res = await fetch(`${API_URL}/worksheet/download`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          teacher_id: teacherId,
-          worksheet_data: worksheetData,
-          include_answers: withAnswers,
-          school_name: schoolName || null,
-          logo_base64: logoB64,
-        }),
-      });
-
-      const data = await res.json();
-      if (!data.success) throw new Error(data.detail || 'Download failed');
-
-      const byteChars = atob(data.pdf_base64);
-      const byteArray = new Uint8Array(byteChars.length);
-      for (let i = 0; i < byteChars.length; i++) byteArray[i] = byteChars.charCodeAt(i);
-      const blob = new Blob([byteArray], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = data.filename || `worksheet_${withAnswers ? 'with_answers' : 'questions'}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      setStep('preview');
+      const blob = await fetchPdf(docType, worksheetData, await getLogoBase64());
+      if (id !== buildIdRef.current) return;
+      setPdfs((p) => ({ ...p, [docType]: blob }));
+      setPdfState((s) => ({ ...s, [docType]: 'ready' }));
+      await saveBlob(blob, fileNameFor(docType));
     } catch (err: any) {
-      setError(err.message || 'Download failed');
-      setStep('preview');
+      if (id !== buildIdRef.current) return;
+      setPdfState((s) => ({ ...s, [docType]: 'error' }));
+      setError(err?.message || 'Download failed');
     }
   };
 
   const handleReset = () => {
+    buildIdRef.current++;
+    setPdfs({});
+    setPdfState({ student: 'idle', answer_key: 'idle' });
     setFile(null);
     setWorksheetData(null);
     setStep('upload');
@@ -265,14 +338,14 @@ export const WorksheetGenerator: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-              Worksheet Generator
+              Junior Zone
             </h2>
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200">
-              Printable PDF
+              Class 1–5
             </span>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-            Create customized chapter worksheets with school branding & answer keys
+            Learn • Practice • Explore — chapter PDF upload karo, bachchon ke liye worksheet + answer key ban jaata hai
           </p>
         </div>
       </div>
@@ -302,7 +375,7 @@ export const WorksheetGenerator: React.FC = () => {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".pdf,.docx"
+                  accept=".pdf,application/pdf"
                   onChange={handleFileSelect}
                   className="hidden"
                 />
@@ -337,10 +410,10 @@ export const WorksheetGenerator: React.FC = () => {
                       <Upload className="w-5 h-5" />
                     </div>
                     <p className="text-xs sm:text-sm font-black text-slate-800 dark:text-slate-200">
-                      Click or drag & drop chapter PDF or DOCX
+                      Click or drag & drop the chapter PDF
                     </p>
                     <p className="text-[11px] text-slate-400 font-medium mt-1">
-                      Max file size: 50 MB
+                      Ek chapter ka PDF (text wala) • Photos/scan Phase 2 me
                     </p>
                   </div>
                 )}
@@ -383,22 +456,18 @@ export const WorksheetGenerator: React.FC = () => {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1.5">
-                    Class / Level
+                    Class
                   </label>
                   <select
                     value={classLevel}
                     onChange={(e) => setClassLevel(e.target.value)}
                     className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
                   >
-                    <option value="">Select class / level...</option>
-                    {CLASS_OPTIONS.map((grp) => (
-                      <optgroup key={grp.label} label={grp.label}>
-                        {grp.options.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </optgroup>
+                    <option value="">Select class...</option>
+                    {CLASS_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -429,26 +498,47 @@ export const WorksheetGenerator: React.FC = () => {
 
               {/* Number of Questions */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                    Questions Count:
-                  </label>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-200">
-                    {numQuestions} Questions
-                  </span>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-2">
+                  Number of Questions
+                </label>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {QUESTION_COUNTS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setNumQuestions(n)}
+                      className={`py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                        numQuestions === n
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
                 </div>
-                <input
-                  type="range"
-                  min={5}
-                  max={30}
-                  value={numQuestions}
-                  onChange={(e) => setNumQuestions(Number(e.target.value))}
-                  className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600"
-                />
-                <div className="flex justify-between text-[10px] text-slate-400 font-bold mt-1">
-                  <span>5</span>
-                  <span>15</span>
-                  <span>30</span>
+              </div>
+
+              {/* Worksheet Type */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-2">
+                  Worksheet Type
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {WORKSHEET_TYPES.map((wt) => (
+                    <button
+                      key={wt.id}
+                      type="button"
+                      onClick={() => setWorksheetType(wt.id)}
+                      className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        worksheetType === wt.id
+                          ? 'bg-slate-900 text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {wt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -484,8 +574,8 @@ export const WorksheetGenerator: React.FC = () => {
                 <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-2">
                   Difficulty Level
                 </label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {['easy', 'medium', 'hard', 'mixed'].map((d) => (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {['easy', 'medium', 'hard'].map((d) => (
                     <button
                       key={d}
                       type="button"
@@ -538,14 +628,16 @@ export const WorksheetGenerator: React.FC = () => {
                         {logoFile?.name}
                       </p>
                       <p className="text-[10px] text-slate-400">
-                        {((logoFile?.size || 0) / 1024).toFixed(0)} KB
+                        {(((logoUpload || logoFile)?.size || 0) / 1024).toFixed(0)} KB
                       </p>
                     </div>
                     <button
                       onClick={() => {
                         setLogoFile(null);
+                        setLogoUpload(null);
                         setLogoPreview(null);
                       }}
+                      aria-label="Remove logo"
                       className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -680,39 +772,37 @@ export const WorksheetGenerator: React.FC = () => {
             </div>
           </div>
 
-          {/* Download Action Cards */}
+          {error && (
+            <div role="alert" className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-bold flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Download Action Cards — PDFs are prepared in the background, so a tap saves at once */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <button
-              onClick={() => handleDownload(false)}
-              className="py-4 px-5 rounded-2xl font-black text-xs sm:text-sm text-white shadow-md active:scale-[0.99] transition-all flex items-center justify-center gap-2.5 cursor-pointer"
-              style={{ background: 'linear-gradient(135deg, #6366F1, #4F46E5)' }}
-            >
-              <FileDown className="w-5 h-5" />
-              <span>Download Questions PDF</span>
-            </button>
-
-            <button
-              onClick={() => handleDownload(true)}
-              className="py-4 px-5 rounded-2xl font-black text-xs sm:text-sm text-white shadow-md active:scale-[0.99] transition-all flex items-center justify-center gap-2.5 cursor-pointer"
-              style={{ background: 'linear-gradient(135deg, #10B981, #059669)' }}
-            >
-              <FileDown className="w-5 h-5" />
-              <span>Download with Answer Key</span>
-            </button>
+            {([
+              { docType: 'student', label: 'Download Student Worksheet', bg: 'linear-gradient(135deg, #6366F1, #4F46E5)' },
+              { docType: 'answer_key', label: 'Download Teacher Answer Key', bg: 'linear-gradient(135deg, #10B981, #059669)' },
+            ] as const).map(({ docType, label, bg }) => {
+              const state = pdfState[docType];
+              const building = state === 'building';
+              return (
+                <button
+                  key={docType}
+                  type="button"
+                  onClick={() => handleDownload(docType)}
+                  disabled={building}
+                  aria-busy={building}
+                  className="min-h-[56px] py-4 px-5 rounded-2xl font-black text-xs sm:text-sm text-white shadow-md active:scale-[0.99] transition-all flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-80 disabled:cursor-wait"
+                  style={{ background: bg }}
+                >
+                  {building ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileDown className="w-5 h-5" />}
+                  <span>{building ? 'Preparing PDF…' : state === 'error' ? `Retry: ${label}` : label}</span>
+                </button>
+              );
+            })}
           </div>
-        </div>
-      )}
-
-      {/* ── STEP 4: DOWNLOADING ── */}
-      {step === 'downloading' && (
-        <div className="bg-white dark:bg-slate-900 rounded-3xl p-12 border border-slate-200/80 dark:border-slate-800 shadow-sm flex flex-col items-center justify-center text-center gap-3">
-          <div className="w-14 h-14 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin" />
-          <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white mt-2">
-            Preparing PDF...
-          </h3>
-          <p className="text-xs sm:text-sm text-slate-400 font-medium">
-            Your worksheet download will begin automatically
-          </p>
         </div>
       )}
     </div>

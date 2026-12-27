@@ -1339,7 +1339,7 @@ function AssignmentsWithWorksheet({ initialSubTab = 'assignments' }: { initialSu
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          <span>📝 Worksheet Generator</span>
+          <span>🎨 Junior Zone</span>
         </button>
       </div>
       <Suspense fallback={<TabFallback />}>
@@ -2035,13 +2035,13 @@ export default function TeacherDashboardPage() {
                       },
                       {
                         Icon: Icons.Grid,
-                        title: "Worksheet Studio",
-                        desc: "Design structured practice worksheets and homework drill sheets tailored to your curriculum.",
+                        title: "Junior Zone",
+                        desc: "Class 1–5 ke liye chapter PDF upload karke worksheet + answer key banao — fill-ups, match, circle, trace & more.",
                         action: () => {
                           setAssignmentsSubTab("worksheet");
                           setActiveTab("assignments");
                         },
-                        badge: "PRACTICE",
+                        badge: "CLASS 1–5",
                         badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20",
                         btnLabel: "Open Studio",
                       },
@@ -2336,17 +2336,17 @@ export default function TeacherDashboardPage() {
                     },
                     {
                       Icon: Icons.Grid,
-                      title: "Worksheet Studio",
-                      tagline: "Custom homework & drill sheets",
-                      desc: "Design structured practice worksheets with diagrams, step spaces, and formulas tailored to your classroom syllabus.",
+                      title: "Junior Zone",
+                      tagline: "Class 1–5 worksheets",
+                      desc: "Chapter PDF upload karo aur bachchon ke liye printable worksheet + teacher answer key paao — fill-ups, match, circle, trace & more.",
                       action: () => {
                         setAssignmentsSubTab("worksheet");
                         setActiveTab("assignments");
                       },
-                      badge: "PRACTICE",
+                      badge: "CLASS 1–5",
                       badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20",
-                      btnLabel: "Open Studio",
-                      highlights: ["Curriculum aligned", "Formatted for A4 print", "Difficulty progression"],
+                      btnLabel: "Open Junior Zone",
+                      highlights: ["Class 1–5 age-appropriate", "A4 printable", "Student + answer-key PDF"],
                       highlight: false,
                     },
                     {
