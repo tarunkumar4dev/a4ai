@@ -19,7 +19,7 @@ interface BankLinkSource {
 }
 
 function positiveInt(v: unknown): number | null {
-  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
+  return typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
 }
 
 /** The ncert_questions id this paper question was copied from, or null (never guessed). English row of a pair. */

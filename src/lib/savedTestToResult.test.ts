@@ -78,6 +78,13 @@ describe("savedTestToResult", () => {
     expect(q3.subParts?.[0].label).toBe("(i)");
   });
 
+  it("carries the question-bank link through edit and re-save, only when it is a safe positive integer", () => {
+    const withLink = (v: unknown) =>
+      savedTestToResult({ ...payload, questions: [{ ...payload.questions[1], bank_question_id: v }] } as any).questions[0] as any;
+    expect(withLink(48213).bankQuestionId).toBe(48213);
+    for (const v of [null, 0, -1, 1.5, "7", 1e30, undefined]) expect(withLink(v).bankQuestionId).toBeUndefined();
+  });
+
   it("fills the paper meta the view reads", () => {
     expect(r.meta.board).toBe("CBSE");
     expect(r.meta.classGrade).toBe("Class 10");

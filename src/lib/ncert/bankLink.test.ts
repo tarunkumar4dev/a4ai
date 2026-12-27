@@ -29,7 +29,7 @@ describe("bankQuestionId", () => {
   });
 
   it("is null for anything that is not a positive integer id", () => {
-    for (const id of [0, -3, 1.5, NaN, "915", null, undefined, true, {}]) {
+    for (const id of [0, -3, 1.5, NaN, 1e30, 2 ** 63, "915", null, undefined, true, {}]) {
       expect(bankQuestionId({ id })).toBeNull();
     }
     expect(bankQuestionId(null)).toBeNull();
