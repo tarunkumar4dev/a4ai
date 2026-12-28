@@ -31,6 +31,8 @@ it("requests the attendance roster, adds only new students and clears filters on
       added.push(...rows.map((row: CheckSheet) => row.student_id));
       return Response.json(rows);
     }
+    // the class-size lookup (one query for all classes, batch_id=in.(...)) is not the roster of one class
+    if (searchParams.get("batch_id")?.startsWith("in.") || searchParams.get("or")?.startsWith("(batch_id.in.")) return Response.json([]);
     if (pathname.endsWith("/student_batches")) {
       requests.push(searchParams);
       return Response.json(searchParams.get("batch_id") === "eq.maths" ? [
