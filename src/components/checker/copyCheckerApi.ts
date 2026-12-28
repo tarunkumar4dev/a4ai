@@ -3,6 +3,7 @@
 // Files: private bucket "answer-sheets" under <teacher uid>/<session>/… . AI work: the server queue
 // (check_jobs, migration 46) builds the marking scheme and checks copies, even with this page closed.
 
+import { isMarkedCopy, markedCopyRefusal } from "./markedCopyGuard";
 import { supabase } from "@/lib/supabaseClient";
 import { compressImage, MAX_SIDE, QUALITY } from "@/lib/imageCompress";
 import { compressPhoto } from "@/lib/uploadLink/compressWorker";
@@ -462,6 +463,7 @@ const pdfShrinkGate = createGate(1);
 /** A file ready for the bucket (15 MB limit): photos compressed, a PDF over 15 MB made smaller in the browser
  *  (src/lib/pdfCompress.ts). Throws with a message for the teacher when it can't fit. */
 export async function prepareUpload(file: File, opts: PrepareOptions = {}): Promise<PreparedUpload> {
+  if (await isMarkedCopy(file)) throw new Error(markedCopyRefusal(file.name));
   let { blob, ext, type } = await compressForUpload(file);
   const pdf = type === "application/pdf" || ext === "pdf";
   if (pdf && blob.size > UPLOAD_LIMIT_BYTES) {

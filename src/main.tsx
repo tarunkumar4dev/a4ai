@@ -6,6 +6,7 @@ import "./styles/tokens.css"; // design tokens (docs/design-system.md), before e
 import "./index.css";
 import "./styles/lite.css"; // no animations / blur (Play Store WebView speed)
 import { installChunkReload } from "./lib/chunkReload";
+import { installNewVersionNotice } from "./lib/newVersion";
 
 /* ---------- Vercel Analytics inject() ---------- */
 import { inject } from "@vercel/analytics";
@@ -16,6 +17,7 @@ if (import.meta.env.PROD) {
 
 // After a deploy, stale tabs reload once instead of showing a blank page (shared with the /s/:token entry).
 installChunkReload();
+installNewVersionNotice();
 
 // Supabase sends an OAuth login back to the Site URL ("/") when the redirectTo URL isn't in the dashboard's
 // Redirect URLs list (e.g. www.a4ai.in vs a4ai.in) — the user then sat on the landing page, signed in.
