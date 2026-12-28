@@ -19,6 +19,7 @@ import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
 import { isAssignmentDocument } from "@/lib/documentContract";
 import { effectiveHomeRoute, PROCTOR_UI_ENABLED, feesEnabledFor } from "@/config/features";
 import { getTeacherSidebarNavItems } from "@/lib/teacherNav";
+import { isPlatformAdmin } from "@/lib/platformAdmin";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
 import {
   Bell, CalendarCheck, CalendarDays, Check, ChevronDown, ChevronRight, ExternalLink, FilePlus2, FileText, FileUp,
@@ -675,6 +676,7 @@ export default function TeacherDashboardPage() {
     section: LayoutGrid,
     "ai-tools": Shapes,
     agent: MessagesSquare,
+    costs: IndianRupee,
   };
 
   const finalNavItems = getTeacherSidebarNavItems({
@@ -682,12 +684,13 @@ export default function TeacherDashboardPage() {
     proctorUiEnabled: PROCTOR_UI_ENABLED,
     hasAgentAccess: Boolean(access && access.primary_role !== "none"),
     hasFees: !!access && access.primary_role !== "none" && feesEnabledFor(access.institute_id),
+    isPlatformAdmin: isPlatformAdmin(user),
   }).map((item) => ({ ...item, label: t(item.label), Icon: NAV_ICON_BY_ID[item.id] || LayoutGrid }));
   // Teach = accent, Students = blue, Tools = amber (sidebar icon, Home tile and page header share the group colour)
   const NAV_GROUP: Record<string, NavGroup> = {
     dashboard: "teach", tests: "teach", attendance: "teach", assignments: "teach", calendar: "teach",
     students: "students", analytics: "students", fees: "students", section: "students",
-    modules: "tools", "ai-tools": "tools", agent: "tools",
+    modules: "tools", "ai-tools": "tools", agent: "tools", costs: "tools",
   };
   const shellItems: ShellNavItem[] = finalNavItems.map((i) => ({
     id: i.id, label: i.label, icon: i.Icon, badge: (i as { badge?: string }).badge, group: NAV_GROUP[i.id] ?? "teach",
@@ -695,6 +698,8 @@ export default function TeacherDashboardPage() {
 
   // Sidebar: the dashboard item also resets the URL (drops ?tab=…), as before
   const selectTab = (id: string) => {
+    // Cost is a page of its own, not a tab: leave activeTab alone so coming back lands where they were.
+    if (id === "costs") { navigate("/admin/costs"); return; }
     if (id === "dashboard") navigate("/dashboard");
     setActiveTab(id);
   };

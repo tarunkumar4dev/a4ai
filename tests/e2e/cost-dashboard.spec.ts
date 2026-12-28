@@ -13,8 +13,18 @@ const cors = { "access-control-allow-origin": "*", "access-control-allow-headers
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const exp = Math.floor(Date.now() / 1000) + 5 * 365 * 86_400;
 const jwt = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: USER, role: "authenticated", aud: "authenticated", exp })}.sig`;
-const user = { id: USER, aud: "authenticated", role: "authenticated", email: "owner@example.com", user_metadata: { full_name: "Owner" }, app_metadata: { provider: "email" }, created_at: "2026-10-01T00:00:00Z" };
-const session = { access_token: jwt, refresh_token: "r1", token_type: "bearer", expires_in: 3600, expires_at: exp, user };
+// platform_admin is what the route guard reads (src/lib/platformAdmin.ts) and what the backend checks. Only the
+// service key can write it, so a test that leaves it off is testing a real teacher / institute admin.
+const makeUser = (platformAdmin: boolean) => ({
+  id: USER, aud: "authenticated", role: "authenticated", email: "owner@example.com",
+  user_metadata: { full_name: "Owner" },
+  app_metadata: platformAdmin ? { provider: "email", platform_admin: true } : { provider: "email" },
+  created_at: "2026-10-01T00:00:00Z",
+});
+const makeSession = (platformAdmin: boolean) => ({
+  access_token: jwt, refresh_token: "r1", token_type: "bearer", expires_in: 3600, expires_at: exp,
+  user: makeUser(platformAdmin),
+});
 const access = (role: string, home: string) => ({ institute_id: "inst-1", institute_name: "MSIT", primary_role: role, home_route: home, hod_department_ids: [], proctor_section_ids: [], teaching_batch_ids: [] });
 
 // ── the contract reply: costs in paise so every sum is exact ──
@@ -63,10 +73,16 @@ type Reply = { status: number; body: unknown } | ((from: string, to: string, n: 
 class Mocks {
   costCalls: { from: string; to: string; auth: string | undefined }[] = [];
   otherBackend: string[] = [];
-  constructor(public reply: Reply = (f, t) => ({ status: 200, body: costReply(f, t) }), private role = "admin", private home = "/institute") {}
+  constructor(
+    public reply: Reply = (f, t) => ({ status: 200, body: costReply(f, t) }),
+    private role = "admin",
+    private home = "/institute",
+    private platformAdmin = true,
+  ) {}
 
   async install(page: Page) {
     await page.clock.setFixedTime(NOW);
+    const session = makeSession(this.platformAdmin);
     await page.addInitScript(([s]) => { localStorage.setItem("a4ai.auth.token", s); }, [JSON.stringify(session)]);
     await page.route((u) => !["localhost", "mock.supabase.local"].includes(u.hostname), (r) => r.abort());
     await page.route(`${MOCK}/**`, (route) => this.supabase(route));
@@ -82,7 +98,7 @@ class Mocks {
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const p = new URL(req.url()).pathname;
-    if (p.startsWith("/auth/v1/user")) return this.json(route, user);
+    if (p.startsWith("/auth/v1/user")) return this.json(route, makeUser(this.platformAdmin));
     if (p.startsWith("/auth/")) return this.json(route, {});
     if (p.endsWith("/rpc/get_my_access")) return this.json(route, [access(this.role, this.home)]);
     const one = (req.headers()["accept"] || "").includes("vnd.pgrst.object");
@@ -258,8 +274,29 @@ test("401 asks the owner to log in again", async ({ page }) => {
   await expect(page.getByRole("table")).toHaveCount(0);
 });
 
+// The flag, not the institute role, is what opens this page. An institute admin is an a4ai CUSTOMER: they must not
+// see another customer's spend, and before this they reached the page and were shown a bare 403.
+test("an institute admin WITHOUT platform_admin is turned away, and asks the backend nothing", async ({ page }) => {
+  const m = new Mocks(undefined, "admin", "/institute", false);
+  await open(page, m);
+  await expect(page).not.toHaveURL(/admin\/costs/, { timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Model costs" })).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(m.costCalls).toHaveLength(0);
+});
+
+// A platform admin with no institute at all (primary_role 'none') still gets in: the flag is the only test.
+// The 30 s matches the case above. With the default 5 s this passed when run alone and timed out at position 8 of
+// 14 in the full file, which is a cold first paint, not a real failure.
+test("a platform admin with no institute still reaches the page", async ({ page }) => {
+  const m = new Mocks(undefined, "none", "/dashboard", true);
+  await open(page, m);
+  await expect(page.getByRole("heading", { name: "Model costs", level: 1 })).toBeVisible({ timeout: 30_000 });
+  expect(m.costCalls).toHaveLength(1);
+});
+
 test("a teacher never reaches the page and no cost request is made", async ({ page }) => {
-  const m = new Mocks(undefined, "teacher", "/dashboard");
+  const m = new Mocks(undefined, "teacher", "/dashboard", false);
   await open(page, m);
   await expect(page).not.toHaveURL(/admin\/costs/, { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "Model costs" })).toHaveCount(0);
