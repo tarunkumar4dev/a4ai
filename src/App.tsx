@@ -489,8 +489,9 @@ const App = () => {
                       <Route path="/practice/pyq-session" element={<Navigate to="/practice" replace />} />
                       <Route path="/admin/pyq" element={<RoleRoute allow={['admin']}><PYQAdminPage /></RoleRoute>} />
                       <Route path="/admin/answer-keys" element={<RoleRoute allow={['admin']}><AnswerKeyAdminPage /></RoleRoute>} />
-                      {/* institute admins pass this guard; the endpoint answers 403 to all but the platform admin (page shows "Not allowed") */}
-                      <Route path="/admin/costs" element={<RoleRoute allow={['admin']}><CostDashboardPage /></RoleRoute>} />
+                      {/* a4ai staff only: app_metadata.platform_admin, the same flag the endpoint checks. An institute
+                          admin without it is sent home instead of being shown a page that can only answer 403. */}
+                      <Route path="/admin/costs" element={<RoleRoute allow={['admin']} requirePlatformAdmin><CostDashboardPage /></RoleRoute>} />
 
                       <Route path="/dashboard/practice" element={<Navigate to="/practice" replace />} />
                       <Route path="/practice/chemistry" element={<Navigate to="/practice?class=10&subject=Science" replace />} />
