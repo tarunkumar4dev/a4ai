@@ -10,7 +10,7 @@ function builder(table: string) {
   const calls: Call[] = [];
   fromCalls.push({ table, calls });
   const b: any = {};
-  for (const m of ["select", "eq", "in", "is", "order", "range", "limit", "single"]) {
+  for (const m of ["select", "eq", "in", "is", "order", "range", "limit", "single", "maybeSingle"]) {
     b[m] = (...a: unknown[]) => { calls.push([m, ...a]); return b; };
   }
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
@@ -22,8 +22,8 @@ function builder(table: string) {
 vi.mock("@/lib/supabaseClient", () => ({ supabase: { from: (t: string) => builder(t), rpc: vi.fn() } }));
 
 import {
-  INVALIDATES, invalidateInstitute, instKey, fetchStudents, fetchStudentCounts, resolveInstitute, STUDENT_PAGE,
-  type InstituteResource,
+  INVALIDATES, invalidateInstitute, instKey, fetchStudents, fetchStudentCounts, fetchMeta, resolveInstitute,
+  STUDENT_PAGE, type InstituteResource,
 } from "./instituteQueries";
 
 const RESOURCES: InstituteResource[] = [
@@ -120,5 +120,34 @@ describe("resolveInstitute", () => {
     responders.institutes = [() => ({ data: [], error: null })];
     responders.institute_members = [() => ({ data: null, error: { message: "network" } })];
     await expect(resolveInstitute("u1")).rejects.toMatchObject({ message: "network" });
+  });
+
+  // Live on 29 Dec 2026: dubeyyash6602@gmail.com held an INACTIVE membership of institute 6563b6a1. The lookup sent
+  // the page there anyway, RLS then returned 0 rows, and the browser showed "Couldn't load your institute" with a
+  // Retry button that could never work.
+  it("asks only for ACTIVE memberships, so a deactivated member is not sent to an institute they cannot read", async () => {
+    responders.institutes = [() => ({ data: [], error: null })];
+    responders.institute_members = [() => ({ data: [], error: null })];
+    expect(await resolveInstitute("u1")).toEqual({ id: null, isHod: false, hodDeptId: null });
+
+    const members = fromCalls.find(f => f.table === "institute_members");
+    expect(members, "the membership lookup ran").toBeDefined();
+    expect(members!.calls).toContainEqual(["eq", "status", "active"]);
+  });
+});
+
+describe("fetchMeta", () => {
+  it("returns null when the institute cannot be read, instead of throwing PGRST116", async () => {
+    responders.institutes = [() => ({ data: null, error: null })];
+    expect(await fetchMeta("inst-A")).toBeNull();
+    const call = fromCalls.find(f => f.table === "institutes");
+    // maybeSingle, not single: 0 rows is "you may not see it", not a failure
+    expect(call!.calls.map(c => c[0])).toContain("maybeSingle");
+    expect(call!.calls.map(c => c[0])).not.toContain("single");
+  });
+
+  it("still throws a real error", async () => {
+    responders.institutes = [() => ({ data: null, error: { message: "boom" } })];
+    await expect(fetchMeta("inst-A")).rejects.toMatchObject({ message: "boom" });
   });
 });

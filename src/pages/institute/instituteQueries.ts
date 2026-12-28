@@ -53,7 +53,14 @@ export function invalidateInstitute(qc: QueryClient, instituteId: string, mutati
 
 export interface ResolvedInstitute { id: string | null; isHod: boolean; hodDeptId: string | null }
 
-/** Same lookup as before: an institute the user owns, else the first institute_members row. */
+/**
+ * An institute the user owns, else an ACTIVE institute_members row.
+ *
+ * `status` used to be ignored, which was a dead end for anyone whose membership had been deactivated: the lookup
+ * still pointed them at that institute, RLS then refused the row, and the page showed "Couldn't load your institute"
+ * with only a Retry button. There is nothing to retry — they are simply not a member any more. Returning null sends
+ * them to the ordinary no-institute screen instead. get_my_access() has always filtered on status this way.
+ */
 export async function resolveInstitute(userId: string): Promise<ResolvedInstitute> {
   const { data: ownerData, error: ownerErr } = await supabase
     .from("institutes")
@@ -67,6 +74,7 @@ export async function resolveInstitute(userId: string): Promise<ResolvedInstitut
     .from("institute_members")
     .select("institute_id, role, department_id")
     .eq("user_id", userId)
+    .eq("status", "active")
     .limit(1);
   if (memberError) throw memberError;
   const m = mData?.[0];
@@ -75,8 +83,13 @@ export async function resolveInstitute(userId: string): Promise<ResolvedInstitut
   return { id: m.institute_id, isHod, hodDeptId: isHod ? m.department_id : null };
 }
 
+/**
+ * null when the institute cannot be read, rather than throwing.
+ * `.single()` turns "RLS returned 0 rows" into PGRST116, which the page showed as a load failure. A row the reader
+ * may not see is not a failure, so the caller renders the no-institute screen. A real error still throws.
+ */
 export async function fetchMeta(id: string) {
-  const { data, error } = await supabase.from("institutes").select("*").eq("id", id).single();
+  const { data, error } = await supabase.from("institutes").select("*").eq("id", id).maybeSingle();
   if (error) throw error;
   return data;
 }
