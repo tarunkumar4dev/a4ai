@@ -5,7 +5,9 @@ import { useLocation, useNavigate } from "react-router-dom";
 import StaticSarthi from "@/components/chat/StaticSarthi";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
 import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSubscription } from "@/hooks/useSubscription";
+import { teacherUsageCountsKey, useTeacherUsageCounts } from "@/hooks/useTeacherUsageCounts";
 import { meterPercent, meterText, type Meter } from "@/lib/quota";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAccess } from "@/context/AccessProvider";
@@ -575,6 +577,8 @@ export default function TeacherDashboardPage() {
 
   // Keyed on the id (the user object changes on every session refresh). Newest 50 only.
   const userId = user?.id;
+  const queryClient = useQueryClient();
+  const usageCounts = useTeacherUsageCounts(userId);
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
@@ -839,6 +843,7 @@ export default function TeacherDashboardPage() {
                 tests={allTests}
                 testsLoading={testsLoading}
                 monthCount={currentMonthTestsCount}
+                usageCounts={{ papersCreated: usageCounts.papersCreated, papersChecked: usageCounts.papersChecked }}
                 plan={{ planName: plan.planName, meter: plan.meter }}
                 isAssignment={(test) => isAssignmentDocument(test as SavedTest)}
                 downloadingId={downloadingRecentId}
@@ -894,8 +899,14 @@ export default function TeacherDashboardPage() {
               <MyTestsView
                 user={user}
                 onCreateNew={() => navigate("/dashboard/test-generator")}
-                onRecordDeleted={(id) => setAllTests((prev) => prev.filter((t) => t.id !== id))}
-                onRecordCreated={(cloned) => setAllTests((prev) => [cloned as SavedTest, ...prev])}
+                onRecordDeleted={(id) => {
+                  setAllTests((prev) => prev.filter((t) => t.id !== id));
+                  void queryClient.invalidateQueries({ queryKey: teacherUsageCountsKey(userId) });
+                }}
+                onRecordCreated={(cloned) => {
+                  setAllTests((prev) => [cloned as SavedTest, ...prev]);
+                  void queryClient.invalidateQueries({ queryKey: teacherUsageCountsKey(userId) });
+                }}
               />
             )}
 

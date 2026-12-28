@@ -5,7 +5,7 @@
 import { lazy, Suspense } from "react";
 import type { Meter } from "@/lib/quota";
 import {
-  CalendarCheck, ChevronRight, Download, FilePlus2, FileText, FileUp, KeyRound, LayoutGrid, Layers, LineChart,
+  CalendarCheck, Check, ChevronRight, Download, FilePlus2, FileText, FileUp, KeyRound, LayoutGrid, Layers, LineChart,
   Palette, ScanLine, Search, Trophy, UserPlus, Users, Video, type LucideIcon,
 } from "lucide-react";
 import {
@@ -42,6 +42,8 @@ export interface TeacherHomeProps {
   testsLoading: boolean;
   /** tests created this calendar month */
   monthCount: number;
+  /** all-time usage counts shown inline next to the greeting; null = unknown / loading ("—") */
+  usageCounts?: { papersCreated: number | null; papersChecked: number | null };
   plan: PlanUsage;
   isAssignment: (t: HomeTest) => boolean;
   /** "<id>_paper" / "<id>_key" while that download runs */
@@ -85,15 +87,39 @@ export default function TeacherHome(p: TeacherHomeProps) {
       {/* Hero: the one strong accent area of the screen (the pricing page's coral panel, mirrored so the text sits on
           its light end: ink on coral ≥ 4.5:1; other picker colours pick their own text colour, tokens.css) */}
       <section aria-labelledby="home-hello" className="rounded-ds-lg bg-brand-hero p-5 text-brand-on-hero sm:p-8">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-ds-md font-semibold" data-testid="home-greeting">{p.greeting}</p>
-            <h1 id="home-hello" className="mt-1 font-halenoir text-ds-3xl font-bold tracking-ds-tight sm:text-ds-4xl">Create a test paper</h1>
-            <p className="mt-2 max-w-xl text-ds-md font-medium">Pick chapters and marks. The paper comes with its answer key.</p>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 sm:flex sm:items-start sm:justify-between sm:gap-4">
+          <div className="contents sm:block sm:min-w-0">
+            <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-1.5">
+              <p className="col-start-1 row-start-1 min-w-0 truncate text-ds-md font-semibold" data-testid="home-greeting">{p.greeting}</p>
+              <ul
+                aria-label="Lifetime usage"
+                data-testid="home-usage-chips"
+                className="col-span-2 row-start-2 flex flex-wrap items-center gap-1.5"
+              >
+                <li
+                  className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-ds-full bg-surface px-2.5 text-ds-xs font-medium text-ink shadow-ds-sm"
+                  title="Total test papers created (all time)"
+                >
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-brand-strong" strokeWidth={2} aria-hidden="true" />
+                  <span className="font-bold tabular-nums" data-testid="usage-papers-created">{p.usageCounts?.papersCreated ?? "—"}</span>
+                  <span className="text-ink-secondary">Papers Created</span>
+                </li>
+                <li
+                  className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-ds-full bg-surface px-2.5 text-ds-xs font-medium text-ink shadow-ds-sm"
+                  title="Total answer copies checked (all time)"
+                >
+                  <Check className="h-3.5 w-3.5 shrink-0 text-brand-strong" strokeWidth={2.25} aria-hidden="true" />
+                  <span className="font-bold tabular-nums" data-testid="usage-papers-checked">{p.usageCounts?.papersChecked ?? "—"}</span>
+                  <span className="text-ink-secondary">Papers Checked</span>
+                </li>
+              </ul>
+            </div>
+            <h1 id="home-hello" className="col-span-2 row-start-3 mt-1 font-halenoir text-ds-3xl font-bold tracking-ds-tight sm:text-ds-4xl">Create a test paper</h1>
+            <p className="col-span-2 row-start-4 max-w-xl text-ds-md font-medium sm:mt-2">Pick chapters and marks. The paper comes with its answer key.</p>
           </div>
           <Popover>
             <PopoverTrigger
-              className="inline-flex h-9 shrink-0 items-center gap-2 rounded-ds-full bg-surface px-3 text-ds-sm font-semibold text-ink shadow-ds-sm hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 [@media(pointer:coarse)]:h-10"
+              className="col-start-2 row-start-1 inline-flex h-9 shrink-0 items-center gap-2 rounded-ds-full bg-surface px-3 text-ds-sm font-semibold text-ink shadow-ds-sm hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 [@media(pointer:coarse)]:h-10"
               aria-label={`Dashboard colour: ${accentName(p.accent)}. Change`}
               data-testid="home-accent-picker"
             >
