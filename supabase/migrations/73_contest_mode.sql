@@ -1,5 +1,6 @@
 -- 73_contest_mode.sql — schema for Contest mode (2-3k students at once): per-contest switches, one active device per
 -- student, a proctor event log, an encryption key per contest, atomic counters, live-proctor realtime access.
+-- NOTE: 73_demo_bookings.sql has the same number. The two are unrelated (different tables and functions); run them in either order.
 -- (Numbered 73: 66-72 are taken on main: 66 roll_no_per_class, 67 key_confirm, 70 entitlements_metering and
 -- parent_link_revoke_columns, 71 checker_leniency, 72 teacher_access_list. None of them touches the objects below.)
 --
