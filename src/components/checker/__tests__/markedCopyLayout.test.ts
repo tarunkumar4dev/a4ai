@@ -191,6 +191,13 @@ describe("marks on the page (2-page fixture copy)", () => {
     expect(placed.find(p => p.q_no === "12")?.tick).toBe("none");
   });
 
+  it("gives every marked answer a tick or cross, even one-line answers packed together", () => {
+    const packed = onPage(1).filter(q => !q.not_attempted).map((q, i) => ({ ...q, prefY: 100 + i * 45 }));
+    const { placed } = layoutOnPage(packed, { ...OPTS, grid: grid((x) => x < 800) });
+    expect(placed).toHaveLength(packed.length);
+    expect(placed.every(p => p.tick !== "none" && p.stroke != null)).toBe(true);
+  });
+
   it("keeps a verified error on the continuation page and preserves its note on blank or crowded scans", () => {
     const point = { id:"r", text:"step", expected:"5", verdict:"none" as const, evidence:"2+3=6", reason:"Sum is 5.",
       max_marks:1, marks_awarded:0, verified:true, region:{page_index:1, bbox:[50,200,300,240] as [number,number,number,number]} };
