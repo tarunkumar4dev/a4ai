@@ -181,9 +181,14 @@ describe("marks on the page (2-page fixture copy)", () => {
     expect(stepsFor([released], 2)).toEqual([]);
   });
 
-  it("uses no generic stroke or tick for a question", () => {
+  it("gives every question a big tick / cross matching tickOf, not a hardcoded none", () => {
     const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x < 800) });
-    expect(placed.every(p => p.tick === "none" && !("stroke" in p))).toBe(true);
+    for (const p of placed) {
+      const q = onPage(1).find(q => q.q_no === p.q_no)!;
+      expect(p.tick).toBe(tickOf(q));
+    }
+    // not attempted (Q12) never gets a tick
+    expect(placed.find(p => p.q_no === "12")?.tick).toBe("none");
   });
 
   it("keeps a verified error on the continuation page and preserves its note on blank or crowded scans", () => {

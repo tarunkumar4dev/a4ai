@@ -183,7 +183,7 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
 
   const probe = document.createElement("canvas").getContext("2d")!;
   const measure = canvasMeasure(probe);
-  const tickW = 0;
+  const tickW = 46 * s;
   const chipSize = (text: string) => ({ w: tickW + measure(text, fonts.marks) + 60 * s, h: fonts.marksH + 8 * s });
 
   // page 1: the total, top right, in the emptiest spot of the top band (like a teacher's circled total)
@@ -256,9 +256,17 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
 
   for (const p of layout.placed) {
     const c = p.chip;
+    if (p.stroke) {
+      // the big tick / cross across the answer, see-through like real red ink
+      ctx.save();
+      ctx.globalAlpha = 0.85;
+      drawTick(ctx, p.tick, p.stroke.x, p.stroke.y, p.stroke.h, s, 7);
+      ctx.restore();
+    }
     if (!crowded.includes(p)) {
+      if (!p.stroke) drawTick(ctx, p.tick, c.x, c.y + 6 * s, c.h - 12 * s, s);
       ctx.font = fonts.marks; ctx.fillStyle = RED;
-      const tx = c.x + 18 * s;
+      const tx = c.x + (p.stroke ? 18 * s : tickW + 16 * s);
       const [marks, ...rest] = p.text.split(" ");
       ctx.fillText(marks, tx, c.y + 6 * s);
       // circle the marks, like a teacher does; the note marker (①) sits just outside the circle
