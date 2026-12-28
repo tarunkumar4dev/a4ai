@@ -247,9 +247,12 @@ export function stepsFor(questions: GradedQuestion[], pages: number): StepMark[]
   for (const q of questions) {
     if (q.counted === false || q.not_attempted || q.teacher_marks != null || q.teacher_note ||
         q.review_required || q.second_check?.agree === false || q.legibility_issue) continue;
+    let fromPoints = 0;
+    let hasRegion = false;
     for (const leaf of q.has_subparts ? q.subpart_grades || [] : [q]) {
       if (leaf.counted === false || leaf.review_required || leaf.second_check?.agree === false) continue;
       for (const p of leaf.points || []) {
+        if (p.region) hasRegion = true;
         if (!p.region || !p.evidence?.trim() || p.borderline || p.max_marks <= 0) continue;
         const { page_index: page, bbox: box } = p.region;
         if (!Number.isInteger(page) || page < 0 || page >= pages || !Array.isArray(box) || box.length !== 4 ||
@@ -262,6 +265,19 @@ export function stepsFor(questions: GradedQuestion[], pages: number): StepMark[]
         const tick = p.error_type === "DEPENDENT_ERROR" ? "none" : full ? "full" :
           wrong && p.verified && comment ? "zero" : "none";
         steps.push({ question: q.q_no, page, box, tick, comment });
+        fromPoints++;
+      }
+    }
+    // Fallback: the backend gives no per-point region (today it never does), so mark the answer itself at the
+    // question's start. Only a clear full tick or a clear zero; partial answers get no symbol here.
+    if (fromPoints === 0 && !hasRegion && !q.has_subparts && q.max_marks > 0 && q.page_index != null && q.y_start != null &&
+        Number.isInteger(q.page_index) && q.page_index >= 0 && q.page_index < pages &&
+        q.y_start >= 0 && q.y_start <= 1000) {
+      const got = effectiveMarks(q);
+      const tick: Tick = got >= q.max_marks ? "full" : got === 0 ? "zero" : "none";
+      if (tick !== "none") {
+        const top = q.y_start;
+        steps.push({ question: q.q_no, page: q.page_index, box: [0, top, 1000, Math.min(1000, top + 40)], tick, comment: "" });
       }
     }
   }
