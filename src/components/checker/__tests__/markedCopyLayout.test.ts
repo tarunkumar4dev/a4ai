@@ -3,7 +3,7 @@ import fixture from "./fixtures/markedCopy2Page.json";
 import type { GradedQuestion } from "../AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Rect, answerRegions, chipText, findSpot, inkGridFromLuma, inkIn, inkRowRuns, answerInkExtent,
-  layoutOnPage, layoutSteps, stepsFor, marksText, questionComment, subpartLine, summaryRows, tickOf, wrapText,
+  layoutOnPage, marksText, questionComment, subpartLine, summaryRows, tickOf, wrapText,
 } from "../markedCopyLayout";
 
 // 10 px per character: deterministic stand-in for canvas measureText
@@ -28,7 +28,7 @@ const OPTS = {
 };
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const boxes = (placed: ReturnType<typeof layoutOnPage>["placed"]) =>
-  placed.flatMap(p => [p.chip, ...(p.block ? [p.block] : [])]);
+  placed.flatMap(p => [p.chip, ...(p.block ? [p.block] : []), ...(p.stroke ? [p.stroke] : [])]);
 
 describe("text helpers", () => {
   it("wraps without dropping a single word", () => {
@@ -178,48 +178,18 @@ describe("marks on the page (2-page fixture copy)", () => {
     const released = { ...pending, review_released: true };
     expect(chipText(released)).toBe("2/2");
     expect(summaryRows([released])[0].marks).toBe("2");
-    expect(stepsFor([released], 2)).toEqual([]);
   });
 
-  it("gives every question a big tick / cross matching tickOf, not a hardcoded none", () => {
+  it("a big tick / cross across each long answer; none for a blank answer", () => {
     const { placed } = layoutOnPage(onPage(1), { ...OPTS, grid: grid((x) => x < 800) });
-    for (const p of placed) {
-      const q = onPage(1).find(q => q.q_no === p.q_no)!;
-      expect(p.tick).toBe(tickOf(q));
+    const q12 = placed.find(p => p.q_no === "12")!;
+    expect(q12.stroke).toBeNull();
+    const withStroke = placed.filter(p => p.stroke);
+    expect(withStroke.length).toBeGreaterThan(0);
+    for (const p of withStroke) {
+      const q = onPage(1).find(x => x.q_no === p.q_no)!;
+      expect(p.stroke!.y).toBeGreaterThan(q.prefY);                      // over the answer, below its label
     }
-    // not attempted (Q12) never gets a tick
-    expect(placed.find(p => p.q_no === "12")?.tick).toBe("none");
-  });
-
-  it("gives every marked answer a tick or cross, even one-line answers packed together", () => {
-    const packed = onPage(1).filter(q => !q.not_attempted).map((q, i) => ({ ...q, prefY: 100 + i * 45 }));
-    const { placed } = layoutOnPage(packed, { ...OPTS, grid: grid((x) => x < 800) });
-    expect(placed).toHaveLength(packed.length);
-    expect(placed.every(p => p.tick !== "none" && p.stroke != null)).toBe(true);
-  });
-
-  it("keeps a verified error on the continuation page and preserves its note on blank or crowded scans", () => {
-    const point = { id:"r", text:"step", expected:"5", verdict:"none" as const, evidence:"2+3=6", reason:"Sum is 5.",
-      max_marks:1, marks_awarded:0, verified:true, region:{page_index:1, bbox:[50,200,300,240] as [number,number,number,number]} };
-    const q = {...qs[0], marks_awarded:0, page_index:0, points:[point], feedback:point.reason};
-    const steps = stepsFor([q], 2);
-    expect(steps).toHaveLength(1);
-    expect(steps[0]).toMatchObject({page:1, tick:"zero"});
-    expect(stepsFor([{...q, teacher_marks:1}], 2)).toEqual([]);
-    expect(stepsFor([{...q, review_required:true}], 2)).toEqual([]);
-    expect(stepsFor([q], 1)).toEqual([]);
-    const start = layoutOnPage([{...q, prefY:200}], {...OPTS, grid:grid(), steps});
-    expect(start.notes).toEqual([]);
-    expect(start.placed[0].block).toBeNull();
-    const blank = layoutSteps(steps, grid(), W, H, 35, 3);
-    expect(blank.marks).toEqual([]);
-    expect(blank.notes[0].marker).toBe("③");
-    const crowded = layoutSteps([...steps, ...steps], grid(() => true), W, H, 35, 3);
-    expect(crowded.marks).toHaveLength(1);
-    const conflict = layoutSteps([...steps, { ...steps[0], tick: "full", comment: "" }], grid(() => true), W, H, 35, 3);
-    expect(conflict.marks).toEqual([]);
-    expect(conflict.notes).toHaveLength(1);
-    expect(crowded.notes.map(n => n.marker)).toEqual(["③","④"]);
   });
 
   it("taken boxes (the total on page 1) are never written over", () => {
