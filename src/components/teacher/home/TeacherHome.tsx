@@ -31,6 +31,8 @@ export interface PlanUsage {
   planName: string;
   /** the server's meter (get_user_plan_status); null while it loads; limit -1 = no monthly limit */
   meter: Meter | null;
+  /** true once get_user_plan_status confirms the user is on the free/unpaid plan */
+  isFree?: boolean;
 }
 
 export interface TeacherHomeProps {
@@ -97,7 +99,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
                 className="col-span-2 row-start-2 flex flex-wrap items-center gap-1.5"
               >
                 <li
-                  className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-ds-full bg-surface px-2.5 text-ds-xs font-medium text-ink shadow-ds-sm"
+                  className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-ds-full border border-cta bg-surface px-2.5 text-ds-xs font-medium text-ink shadow-ds-sm"
                   title="Total test papers created (all time)"
                 >
                   <FileText className="h-3.5 w-3.5 shrink-0 text-brand-strong" strokeWidth={2} aria-hidden="true" />
@@ -108,7 +110,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
                   className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-ds-full bg-surface px-2.5 text-ds-xs font-medium text-ink shadow-ds-sm"
                   title="Total answer copies checked (all time)"
                 >
-                  <Check className="h-3.5 w-3.5 shrink-0 text-brand-strong" strokeWidth={2.25} aria-hidden="true" />
+                  <Check className="h-3.5 w-3.5 shrink-0 text-status-success" strokeWidth={2.25} aria-hidden="true" />
                   <span className="font-bold tabular-nums" data-testid="usage-papers-checked">{p.usageCounts?.papersChecked ?? "—"}</span>
                   <span className="text-ink-secondary">Papers Checked</span>
                 </li>
@@ -146,13 +148,29 @@ export default function TeacherHome(p: TeacherHomeProps) {
 
       <section aria-label="Start a task">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <ActionTile
-            icon={ScanLine}
-            title="Check answer sheets"
-            description="Photograph copies, get marks question by question."
-            onClick={() => p.onNavigate("/dashboard/test-generator?tab=check")}
-            testId="home-check-copies"
-          />
+          <div className="flex flex-col">
+            <ActionTile
+              icon={ScanLine}
+              title="Check answer sheets"
+              description="Photograph copies, get marks question by question."
+              onClick={() => p.onNavigate("/dashboard/test-generator?tab=check")}
+              testId="home-check-copies"
+              className="flex-1"
+            />
+            {p.plan.isFree && (
+              <p className="mt-1.5 px-1 text-ds-xs leading-snug text-status-warning" data-testid="check-copies-free-note">
+                Free trial access —{" "}
+                <button
+                  type="button"
+                  onClick={() => p.onNavigate("/pricing")}
+                  className="font-semibold underline underline-offset-2 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                >
+                  upgrade
+                </button>{" "}
+                to avoid service interruption.
+              </p>
+            )}
+          </div>
           <ActionTile
             icon={CalendarCheck}
             title="Attendance & Marks"
