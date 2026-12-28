@@ -346,6 +346,7 @@ function usePlanUsage() {
       : null;
   return {
     planName: status?.plan_name || "Free Plan",
+    isFree: !!status && status.plan_slug === "free",
     isPro: status?.plan_slug === "pro",
     showExpiry: status?.plan_slug !== "free" && !!status?.subscription_expires,
     expires: status?.subscription_expires as string | undefined,
@@ -844,7 +845,7 @@ export default function TeacherDashboardPage() {
                 testsLoading={testsLoading}
                 monthCount={currentMonthTestsCount}
                 usageCounts={{ papersCreated: usageCounts.papersCreated, papersChecked: usageCounts.papersChecked }}
-                plan={{ planName: plan.planName, meter: plan.meter }}
+                plan={{ planName: plan.planName, meter: plan.meter, isFree: plan.isFree }}
                 isAssignment={(test) => isAssignmentDocument(test as SavedTest)}
                 downloadingId={downloadingRecentId}
                 onDownload={(test, key) => downloadRecent(test as SavedTest, key)}
