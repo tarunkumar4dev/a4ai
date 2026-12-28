@@ -168,20 +168,21 @@ export function inkBottomAt(g: InkGrid, y0: number, y1: number): number | null {
   return null;
 }
 
-/** The big tick / cross a teacher draws across the answer itself (a see-through pen stroke, no backing). */
-export function strokeSpot(g: InkGrid, startY: number, endY: number, chipH: number, pageW: number, taken: Rect[]): Rect | null {
+/**
+ * The big tick / cross a teacher draws across the answer itself (a see-through pen stroke, no backing).
+ * Every marked answer gets one: a one-line answer just gets a smaller stroke, and where the usual places are
+ * already used it is still drawn, so no question is ever left without its tick or cross.
+ */
+export function strokeSpot(g: InkGrid, startY: number, endY: number, chipH: number, pageW: number, taken: Rect[]): Rect {
   const top = startY + chipH * 0.5;
   // over the writing, not the blank paper after it: stop at the answer's last inked row
   const last = inkBottomAt(g, top, endY);
   const bottom = Math.min(endY - chipH * 0.15, last == null ? endY : last);
-  const size = Math.min((bottom - top) * 0.85, pageW * 0.13);
-  if (size < chipH * 1.1) return null;                    // a one-line answer: the small tick by the marks is enough
-  const y = top + (bottom - top - size) / 2;
-  for (const f of [0.6, 0.45, 0.75, 0.3]) {
-    const r = { x: pageW * f - size / 2, y, w: size, h: size };
-    if (!taken.some(t => overlaps(r, t, 4))) return r;
-  }
-  return null;
+  const size = Math.max(chipH * 1.2, Math.min((bottom - top) * 0.85, pageW * 0.13));
+  const y = Math.max(0, Math.min(top + Math.max(0, bottom - top - size) / 2, g.rows * g.cell - size));
+  const at = (f: number) => ({ x: pageW * f - size / 2, y, w: size, h: size });
+  const free = [0.6, 0.45, 0.75, 0.3, 0.88, 0.16].map(at).find(r => !taken.some(t => overlaps(r, t, 4)));
+  return free ?? at(0.88);
 }
 
 /**
@@ -369,7 +370,7 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
     // Precise, evidence-backed ticks (stepsFor) sit right on the step they grade. Here, a plain big tick / cross
     // across the whole answer — the only signal we can give when the grader sent no per-point region (it never
     // does today), restored to how a teacher actually marks a copy.
-    const tick = tickOf(q);
+    const tick: Tick = pending(q) ? "none" : tickOf(q);
     const stroke = tick === "none" ? null : strokeSpot(o.grid, q.prefY, nextY, size.h, o.pageW, taken);
     if (stroke) taken.push(stroke);
     let block: OnPage["block"] = null;

@@ -76,9 +76,9 @@ function inkGridOf(img: HTMLImageElement, cell: number): InkGrid {
   }
 }
 
-/** A teacher's tick / half tick / cross, drawn as pen strokes in a box of height h. */
+/** A teacher's tick (full or part marks) or cross (zero), drawn as pen strokes in a box of height h. */
 function drawTick(ctx: CanvasRenderingContext2D, tick: Tick, x: number, y: number, h: number, s: number, width = 5) {
-  if (tick === "none" || tick === "partial") return;
+  if (tick === "none") return;
   ctx.save();
   ctx.strokeStyle = RED; ctx.lineWidth = width * s; ctx.lineCap = "round"; ctx.lineJoin = "round";
   ctx.beginPath();
