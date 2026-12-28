@@ -168,6 +168,22 @@ export function inkBottomAt(g: InkGrid, y0: number, y1: number): number | null {
   return null;
 }
 
+/** The big tick / cross a teacher draws across the answer itself (a see-through pen stroke, no backing). */
+export function strokeSpot(g: InkGrid, startY: number, endY: number, chipH: number, pageW: number, taken: Rect[]): Rect | null {
+  const top = startY + chipH * 0.5;
+  // over the writing, not the blank paper after it: stop at the answer's last inked row
+  const last = inkBottomAt(g, top, endY);
+  const bottom = Math.min(endY - chipH * 0.15, last == null ? endY : last);
+  const size = Math.min((bottom - top) * 0.85, pageW * 0.13);
+  if (size < chipH * 1.1) return null;                    // a one-line answer: the small tick by the marks is enough
+  const y = top + (bottom - top - size) / 2;
+  for (const f of [0.6, 0.45, 0.75, 0.3]) {
+    const r = { x: pageW * f - size / 2, y, w: size, h: size };
+    if (!taken.some(t => overlaps(r, t, 4))) return r;
+  }
+  return null;
+}
+
 /**
  * Where a teacher writes the circled marks: AT the question — in the margin just left of the "Ans 3)" label when
  * there is room, else just above / on the start line beside the label. Only when all of that is covered in writing
@@ -247,12 +263,9 @@ export function stepsFor(questions: GradedQuestion[], pages: number): StepMark[]
   for (const q of questions) {
     if (q.counted === false || q.not_attempted || q.teacher_marks != null || q.teacher_note ||
         q.review_required || q.second_check?.agree === false || q.legibility_issue) continue;
-    let fromPoints = 0;
-    let hasRegion = false;
     for (const leaf of q.has_subparts ? q.subpart_grades || [] : [q]) {
       if (leaf.counted === false || leaf.review_required || leaf.second_check?.agree === false) continue;
       for (const p of leaf.points || []) {
-        if (p.region) hasRegion = true;
         if (!p.region || !p.evidence?.trim() || p.borderline || p.max_marks <= 0) continue;
         const { page_index: page, bbox: box } = p.region;
         if (!Number.isInteger(page) || page < 0 || page >= pages || !Array.isArray(box) || box.length !== 4 ||
@@ -265,19 +278,6 @@ export function stepsFor(questions: GradedQuestion[], pages: number): StepMark[]
         const tick = p.error_type === "DEPENDENT_ERROR" ? "none" : full ? "full" :
           wrong && p.verified && comment ? "zero" : "none";
         steps.push({ question: q.q_no, page, box, tick, comment });
-        fromPoints++;
-      }
-    }
-    // Fallback: the backend gives no per-point region (today it never does), so mark the answer itself at the
-    // question's start. Only a clear full tick or a clear zero; partial answers get no symbol here.
-    if (fromPoints === 0 && !hasRegion && !q.has_subparts && q.max_marks > 0 && q.page_index != null && q.y_start != null &&
-        Number.isInteger(q.page_index) && q.page_index >= 0 && q.page_index < pages &&
-        q.y_start >= 0 && q.y_start <= 1000) {
-      const got = effectiveMarks(q);
-      const tick: Tick = got >= q.max_marks ? "full" : got === 0 ? "zero" : "none";
-      if (tick !== "none") {
-        const top = q.y_start;
-        steps.push({ question: q.q_no, page: q.page_index, box: [0, top, 1000, Math.min(1000, top + 40)], tick, comment: "" });
       }
     }
   }
@@ -327,7 +327,8 @@ export interface OnPage {
   chip: Rect & { ink: number };           // circled marks — always on the page, at the question's number
   text: string;                           // "3/4" (+ " ①" when the comment went to the notes)
   tick: Tick;
-
+  /** the big tick / cross across the answer; null → the small tick goes beside the marks instead */
+  stroke: Rect | null;
   /** sub-part marks (first `subLines` lines, small font) + comment, only on blank paper */
   block: (Rect & { ink: number; lines: string[]; subLines: number }) | null;
 }
@@ -365,8 +366,12 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
       pageW: o.pageW, pad: o.pad, taken, gap: 0,
     }) ?? { x: o.pageW - o.pad - size.w, y: Math.min(Math.max(o.top, q.prefY), o.bottom - size.h), w: size.w, h: size.h, ink: 1 };
     taken.push(chip);
-    // A score badge describes a whole question. It never implies an individual step was correct.
-    const tick = "none";
+    // Precise, evidence-backed ticks (stepsFor) sit right on the step they grade. Here, a plain big tick / cross
+    // across the whole answer — the only signal we can give when the grader sent no per-point region (it never
+    // does today), restored to how a teacher actually marks a copy.
+    const tick = tickOf(q);
+    const stroke = tick === "none" ? null : strokeSpot(o.grid, q.prefY, nextY, size.h, o.pageW, taken);
+    if (stroke) taken.push(stroke);
     let block: OnPage["block"] = null;
     const body = [sub, comment].filter(Boolean) as string[];
     if (body.length) {
@@ -389,7 +394,7 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
         notes.push({ marker: m, q_no: q.q_no, text: body.join(" — ") });
       }
     }
-    placed.push({ q_no: q.q_no, chip, text, tick, block });
+    placed.push({ q_no: q.q_no, chip, text, tick, stroke, block });
   });
   return { placed, notes };
 }
