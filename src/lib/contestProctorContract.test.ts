@@ -2,11 +2,12 @@
 // events <= 20, each {type in the client list, at ISO string, detail string <= 200 or absent}). A 4xx other than 409 /
 // 429 is dropped silently by the reporter, so a wrong body would show up only as an empty teacher panel: this test
 // is what catches it.
-// Fixture src/lib/__fixtures__/frontend_event_payloads.json is a byte copy of the backend's
+// Fixture src/lib/__fixtures__/frontend_event_payloads.json is a copy of the backend's
 // RAG-BACKEND/test-generator-backend/tests/fixtures/contest_mode/frontend_event_payloads.json (it has no source note of
 // its own, so the note lives here). Its `events` are the objects the page queues; `request_example` is the wrapper.
 // The limits below (types, 20 per call, detail 200) are the backend's ProctorEvent / ProctorEventsRequest rules.
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixture from "./__fixtures__/frontend_event_payloads.json";
@@ -104,17 +105,35 @@ describe("proctor events request contract", () => {
   });
 });
 
+// Cross-repo check. The backend copy is read OUT OF GIT (`git show <ref>:<path>`), not from the working tree: the
+// shared backend checkout sits on whatever branch someone last used, and the contract that matters is what is merged.
+// Ref: env A4_BACKEND_REF, default origin/main (point it at a branch while a contract change is in flight; it is not
+// fetched here, so `git fetch` the backend repo to see a newer main). Repo: env A4_BACKEND_REPO, default the shared
+// sibling checkout ../backend_new/RAG-BACKEND.
+// Compares the PARSED JSON, not bytes: a Windows checkout turns LF into CRLF (774 vs 762 bytes for identical content).
+// Skip vs fail: skip ONLY when the backend repo is not on disk or git cannot run there. If the repo is readable but
+// the ref does not have the file, FAIL: the backend deleted or moved the fixture, which is the drift this test is for.
 describe("the fixture is the backend's", () => {
-  const BACKEND = resolve(__dirname, "../../../../backend_new");
-  const candidates = [
-    resolve(BACKEND, "RAG-BACKEND-contest-bi/test-generator-backend/tests/fixtures/contest_mode/frontend_event_payloads.json"),
-    resolve(BACKEND, "RAG-BACKEND/test-generator-backend/tests/fixtures/contest_mode/frontend_event_payloads.json"),
-  ];
-  const found = candidates.find((p) => existsSync(p));
-  it.skipIf(!found)("is byte-identical to the backend's copy", () => {
-    expect(readFileSync(resolve(__dirname, "__fixtures__/frontend_event_payloads.json")).equals(readFileSync(found!))).toBe(true);
-  });
-  if (!found) it("(backend checkout not found: the byte-identity check is skipped)", () => {});
+  const FIXTURE_IN_REPO = "test-generator-backend/tests/fixtures/contest_mode/frontend_event_payloads.json";
+  const repo = resolve(process.env.A4_BACKEND_REPO ?? resolve(__dirname, "../../../../backend_new/RAG-BACKEND"));
+  const ref = process.env.A4_BACKEND_REF ?? "origin/main";
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 24 });
+  let gitOk = existsSync(repo);
+  if (gitOk) { try { git("rev-parse", "--git-dir"); } catch { gitOk = false; } }
+
+  if (!gitOk) {
+    it.skip(`backend repo not usable at ${repo} (needs a git checkout with ${ref}:${FIXTURE_IN_REPO}); set A4_BACKEND_REPO to a RAG-BACKEND checkout to run the cross-repo check`, () => {});
+  } else {
+    it(`is the same content as the backend's copy at ${ref} (line endings ignored)`, () => {
+      let text: string;
+      try {
+        text = git("show", `${ref}:${FIXTURE_IN_REPO}`);
+      } catch (e) {
+        throw new Error(`backend repo ${repo} has no ${FIXTURE_IN_REPO} at ${ref} (fixture deleted or moved, or the ref is unknown: try git fetch there, or set A4_BACKEND_REF): ${String((e as Error).message).split(/\r?\n/)[0]}`);
+      }
+      expect(fixture).toEqual(JSON.parse(text));
+    });
+  }
 });
 
 describe("a refused batch is counted and said once, never retried", () => {
