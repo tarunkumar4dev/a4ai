@@ -12,6 +12,7 @@
 // Delivery (reportDownload.ts): saved straight from the browser; the Android WebView app, which can't save a
 // blob: URL, gets it through an https signed URL with a download filename instead.
 
+import { MARKED_COPY_TAG } from "./markedCopyGuard";
 import { pageBudget, TARGET_BYTES } from "@/lib/pdfCompress";
 import { countedTotal } from "./copyCheckerApi";
 import { pageUrls, renderInOrder } from "./copyPageImages";
@@ -492,6 +493,7 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
   const summary = renderSummary(sheet, questions, summaryTotal, options.blind, session.title, assignmentMode);
   summary.forEach((c, index) => addCanvas(c, summary.length - index));
 
+  pdf!.setProperties?.({ creator: MARKED_COPY_TAG });
   return pdf!.output("blob");
 }
 
