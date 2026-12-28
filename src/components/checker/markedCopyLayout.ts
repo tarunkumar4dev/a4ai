@@ -1,6 +1,12 @@
 // src/components/checker/markedCopyLayout.ts
 // Where the red pen writes on a marked copy — pure functions (no canvas), so they can be tested with a fixture copy.
-// Keep every symbol outside the scan. Use page-specific notes for located deductions.
+// Rule (like a teacher checking in school): the circled marks of every answer are written AT the question's number
+// (page_index + y_start; margin or just above the "Ans 3)" label, found with an ink map of the page so the red pen
+// avoids the student's words), with a big tick / cross across the answer itself. The remark is written ON the answer,
+// right under its last written line (never in a side column); where the answer runs straight into the next one, the
+// marks get a numbered marker (①, ②) and the remark is written in full under the page ("Teacher's notes", a white
+// band added below the image). Nothing is cut short.
+
 import { effectiveMarks } from "./AiGradeBreakdown";
 import type { GradedQuestion } from "./AiGradeBreakdown";
 import { isClean } from "./reportLanguage";
@@ -169,23 +175,6 @@ export function inkBottomAt(g: InkGrid, y0: number, y1: number): number | null {
 }
 
 /**
- * The big tick / cross a teacher draws across the answer itself (a see-through pen stroke, no backing).
- * Every marked answer gets one: a one-line answer just gets a smaller stroke, and where the usual places are
- * already used it is still drawn, so no question is ever left without its tick or cross.
- */
-export function strokeSpot(g: InkGrid, startY: number, endY: number, chipH: number, pageW: number, taken: Rect[]): Rect {
-  const top = startY + chipH * 0.5;
-  // over the writing, not the blank paper after it: stop at the answer's last inked row
-  const last = inkBottomAt(g, top, endY);
-  const bottom = Math.min(endY - chipH * 0.15, last == null ? endY : last);
-  const size = Math.max(chipH * 1.2, Math.min((bottom - top) * 0.85, pageW * 0.13));
-  const y = Math.max(0, Math.min(top + Math.max(0, bottom - top - size) / 2, g.rows * g.cell - size));
-  const at = (f: number) => ({ x: pageW * f - size / 2, y, w: size, h: size });
-  const free = [0.6, 0.45, 0.75, 0.3, 0.88, 0.16].map(at).find(r => !taken.some(t => overlaps(r, t, 4)));
-  return free ?? at(0.88);
-}
-
-/**
  * Where a teacher writes the circled marks: AT the question — in the margin just left of the "Ans 3)" label when
  * there is room, else just above / on the start line beside the label. Only when all of that is covered in writing
  * does it move along the same line to blank paper (never far from the start of the answer). Never on a taken box.
@@ -250,58 +239,20 @@ export function answerEndSpot(g: InkGrid, fit: (width: number) => { lines: strin
   return null;
 }
 
-export interface StepMark {
-  question: string;
-  page: number;
-  box: [number, number, number, number];
-  tick: Tick;
-  comment: string;
-}
-
-/** Keep evidence on the page where it was read, even when the answer starts elsewhere. */
-export function stepsFor(questions: GradedQuestion[], pages: number): StepMark[] {
-  const steps: StepMark[] = [];
-  for (const q of questions) {
-    if (q.counted === false || q.not_attempted || q.teacher_marks != null || q.teacher_note ||
-        q.review_required || q.second_check?.agree === false || q.legibility_issue) continue;
-    for (const leaf of q.has_subparts ? q.subpart_grades || [] : [q]) {
-      if (leaf.counted === false || leaf.review_required || leaf.second_check?.agree === false) continue;
-      for (const p of leaf.points || []) {
-        if (!p.region || !p.evidence?.trim() || p.borderline || p.max_marks <= 0) continue;
-        const { page_index: page, bbox: box } = p.region;
-        if (!Number.isInteger(page) || page < 0 || page >= pages || !Array.isArray(box) || box.length !== 4 ||
-            !box.every(x => Number.isFinite(x) && x >= 0 && x <= 1000) ||
-            box[0] >= box[2] || box[1] >= box[3]) continue;
-        const full = p.marks_awarded === p.max_marks && p.verdict === "full";
-        const wrong = p.marks_awarded === 0 && p.verdict === "none";
-        const comment = !full && p.reason?.trim() && isClean(p.reason) ? p.reason.trim() : "";
-        // A missing component has no physical location. Never cross a nearby correct step.
-        const tick = p.error_type === "DEPENDENT_ERROR" ? "none" : full ? "full" :
-          wrong && p.verified && comment ? "zero" : "none";
-        steps.push({ question: q.q_no, page, box, tick, comment });
-      }
-    }
+/** The big tick / cross a teacher draws across the answer itself (a see-through pen stroke, no backing). */
+function strokeSpot(g: InkGrid, startY: number, endY: number, chipH: number, pageW: number, taken: Rect[]): Rect | null {
+  const top = startY + chipH * 0.5;
+  // over the writing, not the blank paper after it: stop at the answer's last inked row
+  const last = inkBottomAt(g, top, endY);
+  const bottom = Math.min(endY - chipH * 0.15, last == null ? endY : last);   // the remark goes right below
+  const size = Math.min((bottom - top) * 0.85, pageW * 0.13);
+  if (size < chipH * 1.1) return null;                    // a one-line answer: the small tick by the marks is enough
+  const y = top + (bottom - top - size) / 2;
+  for (const f of [0.6, 0.45, 0.75, 0.3]) {
+    const r = { x: pageW * f - size / 2, y, w: size, h: size };
+    if (!taken.some(t => overlaps(r, t, 4))) return r;
   }
-  return steps;
-}
-
-/** Symbols stay in a reserved strip outside the scan. A note can survive a missing or crowded anchor. */
-export function layoutSteps(steps: StepMark[], grid: InkGrid, w: number, h: number, size: number, first: number) {
-  const marks: { y: number; tick: Tick; marker: string; question: string }[] = [];
-  const notes: Note[] = [];
-  for (const step of [...steps].sort((a, b) => a.box[1] - b.box[1])) {
-    const [left, top, right, bottom] = step.box;
-    const box = { x: left * w / 1000, y: top * h / 1000, w: (right-left) * w / 1000, h: (bottom-top) * h / 1000 };
-    const y = box.y + (box.h - size) / 2;
-    const id = step.comment ? marker(first + notes.length) : "";
-    if (id) notes.push({ marker: id, q_no: step.question, text: step.comment });
-    const conflict = steps.some(other => other !== step && other.tick !== step.tick &&
-      other.tick !== "none" && step.tick !== "none" && other.box[0] < right && left < other.box[2] &&
-      other.box[1] < bottom && top < other.box[3]);
-    if (conflict || y < 0 || y + size > h || inkIn(grid, box) <= 0 || marks.some(m => Math.abs(m.y - y) < size * 1.2)) continue;
-    if (step.tick !== "none" || id) marks.push({ y, tick: step.tick, marker: id, question: step.question });
-  }
-  return { marks, notes };
+  return null;
 }
 
 // ── Marks on the page ───────────────────────────────────────────────
@@ -336,12 +287,18 @@ export interface OnPage {
 export interface Note { marker: string; q_no: string; text: string }
 export interface PageMarks { placed: OnPage[]; notes: Note[] }
 
-/** Reserve space for the score, then put any overflow in the notes band. */
+/**
+ * Marks for every answer on one page, in answer order, the way a teacher marks a copy: the circled marks at the
+ * question's number (teacherSpot — margin / above the "Ans 3)" label; to the right on the same line only when that is
+ * all writing; the renderer puts a white backing under it if it must sit on ink), a big tick / cross across the
+ * answer itself, and the comment only on near-blank paper between this answer and the next — otherwise marker + note.
+ * `chipSize(text)` gives the chip's size for its text.
+ */
 export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], o: {
   grid: InkGrid; pageW: number; pageH: number; top: number; bottom: number; pad: number;
   chipSize: (text: string) => { w: number; h: number };
   blockWidth: number; fonts: LayoutFonts; measure: Measure; firstMarker?: number; taken?: Rect[];
-  maxBlockInk?: number; assignmentMode?: boolean; steps?: StepMark[];
+  maxBlockInk?: number; assignmentMode?: boolean;
 }): PageMarks {
   const qs = [...questions].sort((a, b) => a.prefY - b.prefY);
   const taken: Rect[] = [...(o.taken || [])];
@@ -354,8 +311,7 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
   qs.forEach((q, i) => {
     const nextY = i + 1 < qs.length ? qs[i + 1].prefY : o.bottom;
     let text = chipText(q, Boolean(o.assignmentMode));
-    const located = (o.steps || []).filter(step => step.question === q.q_no && step.comment);
-    const comment = located.reduce((text, step) => text.replace(step.comment, "").trim(), questionComment(q) || "");
+    const comment = questionComment(q);
     const sub = subpartLine(q, Boolean(o.assignmentMode));
     const size = o.chipSize(`${text} ①`);           // room for a marker, whether or not it is needed
     const minY = Math.max(o.top, q.prefY - size.h * 0.6);
@@ -367,9 +323,6 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
       pageW: o.pageW, pad: o.pad, taken, gap: 0,
     }) ?? { x: o.pageW - o.pad - size.w, y: Math.min(Math.max(o.top, q.prefY), o.bottom - size.h), w: size.w, h: size.h, ink: 1 };
     taken.push(chip);
-    // Precise, evidence-backed ticks (stepsFor) sit right on the step they grade. Here, a plain big tick / cross
-    // across the whole answer — the only signal we can give when the grader sent no per-point region (it never
-    // does today), restored to how a teacher actually marks a copy.
     const tick: Tick = pending(q) ? "none" : tickOf(q);
     const stroke = tick === "none" ? null : strokeSpot(o.grid, q.prefY, nextY, size.h, o.pageW, taken);
     if (stroke) taken.push(stroke);
