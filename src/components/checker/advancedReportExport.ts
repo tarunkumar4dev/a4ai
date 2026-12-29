@@ -19,7 +19,7 @@ import type {
   Advice, AdviceLeaf, GradedQuestion, PointGrade, Solutions, StepStatus,
 } from "./AiGradeBreakdown";
 import { ERROR_LABEL, STEP_LABEL, VERDICT_STYLE, effectiveMarks } from "./AiGradeBreakdown";
-import { finalTotal, totalText } from "./copyTotal";
+import { copyTotal, finalTotal, totalText } from "./copyTotal";
 // A teacher's ring round the total used to go here (reportOval.REPORT_OVAL). It was moved out of the advanced
 // report on 25 Dec 2026 — the report is a parent-facing document, not a teacher's marked copy. The flag and the
 // four hand-drawn rings stay for the marked copy's own page-1 total (markedCopyExport.ts).
@@ -385,6 +385,17 @@ function overview(f: Flow, session: CheckSession, sheet: CheckSheet, counted: Gr
   potentialTiles(f, total, paperMax, counted, advice);
   markingNote(f);
   sectionAnalysis(f, counted, rubricQ);
+
+  // When the teacher awarded additional marks (grace), show it so the question-wise total reconciles
+  // with the headline total. The word "grace" is banned in parent reports — say "additional marks".
+  const ct = copyTotal(sheet, paperMax);
+  if (ct.grace > 0) {
+    f.y += 6;
+    const { ctx } = f;
+    ctx.font = F.bodyB; ctx.fillStyle = COL.green;
+    ctx.fillText(`Additional marks awarded by teacher: +${fmt(ct.grace)}`, P, f.y);
+    f.y += 24;
+  }
 
   if (!advice) return;
 
