@@ -38,9 +38,11 @@ The agent loses its conversations on every deploy because it writes to a local S
 
 ## Phase 5: known bugs (A5)
 
-Two of the six are finished. The counter was fixed in Phase 1. Contest submit works again: the live backend accepted the `X-Attempt-Id` header when checked on 24 December, so `hotfix/cors-attempt-id` needs no further work.
+Three of the six are finished. The counter was fixed in Phase 1. Contest submit works again: the live backend accepted the `X-Attempt-Id` header when checked on 24 December, so `hotfix/cors-attempt-id` needs no further work.
 
-The quickest remaining fix is automatic logout. `useIdleLogout.tsx` signs the user out of every device, and passing `{ scope: "local" }` limits it to the current one. "Class Class 12" comes from places that add "Class" to a value that already has it, including the recent tests row in `TeacherDashboardPage.tsx` and `MyTestsView.tsx`. Default test names need the chapter or the marks in them. The dashboard should keep one floating button.
+The app no longer signs users out after two hours of inactivity. Supabase handles session renewal.
+
+"Class Class 12" comes from places that add "Class" to a value that already has it, including the recent tests row in `TeacherDashboardPage.tsx` and `MyTestsView.tsx`. Default test names need the chapter or the marks in them. The dashboard should keep one floating button.
 
 ## Phase 6: checker accuracy and AI cost (B2, B3, B4)
 
