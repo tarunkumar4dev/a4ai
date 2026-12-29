@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/lib/supabaseClient";
 import { authRedirectUrl, isInAppBrowser, IN_APP_BROWSER_MESSAGE, GOOGLE_ACCOUNT_HINT, rememberPassword, normalizeIndianPhone, INVALID_PHONE_MESSAGE, OTP_SENT_MESSAGE, friendlyOtpError } from "@/lib/authHelpers";
@@ -84,7 +83,6 @@ function LoginForm({ as, onWrongPassword }: { as: LoginAs; onWrongPassword: () =
 
   const [isLoading, setIsLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
-  const [remember, setRemember] = useState(true);
   const [loginMethod, setLoginMethod] = useState<"email" | "phone">("email"); // Google + email first; mobile OTP only for older phone accounts
   const [formValues, setFormValues] = useState({ email: "", password: "", phone: "" });
   const [otp, setOtp] = useState<string[]>(emptyOtp);
@@ -714,15 +712,12 @@ function LoginForm({ as, onWrongPassword }: { as: LoginAs; onWrongPassword: () =
                 isDarkMode={isDarkMode}
               />
 
-              <div className="flex items-center justify-between px-2 pt-1">
-                <div className="flex items-center gap-2">
-                  <Checkbox id="rem" checked={remember} onCheckedChange={(c) => setRemember(Boolean(c))} />
-                  <label htmlFor="rem" className={`text-xs font-semibold cursor-pointer ${isDarkMode ? "text-slate-400" : "text-slate-600"}`}>
-                    Remember me
-                  </label>
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-1 text-xs">
+                <p className={isDarkMode ? "text-slate-400" : "text-slate-600"}>
+                  You’ll stay signed in on this browser. Sign out after using a shared device.
+                </p>
                 {loginMethod === "email" && (
-                  <Link to="/forgot" className={`text-xs font-bold hover:underline ${isDarkMode ? "text-slate-400" : "text-slate-600"}`}>
+                  <Link to="/forgot" className={`font-bold hover:underline ${isDarkMode ? "text-slate-400" : "text-slate-600"}`}>
                     Forgot Password?
                   </Link>
                 )}

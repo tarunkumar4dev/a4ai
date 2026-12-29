@@ -6,7 +6,7 @@ const ROWS = [
   {
     what: "Sign-in session",
     where: "Browser storage (a4ai.auth.token)",
-    why: "Keeps you signed in. Without it you can't use your dashboard.",
+    why: "Keeps you signed in across browser restarts until you sign out, clear site data or the service ends your session.",
     kind: "Essential",
   },
   {
@@ -39,7 +39,7 @@ export default function CookiePolicyPage() {
   return (
     <LegalLayout
       title="Cookie Policy"
-      updated="Updated: 26 October 2026"
+      updated="Updated: 29 December 2026"
       description="What a4ai stores in your browser — sign-in, settings and analytics — and how to control it."
       path="/cookies"
     >

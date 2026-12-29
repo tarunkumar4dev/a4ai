@@ -25,7 +25,6 @@ import { AccessProvider, useAccess } from "@/context/AccessProvider";
 import { effectiveRole, resolveHomeRoute } from "@/lib/homeRoute";
 import FinishLogin from "@/components/auth/FinishLogin";
 import { RoleRoute } from "@/components/routing/RoleRoute";
-import { useIdleLogout } from "@/hooks/useIdleLogout";
 import { toast } from "sonner";
 import { MotionConfig } from "framer-motion";
 const HODDashboardPage = lazy(() => import("@/pages/hod/HODDashboardPage")); // pulls xlsx; keep it out of the main bundle
@@ -34,7 +33,6 @@ import NetworkBanner from "@/components/NetworkBanner";
 const AskA4aiLauncher = lazy(() => import("@/components/agent/AskA4aiLauncher"));
 const OfflineSyncManager = lazy(() => import("@/components/OfflineSyncManager"));
 import RouteErrorBoundary from "@/components/routing/RouteErrorBoundary";
-import { countItems } from "@/lib/offline/secureQueue";
 
 /* ---------- Vercel Analytics ---------- */
 import { Analytics } from "@vercel/analytics/react";
@@ -274,30 +272,6 @@ function DashboardRedirect() {
 /** Any teacher-side role. RoleRoute sends students to their dashboard and visitors to the teacher login. */
 const STAFF: Parameters<typeof RoleRoute>[0]["allow"] = ["admin", "hod", "proctor", "teacher"];
 
-/* ---------- Idle Logout ---------- */
-function IdleLogoutManager() {
-  const { session } = useAuth();
-  return session ? <IdleLogoutEnabled /> : null;
-}
-
-function IdleLogoutEnabled() {
-  useIdleLogout({
-    timeoutMs: 2 * 60 * 60 * 1000,
-    warnBeforeMs: 60 * 1000,
-    onWarn: () => {
-      countItems().then((n) => {
-        toast.warning(n
-          ? `You've been inactive. Auto sign-out in 1 minute, and ${n} attendance save${n === 1 ? "" : "s"} waiting for the internet will be removed.`
-          : "You've been inactive. Auto sign-out in 1 minute.");
-      });
-    },
-    onLogout: () => toast.info("Signed out due to inactivity."),
-  });
-  return null;
-}
-
-/* ========================================================= */
-
 const App = () => {
   useEffect(() => {
     // Warm up the login page during idle time, but only for visitors on the landing page
@@ -318,7 +292,6 @@ const App = () => {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <AccessProvider>
-          <IdleLogoutManager />
           <ThemeProvider>
           <FontSizeProvider>
           <CoinProvider>
