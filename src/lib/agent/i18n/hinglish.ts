@@ -196,6 +196,7 @@ export const hinglish = {
   "step.tool.save_draft": "Draft save kar rahe hain",
   "step.tool.finalize_test": "Test final kar rahe hain",
   "step.tool.assign_to_section": "Section ko bhej rahe hain",
+  "step.tool.mark_attendance": "Attendance card bana rahe hain",
   "step.tool.export_pdf": "PDF bana rahe hain",
   "step.tool.my_scope": "Aapke batches dekh rahe hain",
   "step.tool.section_comparison": "Sections compare kar rahe hain",

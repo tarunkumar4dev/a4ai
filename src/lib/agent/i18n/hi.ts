@@ -186,6 +186,7 @@ export const hi: Dict = {
   "step.tool.save_draft": "ड्राफ़्ट सेव कर रहे हैं",
   "step.tool.finalize_test": "टेस्ट फ़ाइनल कर रहे हैं",
   "step.tool.assign_to_section": "सेक्शन को भेज रहे हैं",
+  "step.tool.mark_attendance": "अटेंडेंस कार्ड बना रहे हैं",
   "step.tool.export_pdf": "PDF बना रहे हैं",
   "step.tool.my_scope": "आपके बैच देख रहे हैं",
   "step.tool.section_comparison": "सेक्शन की तुलना कर रहे हैं",

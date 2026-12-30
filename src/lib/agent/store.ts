@@ -82,6 +82,12 @@ export function friendlyError(err: unknown, now = Date.now()): FriendlyError | n
   return { code: "network", message: tNow("error.network") };
 }
 
+/** Attendance refusals carry a reason the teacher can act on (edit window closed, changed since the card was made). */
+export function approvalError(action: string, err: unknown): string {
+  if (action === "mark_attendance" && err instanceof AgentHttpError && [403, 409, 503].includes(err.status) && err.message) return err.message;
+  return friendlyError(err)?.message ?? "Approval nahi ho paya.";
+}
+
 export const isTempKey = (k: string) => k.startsWith("c-");
 const newKey = () => `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const findBlock = (s: ChatState, id: string): Block | undefined => s.turns.flatMap((t) => t.blocks).find((b) => b.id === id);
@@ -532,7 +538,7 @@ class AgentStore {
       } catch (err) {
         this.onAuthError(err);
         if (err instanceof AgentHttpError && err.status === 410) { this.dispatch({ type: "approval", blockId, state: "expired" }); return; }
-        this.dispatch({ type: "approval", blockId, state: "failed", error: friendlyError(err)?.message ?? "Approval nahi ho paya." });
+        this.dispatch({ type: "approval", blockId, state: "failed", error: approvalError(b.ev.action, err) });
       }
     })();
   };

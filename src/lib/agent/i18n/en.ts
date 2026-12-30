@@ -184,6 +184,7 @@ export const en: Dict = {
   "step.tool.save_draft": "Saving the draft",
   "step.tool.finalize_test": "Finalising the test",
   "step.tool.assign_to_section": "Sending to the section",
+  "step.tool.mark_attendance": "Preparing the attendance card",
   "step.tool.export_pdf": "Making the PDF",
   "step.tool.my_scope": "Checking your batches",
   "step.tool.section_comparison": "Comparing sections",

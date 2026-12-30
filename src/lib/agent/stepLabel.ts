@@ -6,7 +6,7 @@ const STEP_KEYS = new Set([
   "tool.resolve_entity", "tool.attendance_stats", "tool.low_attendance_list", "tool.attendance_trend", "tool.marks_stats",
   "tool.tests_created_by_teacher", "tool.blueprint_defaults", "tool.generate_questions", "tool.verify_paper",
   "tool.regenerate_failed", "tool.save_draft", "tool.finalize_test", "tool.assign_to_section", "tool.export_pdf",
-  "tool.my_scope", "tool.section_comparison", "status.thinking", "status.querying", "status.retrieving_ncert",
+  "tool.my_scope", "tool.section_comparison", "tool.mark_attendance", "status.thinking", "status.querying", "status.retrieving_ncert",
   "status.generating", "status.verifying", "status.regenerating",
 ]);
 

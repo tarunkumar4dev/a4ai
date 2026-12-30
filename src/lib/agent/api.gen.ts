@@ -883,7 +883,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "finalize_test" | "assign_to_section" | "fee_record_payment" | "fee_waive" | "fee_reverse" | "fee_set_structure_amount" | "fee_send_reminders";
+            action: "finalize_test" | "assign_to_section" | "fee_record_payment" | "fee_waive" | "fee_reverse" | "fee_set_structure_amount" | "fee_send_reminders" | "mark_attendance";
             /** Summary */
             summary: string;
             /** Args Sha256 */

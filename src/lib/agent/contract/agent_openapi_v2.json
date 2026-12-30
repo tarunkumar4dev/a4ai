@@ -2470,7 +2470,8 @@
               "fee_waive",
               "fee_reverse",
               "fee_set_structure_amount",
-              "fee_send_reminders"
+              "fee_send_reminders",
+              "mark_attendance"
             ],
             "title": "Action"
           },

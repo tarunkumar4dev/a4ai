@@ -9,7 +9,9 @@ import { asOfLabel } from "./format";
 
 type ApprovalBlock = Extract<Block, { kind: "approval" }>;
 
-const ACTION_LABEL: Record<string, { title: string; effect: string }> = {
+const ACTION_LABEL: Record<string, { title: string; effect: string; editable?: boolean; button?: string; done?: string }> = {
+  // saved with save_class_attendance as you: can be corrected later (inside the edit window), so no "can't undo" line
+  mark_attendance: { title: "Attendance lagani hai", effect: "Naam check kar lijiye. Baad mein Attendance page se sudhaar sakte hain.", editable: true, button: "Attendance save karein", done: "Attendance save ho gayi" },
   finalize_test: { title: "Test final karna hai", effect: "Paper lock ho jayega aur Test History me save hoga." },
   assign_to_section: { title: "Section ko assign karna hai", effect: "Students ko ye test dikhne lagega." },
   // fee writes (a4ai migration 63): run in the database as you, once — a repeated Approve returns the same result
@@ -49,7 +51,7 @@ export function ApprovalCard({ block, busy, onApprove, onCancel, onEdit, onDownl
           ) : null}
           {open ? (
             <p className="mt-2 text-xs text-muted-foreground">
-              {label.effect} <strong className="font-medium text-foreground">Approve ke baad wapas nahi hoga.</strong> Approve tak kuch nahi badlega.
+              {label.effect} {label.editable ? null : <strong className="font-medium text-foreground">Approve ke baad wapas nahi hoga.</strong>} Approve tak kuch nahi badlega.
             </p>
           ) : null}
           {open ? (
@@ -67,7 +69,7 @@ export function ApprovalCard({ block, busy, onApprove, onCancel, onEdit, onDownl
           <>
             <Button type="button" className={`h-11 ${highlight && open ? "ring-4 ring-primary/40 ring-offset-2 motion-safe:animate-pulse" : ""}`}
               data-confirm-highlight={highlight && open ? "" : undefined} disabled={state === "approving" || expired} onClick={onApprove}>
-              {state === "approving" ? <><Loader2 aria-hidden="true" className="animate-spin" />Approving…</> : state === "failed" ? "Approve again" : "Approve"}
+              {state === "approving" ? <><Loader2 aria-hidden="true" className="animate-spin" />Approving…</> : state === "failed" ? "Approve again" : label.button ?? "Approve"}
             </Button>
             <Button type="button" variant="outline" className="h-11" disabled={state === "approving" || busy} onClick={onEdit}>
               <Pencil aria-hidden="true" />Edit
@@ -78,7 +80,7 @@ export function ApprovalCard({ block, busy, onApprove, onCancel, onEdit, onDownl
           </>
         ) : null}
         {state === "approved" ? (
-          <p className="text-sm font-medium">Approved{result?.replayed ? " (pehle hi ho chuka tha)" : ""}</p>
+          <p className="text-sm font-medium">{label.done ?? "Approved"}{result?.replayed ? " (pehle hi ho chuka tha)" : ""}</p>
         ) : null}
         {canDownload ? (
           <Button type="button" variant="secondary" className="h-11" onClick={onDownload}><Download aria-hidden="true" />Download PDF</Button>
