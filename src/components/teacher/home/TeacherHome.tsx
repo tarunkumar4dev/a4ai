@@ -5,14 +5,12 @@
 import { lazy, Suspense } from "react";
 import type { Meter } from "@/lib/quota";
 import {
-  CalendarCheck, Check, ChevronRight, Download, FilePlus2, FileText, FileUp, KeyRound, LayoutGrid, Layers, LineChart,
-  Palette, ScanLine, Search, Trophy, UserPlus, Users, Video, type LucideIcon,
+  CalendarCheck, Check, ChevronRight, Download, FilePlus2, FileText, KeyRound, LayoutGrid, Layers, LineChart,
+  ScanLine, Search, Trophy, UserPlus, Users, Video, type LucideIcon,
 } from "lucide-react";
 import {
-  ActionTile, Badge, Button, Card, CardHeader, EmptyState, Popover, PopoverContent, PopoverTrigger, Skeleton, StatTile,
+  ActionTile, Badge, Button, Card, CardHeader, EmptyState, Skeleton, StatTile,
 } from "@/components/ui/ds";
-import { AccentPicker } from "@/components/teacher/AccentPicker";
-import { accentName, type AccentKey } from "@/lib/teacherAccent";
 
 const InstituteTeacherPanel = lazy(() => import("@/components/institute/InstituteTeacherPanel"));
 
@@ -57,10 +55,8 @@ export interface TeacherHomeProps {
   userId?: string;
   userEmail?: string;
   onSelectBatch: (batchId: string) => void;
-  accent: AccentKey;
-  onAccentChange: (key: AccentKey) => void;
-  /** false when the browser won't store the colour */
-  accentSaved: boolean;
+  /** "en" | "hi" for translatable strings */
+  lang?: "en" | "hi";
 }
 
 const formatDate = (d: string) =>
@@ -68,91 +64,118 @@ const formatDate = (d: string) =>
 
 const statusLabel = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : "");
 
+const HI_HOME: Record<string, string> = {
+  "Create a test paper": "टेस्ट पेपर बनाएँ",
+  "Pick chapters and marks. The paper comes with its answer key.": "चैप्टर और मार्क्स चुनें। पेपर के साथ उत्तर कुंजी आती है।",
+  "Start a paper": "पेपर बनाएँ",
+  "Check answer sheets": "कॉपियाँ जाँचें",
+  "Photograph copies, get marks question by question.": "कॉपी की फोटो लें, हर प्रश्न के मार्क्स पाएँ।",
+  "Attendance & Marks": "उपस्थिति और मार्क्स",
+  "Mark today's attendance and test marks.": "आज की उपस्थिति और टेस्ट के मार्क्स लगाएँ।",
+  "Your students": "आपके छात्र",
+  "Your batches, students and their details.": "आपके बैच, छात्र और उनकी जानकारी।",
+  "Class performance": "कक्षा प्रदर्शन",
+  "Attendance and marks for each of your classes.": "आपकी हर कक्षा की उपस्थिति और मार्क्स।",
+  "Recent tests": "हाल के टेस्ट",
+  "Your latest papers and assignments": "आपके नवीनतम पेपर और असाइनमेंट",
+  "No tests yet.": "अभी कोई टेस्ट नहीं।",
+  "Your papers appear here after you create them.": "पेपर बनाने के बाद यहाँ दिखेंगे।",
+  "Create a test paper ": "टेस्ट पेपर बनाएँ",
+  "This month": "इस महीने",
+  "Tests created": "बनाए गए टेस्ट",
+  "More tools": "और टूल्स",
+  "All tools": "सभी टूल्स",
+  "Video to quiz": "वीडियो से क्विज़",
+  "Host a contest": "कॉन्टेस्ट होस्ट करें",
+  "Worksheet studio": "वर्कशीट स्टूडियो",
+  "Flashcards": "फ्लैशकार्ड",
+  "Question bank": "प्रश्न बैंक",
+  "Join an institute": "संस्थान से जुड़ें",
+  "Papers Created": "पेपर बनाए",
+  "Papers Checked": "कॉपियाँ जाँची",
+  "No limit": "कोई सीमा नहीं",
+  "Free trial access —": "फ्री ट्रायल —",
+  "upgrade": "अपग्रेड करें",
+  "to avoid service interruption.": "सेवा बाधित न हो।",
+  "Paper": "पेपर",
+  "Answer key": "उत्तर कुंजी",
+  "Untitled test": "बिना नाम का टेस्ट",
+  "Untitled assignment": "बिना नाम का असाइनमेंट",
+  "View all": "सभी देखें",
+};
+
 export default function TeacherHome(p: TeacherHomeProps) {
+  const hi = p.lang === "hi";
+  const t = (en: string) => (hi && HI_HOME[en]) || en;
   const recent = p.tests.slice(0, 3);
   const m = p.plan.meter;
-  // tests left on the plan: from the server's meter only — "—" while it loads, "No limit" when unlimited
-  const left = !m ? null : m.limit < 0 ? "No limit" : Math.max(0, m.limit - m.used);
+  const left = !m ? null : m.limit < 0 ? t("No limit") : Math.max(0, m.limit - m.used);
 
   const tools: { label: string; icon: LucideIcon; onClick: () => void }[] = [
-    { label: "Video to quiz", icon: Video, onClick: () => p.onNavigate("/teacher/community-quiz/new") },
-    { label: "PDF to contest", icon: FileUp, onClick: () => p.onNavigate("/dashboard/test-generator?tab=contest-pdf") },
-    { label: "Host a contest", icon: Trophy, onClick: () => p.onNavigate("/contests") },
-    { label: "Worksheet studio", icon: LayoutGrid, onClick: p.onOpenWorksheet },
-    { label: "Flashcards", icon: Layers, onClick: () => p.onNavigate("/dashboard/flashcards") },
-    { label: "Question bank", icon: Search, onClick: () => p.onNavigate("/practice") },
-    { label: "Join an institute", icon: UserPlus, onClick: () => p.onNavigate("/join-institute") },
+    { label: t("Video to quiz"), icon: Video, onClick: () => p.onNavigate("/teacher/community-quiz/new") },
+    { label: t("Host a contest"), icon: Trophy, onClick: () => p.onNavigate("/contests") },
+    { label: t("Worksheet studio"), icon: LayoutGrid, onClick: p.onOpenWorksheet },
+    { label: t("Flashcards"), icon: Layers, onClick: () => p.onNavigate("/dashboard/flashcards") },
+    { label: t("Question bank"), icon: Search, onClick: () => p.onNavigate("/practice") },
+    { label: t("Join an institute"), icon: UserPlus, onClick: () => p.onNavigate("/join-institute") },
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Hero: the one strong accent area of the screen (the pricing page's coral panel, mirrored so the text sits on
           its light end: ink on coral ≥ 4.5:1; other picker colours pick their own text colour, tokens.css) */}
       <section aria-labelledby="home-hello" className="rounded-ds-lg bg-brand-hero p-5 text-brand-on-hero sm:p-8">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 sm:flex sm:items-start sm:justify-between sm:gap-4">
-          <div className="contents sm:block sm:min-w-0">
-            <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-1.5">
-              <p className="col-start-1 row-start-1 min-w-0 truncate text-ds-md font-semibold" data-testid="home-greeting">{p.greeting}</p>
-              <ul
-                aria-label="Lifetime usage"
-                data-testid="home-usage-chips"
-                className="col-span-2 row-start-2 flex flex-wrap items-center gap-1.5"
-              >
-                <li
-                  className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-ds-full border border-cta bg-surface px-2.5 text-ds-xs font-medium text-ink shadow-ds-sm"
-                  title="Total test papers created (all time)"
-                >
-                  <FileText className="h-3.5 w-3.5 shrink-0 text-brand-strong" strokeWidth={2} aria-hidden="true" />
-                  <span className="font-bold tabular-nums" data-testid="usage-papers-created">{p.usageCounts?.papersCreated ?? "—"}</span>
-                  <span className="text-ink-secondary">Papers Created</span>
-                </li>
-                <li
-                  className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-ds-full bg-surface px-2.5 text-ds-xs font-medium text-ink shadow-ds-sm"
-                  title="Total answer copies checked (all time)"
-                >
-                  <Check className="h-3.5 w-3.5 shrink-0 text-status-success" strokeWidth={2.25} aria-hidden="true" />
-                  <span className="font-bold tabular-nums" data-testid="usage-papers-checked">{p.usageCounts?.papersChecked ?? "—"}</span>
-                  <span className="text-ink-secondary">Papers Checked</span>
-                </li>
-              </ul>
-            </div>
-            <h1 id="home-hello" className="col-span-2 row-start-3 mt-1 font-halenoir text-ds-3xl font-bold tracking-ds-tight sm:text-ds-4xl">Create a test paper</h1>
-            <p className="col-span-2 row-start-4 max-w-xl text-ds-md font-medium sm:mt-2">Pick chapters and marks. The paper comes with its answer key.</p>
-          </div>
-          <Popover>
-            <PopoverTrigger
-              className="col-start-2 row-start-1 inline-flex h-9 shrink-0 items-center gap-2 rounded-ds-full bg-surface px-3 text-ds-sm font-semibold text-ink shadow-ds-sm hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 [@media(pointer:coarse)]:h-10"
-              aria-label={`Dashboard colour: ${accentName(p.accent)}. Change`}
-              data-testid="home-accent-picker"
+        <div className="sm:block sm:min-w-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <p className="min-w-0 truncate text-ds-md font-semibold" data-testid="home-greeting">{p.greeting}</p>
+            <ul
+              aria-label="Lifetime usage"
+              data-testid="home-usage-chips"
+              className="flex flex-wrap items-center gap-1.5"
             >
-              <Palette className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Colour</span>
-            </PopoverTrigger>
-            <PopoverContent className="w-[min(22rem,calc(100vw-2rem))] p-3" aria-label="Dashboard colour">
-              <p className="mb-2 text-ds-sm font-semibold text-ink">Dashboard colour</p>
-              <AccentPicker value={p.accent} onChange={p.onAccentChange} saved={p.accentSaved} />
-            </PopoverContent>
-          </Popover>
+              <li
+                className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-ds-full border border-cta bg-surface px-2.5 text-ds-xs font-medium text-ink shadow-ds-sm"
+                title="Total test papers created (all time)"
+              >
+                <FileText className="h-3.5 w-3.5 shrink-0 text-brand-strong" strokeWidth={2} aria-hidden="true" />
+                <span className="font-bold tabular-nums" data-testid="usage-papers-created">{p.usageCounts?.papersCreated ?? "—"}</span>
+                <span className="text-ink-secondary">{t("Papers Created")}</span>
+              </li>
+              <li
+                className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-ds-full bg-surface px-2.5 text-ds-xs font-medium text-ink shadow-ds-sm"
+                title="Total answer copies checked (all time)"
+              >
+                <Check className="h-3.5 w-3.5 shrink-0 text-status-success" strokeWidth={2.25} aria-hidden="true" />
+                <span className="font-bold tabular-nums" data-testid="usage-papers-checked">{p.usageCounts?.papersChecked ?? "—"}</span>
+                <span className="text-ink-secondary">{t("Papers Checked")}</span>
+              </li>
+            </ul>
+          </div>
+          <h1 id="home-hello" className="mt-1 font-halenoir text-ds-3xl font-bold tracking-ds-tight sm:text-ds-4xl">{t("Create a test paper")}</h1>
+          <p className="max-w-xl text-ds-md font-medium sm:mt-2">{t("Pick chapters and marks. The paper comes with its answer key.")}</p>
         </div>
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <Button onClick={() => p.onNavigate("/dashboard/test-generator")} data-testid="home-create-test">
-            <FilePlus2 aria-hidden="true" /> Start a paper
+            <FilePlus2 aria-hidden="true" /> {t("Start a paper")}
           </Button>
         </div>
       </section>
 
       {/* Today's line for teachers: small, a thin accent mark, same for everyone all day (changes at midnight IST) */}
-      <p className="border-l-2 border-brand pl-3 text-ds-sm text-ink-secondary" data-testid="home-quote">
-        <span className="sr-only">Today's thought: </span>{p.quote}
-      </p>
+      <div data-testid="home-quote">
+        <div className="mx-auto mb-1 h-px w-12 bg-brand" aria-hidden="true" />
+        <p className="border-l-2 border-brand pl-3 text-ds-sm italic text-ink-secondary">
+          <span className="sr-only">Today's thought: </span>{p.quote}
+        </p>
+      </div>
 
       <section aria-label="Start a task">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <div className="flex flex-col">
             <ActionTile
               icon={ScanLine}
-              title="Check answer sheets"
-              description="Photograph copies, get marks question by question."
+              title={t("Check answer sheets")}
+              description={t("Photograph copies, get marks question by question.")}
               onClick={() => p.onNavigate("/dashboard/test-generator?tab=check")}
               testId="home-check-copies"
               className="flex-1"
@@ -173,24 +196,24 @@ export default function TeacherHome(p: TeacherHomeProps) {
           </div>
           <ActionTile
             icon={CalendarCheck}
-            title="Attendance & Marks"
-            description="Mark today's attendance and test marks."
+            title={t("Attendance & Marks")}
+            description={t("Mark today's attendance and test marks.")}
             onClick={() => p.onOpenTab("attendance")}
             testId="home-attendance"
           />
           <ActionTile
             tone="students"
             icon={Users}
-            title="Your students"
-            description="Your batches, students and their details."
+            title={t("Your students")}
+            description={t("Your batches, students and their details.")}
             onClick={() => p.onOpenTab("students")}
             testId="home-students"
           />
           <ActionTile
             tone="students"
             icon={LineChart}
-            title="Class analytics"
-            description="Attendance and marks for each of your classes."
+            title={t("Class performance")}
+            description={t("Attendance and marks for each of your classes.")}
             onClick={() => p.onOpenTab("analytics")}
             testId="home-analytics"
           />
@@ -202,11 +225,11 @@ export default function TeacherHome(p: TeacherHomeProps) {
           <Card as="section" aria-labelledby="home-recent">
             <CardHeader
               id="home-recent"
-              title="Recent tests"
-              description="Your latest papers and assignments"
+              title={t("Recent tests")}
+              description={t("Your latest papers and assignments")}
               action={
                 <Button variant="ghost" size="sm" onClick={() => p.onOpenTab("tests")}>
-                  View all <ChevronRight aria-hidden="true" />
+                  {t("View all")} <ChevronRight aria-hidden="true" />
                 </Button>
               }
             />
@@ -218,9 +241,9 @@ export default function TeacherHome(p: TeacherHomeProps) {
             ) : recent.length === 0 ? (
               <EmptyState
                 icon={FileText}
-                title="No tests yet."
-                description="Your papers appear here after you create them."
-                action={<Button size="sm" onClick={() => p.onNavigate("/dashboard/test-generator")}>Create a test paper</Button>}
+                title={t("No tests yet.")}
+                description={t("Your papers appear here after you create them.")}
+                action={<Button size="sm" onClick={() => p.onNavigate("/dashboard/test-generator")}>{t("Create a test paper ")}</Button>}
               />
             ) : (
               <ul className="mt-2 divide-y divide-line-subtle">
@@ -283,9 +306,9 @@ export default function TeacherHome(p: TeacherHomeProps) {
 
         <div className="space-y-6">
           <Card as="section" aria-labelledby="home-month">
-            <CardHeader id="home-month" title="This month" />
+            <CardHeader id="home-month" title={t("This month")} />
             <div className="mt-4 grid grid-cols-2 gap-4">
-              <StatTile emphasis label="Tests created" value={p.testsLoading ? null : p.monthCount} />
+              <StatTile emphasis label={t("Tests created")} value={p.testsLoading ? null : p.monthCount} />
               <StatTile
                 label={`Left on ${p.plan.planName}`}
                 value={left}
@@ -295,7 +318,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
           </Card>
 
           <Card as="section" aria-labelledby="home-tools" padding="sm">
-            <CardHeader id="home-tools" title="More tools" className="px-2 pt-1" />
+            <CardHeader id="home-tools" title={t("More tools")} className="px-2 pt-1" />
             <ul className="mt-2">
               {tools.map(({ label, icon: Icon, onClick }) => (
                 <li key={label}>
@@ -313,7 +336,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
             </ul>
             <div className="mt-1 border-t border-line-subtle px-2 pt-2">
               <Button variant="ghost" size="sm" className="-ml-3" onClick={() => p.onOpenTab("ai-tools")}>
-                All tools <ChevronRight aria-hidden="true" />
+                {t("All tools")} <ChevronRight aria-hidden="true" />
               </Button>
             </div>
           </Card>

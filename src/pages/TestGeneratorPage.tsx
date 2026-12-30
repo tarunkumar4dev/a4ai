@@ -1,6 +1,6 @@
 // src/pages/TestGeneratorPage.tsx
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { BookOpen, ClipboardCheck, FileUp, Loader2, Wand2, type LucideIcon } from "lucide-react";
+import { BookOpen, ClipboardCheck, Loader2, Wand2, type LucideIcon } from "lucide-react";
 import { ChevronLeft } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/providers/AuthProvider";
@@ -11,7 +11,7 @@ import "@/components/checker/checker.css";
 const TestGeneratorForm = lazy(() => import("@/components/TestGeneratorForm"));
 const TestBuilderPage = lazy(() => import("./TestBuilderPage"));
 const CopyChecker = lazy(() => import("@/components/checker/CopyChecker"));
-const ImportContestFromPdf = lazy(() => import("@/components/contest/ImportContestFromPdf"));
+
 const SavedTestEditor = lazy(() => import("@/components/SavedTestEditor"));
 
 const ToolTabFallback = () => (
@@ -21,8 +21,8 @@ const ToolTabFallback = () => (
   </div>
 );
 
-type Tab = "ai" | "builder" | "check" | "contest-pdf";
-const TABS: Tab[] = ["ai", "builder", "check", "contest-pdf"];
+type Tab = "ai" | "builder" | "check";
+const TABS: Tab[] = ["ai", "builder", "check"];
 
 export default function TestGeneratorPage() {
   const { user } = useAuth();
@@ -36,7 +36,6 @@ export default function TestGeneratorPage() {
   } = useGuestAccess();
 
   // ?tab=check opens "Check Answer Sheets"; &test=<id> starts a check for that saved test (Test History button)
-  // ?tab=contest-pdf opens "Contest from PDF" (also linked from /contests)
   // ?tab=ai&test=<id> opens that saved test in the paper editor (deep link, e.g. from the voice assistant)
   const [params, setParams] = useSearchParams();
   const [activeTab, setActiveTabState] = useState<Tab>(() => {
@@ -145,7 +144,6 @@ export default function TestGeneratorPage() {
             ["builder", "NCERT Test Builder", BookOpen],
             ["check", "Check Answer Sheets", ClipboardCheck],
             ["ai", "AI Generator", Wand2],
-            ["contest-pdf", "Contest from PDF", FileUp],
           ] as [Tab, string, LucideIcon][]).map(([k, label, Icon]) => (
             <button
               key={k}
@@ -198,8 +196,6 @@ export default function TestGeneratorPage() {
             </>
           ) : activeTab === "builder" ? (
             <TestBuilderPage />
-          ) : activeTab === "contest-pdf" ? (
-            <ImportContestFromPdf />
           ) : (
             <CopyChecker
               initialTestId={checkTestId}

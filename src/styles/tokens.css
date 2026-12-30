@@ -102,7 +102,7 @@
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
   /* ── App shell ── */
-  --topbar-height: 4rem;              /* = landing navbar h-16 */
+  --topbar-height: 3rem;               /* tight navbar, 48px */
   --sidebar-width: 15rem;
   --sidebar-width-collapsed: 4.5rem;
 }

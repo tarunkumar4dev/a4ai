@@ -12,7 +12,7 @@ export function getTeacherSidebarNavItems(opts: {
   hasFees?: boolean;
 }): TeacherSidebarNavItem[] {
   return [
-    { id: "dashboard", label: "Dashboard", color: "text-blue-500" },
+    { id: "dashboard", label: "Home", color: "text-blue-500" },
     { id: "tests", label: "My Tests", color: "text-rose-500" },
     { id: "attendance", label: "Attendance", color: "text-violet-500" },
     { id: "students", label: "Students", color: "text-orange-500" },

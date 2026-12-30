@@ -13,7 +13,7 @@
 // element). The phone sidebar is a Radix dialog mounted only while open, so the shell itself has no transform.
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X, type LucideIcon } from "lucide-react";
+import { Home, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, X, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { LAYER_Z, portalHost } from "./portal";
 import { GROUP_ICON, type NavGroup } from "./groups";
@@ -74,6 +74,8 @@ export interface SidebarProps {
   label?: string;
   /** localStorage key of the desktop collapsed state */
   storageKey?: string;
+  /** text shown in the header instead of the home icon + "Home" */
+  brandLabel?: string;
 }
 
 function readCollapsed(key: string) {
@@ -81,7 +83,7 @@ function readCollapsed(key: string) {
 }
 
 export function Sidebar({
-  items, activeId, onSelect, mobileOpen, onMobileOpenChange, onBrandClick, footer, label = "Main", storageKey = "a4ai_sidebar_collapsed",
+  items, activeId, onSelect, mobileOpen, onMobileOpenChange, onBrandClick, footer, label = "Main", storageKey = "a4ai_sidebar_collapsed", brandLabel,
 }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(() => readCollapsed(storageKey));
   useEffect(() => {
@@ -96,7 +98,7 @@ export function Sidebar({
       >
         <SidebarBody
           items={items} activeId={activeId} onSelect={onSelect} onBrandClick={onBrandClick}
-          footer={footer} label={label} collapsed={collapsed}
+          footer={footer} label={label} collapsed={collapsed} brandLabel={brandLabel}
           collapseButton={
             <button
               type="button"
@@ -131,6 +133,7 @@ export function Sidebar({
               onBrandClick={onBrandClick ? () => { onBrandClick(); onMobileOpenChange(false); } : undefined}
               footer={footer}
               label={label}
+              brandLabel={brandLabel}
               collapsed={false}
               closeButton={
                 <Dialog.Close
@@ -149,7 +152,7 @@ export function Sidebar({
 }
 
 function SidebarBody({
-  items, activeId, onSelect, onBrandClick, footer, label, collapsed, collapseButton, closeButton,
+  items, activeId, onSelect, onBrandClick, footer, label, brandLabel, collapsed, collapseButton, closeButton,
 }: {
   items: ShellNavItem[];
   activeId: string;
@@ -160,17 +163,19 @@ function SidebarBody({
   collapsed: boolean;
   collapseButton?: ReactNode;
   closeButton?: ReactNode;
+  brandLabel?: string;
 }) {
-  const brand = (
+  const brand = brandLabel && !collapsed ? (
+    <span className="truncate text-ds-xl font-bold tracking-ds-tight text-ink">{brandLabel}</span>
+  ) : (
     <>
-      {/* black mark: on a white chip in dark mode so it stays visible */}
-      <img src="/ICON.ico" alt="" width={32} height={32} className="h-8 w-8 shrink-0 object-contain dark:rounded-ds-sm dark:bg-white dark:p-0.5" />
-      {!collapsed && <span className="text-ds-xl font-bold tracking-ds-tight text-ink">a4ai</span>}
+      <Home aria-hidden="true" className="h-5 w-5 shrink-0 text-ink" />
+      {!collapsed && <span className="text-ds-xl font-bold tracking-ds-tight text-ink">Home</span>}
     </>
   );
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className={cn("flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-4 lg:h-[var(--topbar-height)]", collapsed && "justify-center px-0")}>
+      <div className={cn("flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line px-3 lg:h-[var(--topbar-height)]", collapsed && "justify-center px-0")}>
         {onBrandClick ? (
           <button
             type="button"
@@ -250,7 +255,7 @@ export interface TopBarProps {
 export function TopBar({ title, context, onMenuClick, menuOpen, actions, children }: TopBarProps) {
   return (
     <header className="shrink-0 border-b border-line bg-surface">
-      <div className="flex h-14 items-center gap-2 px-3 sm:px-4 lg:h-[var(--topbar-height)] lg:px-6">
+      <div className="flex h-10 items-center gap-2 px-3 sm:px-4 lg:h-[var(--topbar-height)] lg:px-5">
         {onMenuClick && (
           <button
             type="button"
