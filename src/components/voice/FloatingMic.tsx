@@ -1,11 +1,11 @@
 // src/components/voice/FloatingMic.tsx
-// Floating voice button for the a4ai agent (staff dashboards, phones only).
+// Floating voice button for the a4ai agent (staff dashboards, all screen sizes).
 // Features:
 // - Design tokens: ink circle with an accent ring at rest (the colour picker reaches it); no glow, halo or ripples.
 //   Each state has its own icon AND a text label (not colour alone): listening, thinking, speaking, voice
 //   unavailable, mic blocked.
-// - 56px circle. Institute / HOD: docked at the centre of their bottom nav. Teacher and other routes: bottom-right,
-//   left of the help bubble. z-45: below every modal, menu, drawer and bottom action bar (z-50+).
+// - 56px circle, shown on every screen size. Institute, HOD and teacher dashboards: docked at the centre of their
+//   bottom nav. Other routes: bottom-right, left of the help bubble. z-45: below every modal, menu, drawer and bottom action bar (z-50+).
 // - Long-press (380ms) to pick up and drag; a plain tap always opens the agent sheet
 // - Magnetic snapping to the nearest screen edge or back to the bottom dock on release
 // - Audio-reactive animation rings and state indicators (idle, listening, processing, speaking)
@@ -13,7 +13,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useHideOnScroll } from "@/hooks/useHideOnScroll";
-import { AlertTriangle, Loader2, Mic, MicOff, Volume2 } from "lucide-react";
+import { AlertTriangle, Mic, MicOff, Volume2 } from "lucide-react";
 import { useVoiceConfig } from "@/lib/voice/useVoiceConfig";
 import { recordingSupported } from "@/lib/voice/ptt";
 import {
@@ -22,29 +22,25 @@ import {
   useVoiceStatus,
   type VoiceStatus,
 } from "@/lib/voice/surface";
+import "./orb.css";
 
 interface FloatingMicProps {
   uid: string | null;
   onOpen: () => void;
-  /**
-   * Where the docked mic sits.
-   * - "center" (default): bottom-center, above the 5-slot mobile nav on Institute / HOD.
-   * - "right": bottom-right, tucked to the left of the help bot on Teacher dashboard where
-   *   there is no bottom nav and a center-docked mic would overlap page CTAs like "Create Test".
-   */
+  onHover?: () => void;
   dockVariant?: "center" | "right";
 }
 
 const BUTTON_SIZE = 56; // px
 // routes with a 5-slot bottom nav, where the mic sits in its centre notch
-const BOTTOM_NAV_ROUTES = /^\/(institute|hod)(\/|$)/;
+const BOTTOM_NAV_ROUTES = /^\/(institute|hod|dashboard)(\/|$)/;
 // routes whose phone layout has a fixed bottom action bar (Generate / New check / Done & next…): the mic sits
 // above it instead of on its right-hand button (TestGeneratorForm, GeneratedTestView, checker/*, TestBuilderPage)
 const ACTION_BAR_ROUTES = /^\/dashboard\/(test-generator|test-builder)(\/|$)/;
 const ACTION_BAR_CLEARANCE_PX = 96;
 // A short, deliberate press before the mic can be dragged. A tap never moves it; a scroll never
 // moves it; only a hold. Matches the Zomato / Material "pick up" gesture.
-const LONG_PRESS_MS = 380;
+const LONG_PRESS_MS = 200;
 // If the finger moves more than this before the long-press timer fires, cancel the pick-up and
 // let the browser treat the gesture as a scroll instead.
 const PRE_HOLD_SLOP = 10;
@@ -55,10 +51,10 @@ const SAFE_TOP = 64; // below mobile sticky header
 // Teacher dashboard has no bottom nav → the mic just floats a bit higher than before.
 const DOCK_BOTTOM_PX = 32;
 
-export default function FloatingMic({ uid, onOpen, dockVariant: dockProp = "center" }: FloatingMicProps) {
+export default function FloatingMic({ uid, onOpen, onHover, dockVariant: dockProp = "center" }: FloatingMicProps) {
   const { pathname } = useLocation();
   // centre only where there is a bottom nav to sit on; elsewhere a centred mic covered page buttons (teacher Home)
-  const dockVariant = dockProp === "center" && BOTTOM_NAV_ROUTES.test(pathname) ? "center" : "right";
+  const dockVariant = dockProp === "center" && BOTTOM_NAV_ROUTES.test(pathname) && !ACTION_BAR_ROUTES.test(pathname) ? "center" : "right";
   const dockBottomPx = ACTION_BAR_ROUTES.test(pathname) ? ACTION_BAR_CLEARANCE_PX : 12;
   const canRecord = recordingSupported();
   const config = useVoiceConfig(canRecord ? uid : null);
@@ -247,9 +243,12 @@ export default function FloatingMic({ uid, onOpen, dockVariant: dockProp = "cent
   const scrolledAway = useHideOnScroll(isListening || isProcessing || isSpeaking || isDragging || heldDown);
   const hidden = isObstructed || scrolledAway;
 
+  const orbState: string = isListening ? "listening" : isProcessing ? "processing"
+    : isSpeaking ? "speaking" : isError ? "error" : isDenied ? "denied" : "idle";
+
   return (
     <div
-      className={`fixed z-[45] select-none transition-[opacity,transform] duration-200 ease-out sm:hidden ${
+      className={`fixed z-[45] select-none transition-[opacity,transform] duration-200 ease-out ${
         hidden ? "pointer-events-none translate-y-6 opacity-0" : "opacity-100"
       }`}
       data-scrolled-away={scrolledAway || undefined}
@@ -263,14 +262,12 @@ export default function FloatingMic({ uid, onOpen, dockVariant: dockProp = "cent
             }
           : dockVariant === "right"
           ? {
-              // bottom-right, left of the help bubble (48px at right-4 / bottom-4): centres line up
               right: `calc(16px + 48px + 12px + env(safe-area-inset-right, 0px))`,
               bottom: `calc(${dockBottomPx}px + env(safe-area-inset-bottom, 0px))`,
               width: `${BUTTON_SIZE}px`,
               height: `${BUTTON_SIZE}px`,
             }
           : {
-              // centre notch of the Institute / HOD 5-slot nav (translate on the mic itself, not on an ancestor)
               bottom: `calc(${DOCK_BOTTOM_PX}px + env(safe-area-inset-bottom, 0px))`,
               left: `calc(50% - ${BUTTON_SIZE / 2}px)`,
               width: `${BUTTON_SIZE}px`,
@@ -282,9 +279,9 @@ export default function FloatingMic({ uid, onOpen, dockVariant: dockProp = "cent
       <span className="sr-only" aria-live="polite">{stateLabel ?? ""}</span>
       {stateLabel && !hidden && (
         <span
-          className={`pointer-events-none absolute bottom-full mb-2 whitespace-nowrap rounded-ds-full border px-2.5 py-1 text-ds-xs font-semibold shadow-ds-sm ${
+          className={`pointer-events-none absolute bottom-full mb-2 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold shadow-sm ${
             dockVariant === "right" ? "right-0" : "left-1/2 -translate-x-1/2"
-          } ${isError || isDenied ? "border-line bg-surface-raised text-status-danger" : "border-line bg-surface-raised text-ink"}`}
+          } border-white/20 bg-[#0A0A1A] text-[#00D4FF]`}
           aria-hidden="true"
         >
           {stateLabel}
@@ -296,40 +293,43 @@ export default function FloatingMic({ uid, onOpen, dockVariant: dockProp = "cent
         type="button"
         data-testid="floating-mic"
         data-state={voiceStatus}
+        data-orb-state={orbState}
+        data-held={heldDown || undefined}
+        data-dragging={isDragging || undefined}
         tabIndex={hidden ? -1 : 0}
         aria-label={stateLabel ? `Ask a4ai by voice — ${stateLabel}` : "Ask a4ai by voice"}
         title="Bol kar poochhiye"
+        onMouseEnter={onHover} onFocus={onHover}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className={`relative flex h-full w-full touch-none items-center justify-center rounded-ds-full shadow-ds-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 ${
-          isListening
-            ? "bg-brand text-brand-on ring-4 ring-brand-soft"
-            : isError
-            ? "border-2 border-status-danger bg-surface text-status-danger"
-            : isDenied
-            ? "border-2 border-line-strong bg-surface text-ink-secondary"
-            : "bg-cta text-cta-fg ring-2 ring-brand"
-        } ${isDragging ? "cursor-grabbing" : "cursor-pointer"} ${heldDown || isDragging ? "ring-offset-2" : ""}`}
+        className="a4-orb touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00D4FF] focus-visible:ring-offset-2 focus-visible:ring-offset-black"
       >
-        {isProcessing ? (
-          <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
-        ) : isSpeaking ? (
-          <Volume2 className="h-6 w-6" aria-hidden="true" />
-        ) : isListening ? (
-          <span className="flex items-center gap-1" aria-hidden="true">
-            <span className="h-4 w-1 rounded-ds-full bg-current anim-agent-wave" />
-            <span className="h-6 w-1 rounded-ds-full bg-current anim-agent-wave" style={{ animationDelay: "0.2s" }} />
-            <span className="h-3 w-1 rounded-ds-full bg-current anim-agent-wave" style={{ animationDelay: "0.4s" }} />
-          </span>
-        ) : isError ? (
-          <AlertTriangle className="h-6 w-6" aria-hidden="true" />
-        ) : isDenied ? (
-          <MicOff className="h-6 w-6" aria-hidden="true" />
-        ) : (
-          <Mic className="h-6 w-6" aria-hidden="true" />
-        )}
+        <span className="a4-orb-band" />
+        <span className="a4-orb-sparkles" />
+        <span className="a4-orb-icon">
+          {isProcessing ? (
+            <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" opacity="0.3" />
+              <path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          ) : isSpeaking ? (
+            <Volume2 className="h-5 w-5" aria-hidden="true" />
+          ) : isListening ? (
+            <span className="flex items-center gap-0.5" aria-hidden="true">
+              <span className="h-3 w-0.5 rounded-full bg-current anim-agent-wave" />
+              <span className="h-5 w-0.5 rounded-full bg-current anim-agent-wave" style={{ animationDelay: "0.2s" }} />
+              <span className="h-2.5 w-0.5 rounded-full bg-current anim-agent-wave" style={{ animationDelay: "0.4s" }} />
+            </span>
+          ) : isError ? (
+            <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+          ) : isDenied ? (
+            <MicOff className="h-5 w-5" aria-hidden="true" />
+          ) : (
+            <Mic className="h-5 w-5" aria-hidden="true" />
+          )}
+        </span>
       </button>
     </div>
   );

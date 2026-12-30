@@ -40,7 +40,7 @@ export function AccentPicker({ value, onChange, layout = "grid", saved = true, c
       <div
         role="radiogroup"
         aria-label="Dashboard colour"
-        className={cn(layout === "grid" ? "grid grid-cols-5 gap-x-2 gap-y-3" : "flex flex-wrap gap-2")}
+        className={cn(layout === "grid" ? "grid grid-cols-5 gap-x-2 gap-y-3" : "grid grid-cols-5 justify-items-center gap-1.5")}
       >
         {ACCENTS.map((a, i) => {
           const on = a.key === value;
@@ -61,12 +61,13 @@ export function AccentPicker({ value, onChange, layout = "grid", saved = true, c
             >
               <span
                 className={cn(
-                  "grid h-8 w-8 place-items-center rounded-ds-full bg-brand text-brand-on",
+                  "grid place-items-center rounded-ds-full bg-brand text-brand-on",
+                  layout === "grid" ? "h-8 w-8" : "h-6 w-6",
                   on ? "ring-2 ring-focus ring-offset-2 ring-offset-surface-raised" : "ring-1 ring-inset ring-line group-hover:ring-line-strong",
                 )}
                 aria-hidden="true"
               >
-                {on && <Check className="h-4 w-4" strokeWidth={3} />}
+                {on && <Check className={cn("h-4 w-4", layout === "compact" && "h-3 w-3")} strokeWidth={3} />}
               </span>
               {layout === "grid" && <span className={cn("text-ds-xs", on ? "font-semibold text-ink" : "text-ink-secondary")}>{a.name}</span>}
             </button>

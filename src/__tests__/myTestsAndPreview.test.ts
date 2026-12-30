@@ -61,14 +61,14 @@ function makeChain(rows: any[]) {
 }
 
 describe("Sidebar navigation structure", () => {
-  it("enforces required sidebar order: Dashboard, My Tests, Attendance, Students, Analytics, then remaining modules", () => {
+  it("enforces required sidebar order: Home, My Tests, Attendance, Students, Analytics, then remaining modules", () => {
     const items = getTeacherSidebarNavItems({
       isProctor: false,
       proctorUiEnabled: false,
       hasAgentAccess: true,
     });
     expect(items.slice(0, 5).map((i) => i.label)).toEqual([
-      "Dashboard",
+      "Home",
       "My Tests",
       "Attendance",
       "Students",

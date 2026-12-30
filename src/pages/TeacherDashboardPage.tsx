@@ -2,7 +2,6 @@
 // Home = src/components/teacher/home/TeacherHome.tsx. Tokens: src/styles/tokens.css, docs/design-system.md.
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import StaticSarthi from "@/components/chat/StaticSarthi";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
 import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
 import { useQueryClient } from "@tanstack/react-query";
@@ -21,14 +20,16 @@ import { effectiveHomeRoute, PROCTOR_UI_ENABLED, feesEnabledFor } from "@/config
 import { getTeacherSidebarNavItems } from "@/lib/teacherNav";
 import { isPlatformAdmin } from "@/lib/platformAdmin";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
+import { applyAccentToDocument, readAccent, saveAccent, type AccentKey } from "@/lib/teacherAccent";
+import { AccentPicker } from "@/components/teacher/AccentPicker";
 import {
-  Bell, CalendarCheck, CalendarDays, Check, ChevronDown, ChevronRight, ExternalLink, FilePlus2, FileText, FileUp,
-  FolderOpen, History, IndianRupee, LayoutGrid, LifeBuoy, LineChart, LogOut, MessagesSquare, Moon, Palette, RotateCcw, ScanLine, Search,
+  Bell, CalendarCheck, CalendarDays, Check, ChevronDown, ChevronRight, ExternalLink, FilePlus2, FileText,
+  FolderOpen, History, Home, IndianRupee, LayoutGrid, LifeBuoy, LineChart, LogOut, MessagesSquare, Moon, ScanLine, Search,
   Shapes, Star, Trophy, UserRound, Users, Video, X, type LucideIcon,
 } from "lucide-react";
 import {
   AppContent, AppMain, AppShell, Button, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuLabel, MenuRadioGroup,
-  MenuRadioItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger, Popover, PopoverContent,
+  MenuRadioItem, MenuSeparator, MenuTrigger, Popover, PopoverContent,
   PopoverTrigger, Sidebar, TopBar, topBarIconButton, type NavGroup, type ShellNavItem,
 } from "@/components/ui/ds";
 import TeacherHome from "@/components/teacher/home/TeacherHome";
@@ -36,7 +37,6 @@ import { greetingLine, useDayPart } from "@/lib/greeting";
 import { TEACHER_QUOTES } from "@/lib/dailyQuotes";
 import { useDailyQuote } from "@/hooks/useDailyQuote";
 import InviteStudentModal from "@/components/teacher/home/InviteStudentModal";
-import { ACCENTS, accentName, applyAccentToDocument, readAccent, saveAccent, type AccentKey } from "@/lib/teacherAccent";
 
 // Each tab is its own chunk: opening the dashboard downloads only what the
 // first screen needs; a tab's code is fetched the first time it is opened.
@@ -176,6 +176,13 @@ const HI_LABELS: Record<string, string> = {
   "Test History": "टेस्ट इतिहास",
   "Analytics": "एनालिटिक्स",
   "AI Tools": "AI टूल्स",
+  "Home": "होम",
+  "My Tests": "मेरे टेस्ट",
+  "Fees": "फीस",
+  "My Section": "मेरा सेक्शन",
+  "a4ai Agent": "a4ai एजेंट",
+  "My Dashboard": "मेरा डैशबोर्ड",
+  "Performance": "प्रदर्शन",
 };
 
 /* ------------------- SEARCH BAR ------------------- */
@@ -231,7 +238,7 @@ function SearchBar({
   }, []);
 
   const staticSuggestions: Suggestion[] = [
-    { type: "nav", label: "Dashboard", sub: "Overview & stats", Icon: LayoutGrid, action: () => { navigate("/dashboard"); onNavChange("dashboard"); } },
+    { type: "nav", label: "Home", sub: "Overview & stats", Icon: Home, action: () => { navigate("/dashboard"); onNavChange("dashboard"); } },
     { type: "nav", label: "My Tests", sub: "All generated, NCERT & checked tests", Icon: History, action: () => onNavChange("tests") },
     { type: "nav", label: "Attendance", sub: "Daily class attendance", Icon: CalendarCheck, action: () => onNavChange("attendance") },
     { type: "nav", label: "Students", sub: "Manage your class", Icon: Users, action: () => onNavChange("students") },
@@ -239,7 +246,6 @@ function SearchBar({
     { type: "nav", label: "Modules", sub: "Manage your modules", Icon: FolderOpen, action: () => onNavChange("modules") },
     { type: "nav", label: "AI Tools", sub: "Teaching utilities", Icon: Shapes, action: () => onNavChange("ai-tools") },
     { type: "tool", label: "AI Paper Checker", sub: "Grade answer sheets & tests", Icon: ScanLine, action: () => navigate("/dashboard/test-generator?tab=check") },
-    { type: "tool", label: "PDF to Contest", sub: "Turn question PDF into live contest", Icon: FileUp, action: () => navigate("/dashboard/test-generator?tab=contest-pdf") },
     { type: "tool", label: "Community Quiz", sub: "From YouTube video", Icon: Video, action: () => navigate("/teacher/community-quiz/new") },
     { type: "tool", label: "Create Test", sub: "Test generator", Icon: FilePlus2, action: () => navigate("/dashboard/test-generator") },
     { type: "tool", label: "Host Contest", sub: "Live competition", Icon: Trophy, action: () => navigate("/contests") },
@@ -538,6 +544,18 @@ export default function TeacherDashboardPage() {
     if (tab === "assignments" || tab === "modules" || tab === "agent" || tab === "analytics" || tab === "tests" || tab === "fees") setActiveTab(tab);
   }, [location.search]);
   const [isDarkMode, setIsDarkMode] = useState(false);
+  const [accent, setAccentRaw] = useState<AccentKey>(() => readAccent(user?.id));
+  const [accentSaved, setAccentSaved] = useState(true);
+  const setAccent = (key: AccentKey) => {
+    setAccentRaw(key);
+    applyAccentToDocument(key);
+    setAccentSaved(saveAccent(user?.id, key));
+  };
+  useLayoutEffect(() => {
+    const a = readAccent(user?.id);
+    setAccentRaw(a);
+    applyAccentToDocument(a);
+  }, [user?.id]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   useSetVoiceAgentObstructed(mobileMenuOpen);
 
@@ -561,20 +579,6 @@ export default function TeacherDashboardPage() {
   // Invite student (from origin/main, where nothing opened it). Kept, with no entry point: there is no backend that
   // sends a student invite (see docs/design-audit/feature-ledger.md). Do not add a button until one exists.
   const [showInviteModal, setShowInviteModal] = useState(false);
-
-  // Colour picker (restored): per user on this device, applied before first paint by index.html; coral = default.
-  const [accent, setAccentState] = useState<AccentKey>(() => readAccent(user?.id));
-  const [accentSaved, setAccentSaved] = useState(true);
-  useEffect(() => { setAccentState(readAccent(user?.id)); }, [user?.id]);
-  // layout effect: set / removed in the same commit as the dashboard mounts / unmounts (before paint)
-  useLayoutEffect(() => {
-    applyAccentToDocument(accent);
-    return () => applyAccentToDocument(null); // leaving the dashboard (log out → login page) = brand coral again
-  }, [accent]);
-  const setAccent = (key: AccentKey) => {
-    setAccentState(key);
-    setAccentSaved(saveAccent(user?.id, key));
-  };
 
 
   // Keyed on the id (the user object changes on every session refresh). Newest 50 only.
@@ -665,7 +669,7 @@ export default function TeacherDashboardPage() {
   };
 
   const NAV_ICON_BY_ID: Record<string, LucideIcon> = {
-    dashboard: LayoutGrid,
+    dashboard: Home,
     tests: History,
     attendance: CalendarCheck,
     students: Users,
@@ -704,7 +708,8 @@ export default function TeacherDashboardPage() {
     if (id === "dashboard") navigate("/dashboard");
     setActiveTab(id);
   };
-  const sectionTitle = finalNavItems.find((i) => i.id === activeTab)?.label ?? t("Dashboard");
+  const navLabel = finalNavItems.find((i) => i.id === activeTab)?.label;
+  const sectionTitle = activeTab === "dashboard" ? (access?.institute_name || t("Home")) : (navLabel ?? t("Home"));
   const initials = (displayName || "T").split(/\s+/).map((w: string) => w[0]).filter(Boolean).slice(0, 2).join("").toUpperCase();
 
   const topActions = (
@@ -773,25 +778,10 @@ export default function TeacherDashboardPage() {
           <MenuCheckboxItem checked={isDarkMode} onCheckedChange={(v) => setIsDarkMode(!!v)}>
             <Moon aria-hidden="true" /> Dark mode
           </MenuCheckboxItem>
-          <MenuSub>
-            <MenuSubTrigger data-testid="menu-accent">
-              <Palette aria-hidden="true" /> Colour: {accentName(accent)}
-            </MenuSubTrigger>
-            <MenuSubContent className="w-56">
-              <MenuRadioGroup value={accent} onValueChange={(v) => setAccent(v as AccentKey)}>
-                {ACCENTS.map((a) => (
-                  <MenuRadioItem key={a.key} value={a.key}>
-                    <span data-accent={a.key} className="h-4 w-4 shrink-0 rounded-ds-full bg-brand ring-1 ring-inset ring-line" aria-hidden="true" />
-                    {a.name}
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-              <MenuSeparator />
-              <MenuItem disabled={accent === "coral"} onSelect={() => setAccent("coral")}>
-                <RotateCcw aria-hidden="true" /> Reset to default
-              </MenuItem>
-            </MenuSubContent>
-          </MenuSub>
+          <MenuLabel>Colour</MenuLabel>
+          <div className="px-2 pb-2" onKeyDown={(e) => e.stopPropagation()}>
+            <AccentPicker value={accent} onChange={setAccent} layout="compact" saved={accentSaved} />
+          </div>
           <MenuLabel>Text size</MenuLabel>
           <MenuRadioGroup value={fontSize} onValueChange={(v) => setFontSize(v as typeof fontSize)}>
             {FONT_SIZE_OPTIONS.map((opt) => (
@@ -819,6 +809,7 @@ export default function TeacherDashboardPage() {
         mobileOpen={mobileMenuOpen}
         onMobileOpenChange={setMobileMenuOpen}
         onBrandClick={() => selectTab("dashboard")}
+        brandLabel={t("My Dashboard")}
         footer={(collapsed) => <SidebarFooter collapsed={collapsed} plan={plan} onUpgrade={() => navigate("/pricing")} />}
       />
 
@@ -826,7 +817,7 @@ export default function TeacherDashboardPage() {
         topbar={
           <TopBar
             title={sectionTitle}
-            context={access?.institute_name || undefined}
+            context={activeTab === "dashboard" ? undefined : (access?.institute_name || undefined)}
             onMenuClick={() => setMobileMenuOpen(true)}
             menuOpen={mobileMenuOpen}
             actions={topActions}
@@ -860,9 +851,7 @@ export default function TeacherDashboardPage() {
                 userId={user?.id}
                 userEmail={user?.email}
                 onSelectBatch={(batchId) => { setSelectedBatchForStudents(batchId); setActiveTab("students"); }}
-                accent={accent}
-                onAccentChange={setAccent}
-                accentSaved={accentSaved}
+                lang={lang}
               />
             )}
 
@@ -1030,18 +1019,6 @@ export default function TeacherDashboardPage() {
                       highlights: ["CBSE past 10 years", "Chapter-wise breakdown", "Marking scheme included"],
                       highlight: false,
                     },
-                    {
-                      Icon: Icons.FileText,
-                      title: "PDF to Contest",
-                      tagline: "Convert any question PDF into a quiz",
-                      desc: "Upload an exam or worksheet PDF. AI extracts clean MCQs & solutions so students can play it as a timed live contest.",
-                      action: () => navigate("/dashboard/test-generator?tab=contest-pdf"),
-                      badge: "IMPORT PDF",
-                      badgeClass: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20",
-                      btnLabel: "PDF to Contest",
-                      highlights: ["Reads printed & digital PDFs", "Review & edit before hosting", "Saves paper to My Tests"],
-                      highlight: false,
-                    },
                   ].map((tool, i) => {
                     const ToolIcon = tool.Icon;
                     return (
@@ -1114,8 +1091,64 @@ export default function TeacherDashboardPage() {
         </AppContent>
       </AppMain>
 
-      {/* ===== AI SARTHI (static quick help — no AI call, no animation) ===== */}
-      <StaticSarthi variant="teacher" onTab={setActiveTab} accent="var(--accent-solid)" />
+      {/* ── 5-Slot Mobile Bottom Navigation Dock (matches institute) ── */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#171D2B]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800/80 px-2 py-1.5 flex items-center justify-around lg:hidden shadow-[0_-4px_20px_rgba(0,0,0,0.05)]"
+        style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+      >
+        <button
+          type="button"
+          onClick={() => selectTab("dashboard")}
+          className={`flex flex-1 flex-col items-center justify-center py-1 transition-colors min-w-0 ${
+            activeTab === "dashboard" ? "text-brand-strong font-bold" : "text-slate-400 hover:text-slate-600"
+          }`}
+        >
+          <Home className="h-5 w-5" aria-hidden="true" />
+          <span className="text-[10px] mt-1 font-medium truncate">{t("Home")}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectTab("students")}
+          className={`flex flex-1 flex-col items-center justify-center py-1 transition-colors min-w-0 ${
+            activeTab === "students" ? "text-brand-strong font-bold" : "text-slate-400 hover:text-slate-600"
+          }`}
+        >
+          <Users className="h-5 w-5" aria-hidden="true" />
+          <span className="text-[10px] mt-1 font-medium truncate">{t("Students")}</span>
+        </button>
+
+        {/* Center dock pedestal — the FloatingMic orb sits above this slot */}
+        <div
+          className="flex flex-1 flex-col items-center justify-end h-12 pointer-events-none"
+          aria-hidden="true"
+        >
+          <span className="text-[10px] font-bold tracking-tight text-[#8B35E8] mt-auto pb-0.5">
+            Ask a4ai
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => selectTab("analytics")}
+          className={`flex flex-1 flex-col items-center justify-center py-1 transition-colors min-w-0 ${
+            activeTab === "analytics" ? "text-brand-strong font-bold" : "text-slate-400 hover:text-slate-600"
+          }`}
+        >
+          <LineChart className="h-5 w-5" aria-hidden="true" />
+          <span className="text-[10px] mt-1 font-medium truncate">{t("Performance")}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className="flex flex-1 flex-col items-center justify-center py-1 text-slate-400 hover:text-slate-600 transition-colors min-w-0"
+        >
+          <Shapes className="h-5 w-5" aria-hidden="true" />
+          <span className="text-[10px] mt-1 font-medium truncate">More</span>
+        </button>
+      </nav>
 
       {/* not reachable from the UI — see showInviteModal above */}
       <InviteStudentModal open={showInviteModal} onOpenChange={setShowInviteModal} />

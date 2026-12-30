@@ -1,0 +1,182 @@
+/* Futuristic glowing orb for the floating mic / Ask a4ai button.
+   Uses the reference orb image (/orb.webp) as the sphere visual.
+   States animate the outer glow via box-shadow (GPU-friendly).
+   Respects prefers-reduced-motion and the app's lite.css. */
+
+/* ---- Orb base ---- */
+.a4-orb {
+  --orb-size: 56px;
+  --orb-cyan: #00D4FF;
+
+  position: relative;
+  width: var(--orb-size);
+  height: var(--orb-size);
+  border-radius: 50%;
+  border: none;
+  padding: 0;
+  background: #050510 url("/orb.webp") center / cover no-repeat;
+  box-shadow:
+    0 0 16px 4px rgba(0, 212, 255, 0.3),
+    0 0 32px 8px rgba(0, 212, 255, 0.12);
+  will-change: box-shadow, transform;
+  transform: translateZ(0);
+  cursor: pointer;
+  overflow: visible;
+}
+
+/* No pseudo-element overlays needed — the image has the glass/sparkles/band */
+.a4-orb::before,
+.a4-orb::after {
+  display: none;
+}
+
+/* Legacy inner layers hidden — image replaces them */
+.a4-orb-sparkles,
+.a4-orb-band {
+  display: none;
+}
+
+/* Icon container: centred inside the orb, hidden at idle (just the sphere) */
+.a4-orb-icon {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: rgba(255, 255, 255, 0.95);
+  filter: drop-shadow(0 0 3px rgba(0, 212, 255, 0.6));
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+/* Show icon only when active (listening, processing, speaking, error, denied) */
+.a4-orb[data-orb-state="listening"] .a4-orb-icon,
+.a4-orb[data-orb-state="processing"] .a4-orb-icon,
+.a4-orb[data-orb-state="speaking"] .a4-orb-icon,
+.a4-orb[data-orb-state="error"] .a4-orb-icon,
+.a4-orb[data-orb-state="denied"] .a4-orb-icon {
+  opacity: 1;
+}
+
+/* ---- State: idle (gentle pulse glow) ---- */
+.a4-orb[data-orb-state="idle"] {
+  animation: orb-idle 3s ease-in-out infinite;
+}
+@keyframes orb-idle {
+  0%, 100% {
+    box-shadow:
+      0 0 16px 4px rgba(0, 212, 255, 0.3),
+      0 0 32px 8px rgba(0, 212, 255, 0.12);
+  }
+  50% {
+    box-shadow:
+      0 0 22px 6px rgba(0, 212, 255, 0.4),
+      0 0 40px 12px rgba(0, 212, 255, 0.18);
+  }
+}
+
+/* ---- State: listening (brighter, faster pulse) ---- */
+.a4-orb[data-orb-state="listening"] {
+  animation: orb-listen 1.5s ease-in-out infinite;
+}
+@keyframes orb-listen {
+  0%, 100% {
+    box-shadow:
+      0 0 20px 6px rgba(0, 212, 255, 0.45),
+      0 0 44px 12px rgba(0, 212, 255, 0.2);
+  }
+  50% {
+    box-shadow:
+      0 0 30px 10px rgba(0, 212, 255, 0.6),
+      0 0 56px 16px rgba(0, 212, 255, 0.3);
+    transform: scale(1.04);
+  }
+}
+
+/* ---- State: processing (steady bright glow) ---- */
+.a4-orb[data-orb-state="processing"] {
+  box-shadow:
+    0 0 24px 8px rgba(0, 212, 255, 0.4),
+    0 0 44px 12px rgba(0, 212, 255, 0.18);
+  animation: orb-process-pulse 1.2s ease-in-out infinite;
+}
+@keyframes orb-process-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.85; }
+}
+
+/* ---- State: speaking (rhythmic breathing) ---- */
+.a4-orb[data-orb-state="speaking"] {
+  animation: orb-speak 0.8s ease-in-out infinite;
+}
+@keyframes orb-speak {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow:
+      0 0 20px 6px rgba(0, 212, 255, 0.35),
+      0 0 40px 10px rgba(0, 212, 255, 0.15);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow:
+      0 0 28px 10px rgba(0, 212, 255, 0.5),
+      0 0 52px 14px rgba(0, 212, 255, 0.25);
+  }
+}
+
+/* ---- State: error (red glow + shake) ---- */
+.a4-orb[data-orb-state="error"] {
+  box-shadow:
+    0 0 16px 4px rgba(255, 68, 68, 0.35),
+    0 0 32px 8px rgba(255, 68, 68, 0.15);
+  animation: orb-shake 0.5s ease-in-out;
+}
+@keyframes orb-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-3px); }
+  40% { transform: translateX(3px); }
+  60% { transform: translateX(-2px); }
+  80% { transform: translateX(2px); }
+}
+
+/* ---- State: denied (dim) ---- */
+.a4-orb[data-orb-state="denied"] {
+  opacity: 0.45;
+  box-shadow:
+    0 0 6px 2px rgba(0, 212, 255, 0.08);
+}
+
+/* ---- Held down (pre-drag swell) ---- */
+.a4-orb[data-held="true"] {
+  transform: scale(1.1);
+  transition: transform 0.15s ease-out;
+}
+
+/* ---- Dragging ---- */
+.a4-orb[data-dragging="true"] {
+  cursor: grabbing;
+  transform: scale(1.05);
+}
+
+/* ---- Desktop orb (Ask a4ai button) ---- */
+.a4-orb-desktop {
+  --orb-size: 56px;
+}
+
+/* ---- Reduced motion + lite mode ---- */
+@media (prefers-reduced-motion: reduce) {
+  .a4-orb,
+  .a4-orb[data-orb-state="idle"],
+  .a4-orb[data-orb-state="listening"],
+  .a4-orb[data-orb-state="processing"],
+  .a4-orb[data-orb-state="speaking"],
+  .a4-orb[data-orb-state="error"] {
+    animation: none !important;
+  }
+}
+
+body.a4-lite .a4-orb {
+  animation: none !important;
+}

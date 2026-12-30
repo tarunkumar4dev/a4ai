@@ -5,7 +5,7 @@
 // workspace's message box), Ctrl/⌘+Shift+O starts a new chat, "/" focuses the message box while the agent is on screen.
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { History, Sparkles, X } from "lucide-react";
+import { History, X } from "lucide-react";
 import { useAgentLang } from "@/lib/agent/i18n/lang";
 import type { AgentLang } from "@/lib/agent/i18n/types";
 import { IconTip, iconBtn } from "./IconTip";
@@ -17,8 +17,10 @@ import { onAgentOpenRequest, requestComposerFocus, useAgentWorkspaceOpen } from 
 import { AgentSheetFrame, SheetClose } from "./AgentSheetFrame";
 import { matchShortcut, OPEN_SHORTCUT } from "./shortcuts";
 
-const AgentChatPanel = lazy(() => import("./AgentChatPanel"));
+const agentImport = () => import("./AgentChatPanel");
+const AgentChatPanel = lazy(agentImport);
 const SheetHistory = lazy(() => import("./SheetHistory"));
+const preloadAgent = () => { agentImport(); };
 
 export const AGENT_DASHBOARD_ROUTES = /^\/(dashboard|institute|hod)(\/|$)/;
 
@@ -105,13 +107,9 @@ export default function AskA4aiLauncher() {
       <LazyFloatingMic
         uid={user?.id ?? null}
         onOpen={() => { setOpen(true); setHistory(false); }}
+        onHover={preloadAgent}
         dockVariant="center"
       />
-      <button ref={btn} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} data-testid="ask-a4ai"
-        title={`Ask a4ai (${OPEN_SHORTCUT})`}
-        className="fixed bottom-20 right-4 z-[45] hidden sm:inline-flex h-11 items-center gap-2 rounded-full bg-primary px-4 font-halenoir text-sm font-semibold text-primary-foreground shadow-lg hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:bottom-24 sm:right-6">
-        <Sparkles aria-hidden="true" className="h-4 w-4" /> Ask a4ai
-      </button>
       <AgentSheetFrame open={open} onOpenChange={setOpen} side="right" title={L.title} description={L.desc}
         onOpenAutoFocus={(e) => e.preventDefault()} returnFocus={btn}
         className={`w-full sm:w-[420px] sm:min-w-[360px] sm:max-w-[calc(100vw-2rem)] motion-safe:transition-[width] motion-safe:duration-200 ${wide ? "sm:w-[720px]" : ""}`}>
