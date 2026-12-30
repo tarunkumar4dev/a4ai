@@ -12,6 +12,7 @@
 // Delivery (reportDownload.ts): saved straight from the browser; the Android WebView app, which can't save a
 // blob: URL, gets it through an https signed URL with a download filename instead.
 
+import { MARKED_COPY_TAG } from "./markedCopyGuard";
 import { pageBudget, TARGET_BYTES } from "@/lib/pdfCompress";
 import { countedTotal } from "./copyCheckerApi";
 import { pageUrls, renderInOrder } from "./copyPageImages";
@@ -22,9 +23,10 @@ import { REPORT_OVAL, drawOval, ringSize, variantFor } from "./reportOval";
 import type { GradedQuestion, SheetFlag } from "./AiGradeBreakdown";
 import {
   type InkGrid, type LayoutFonts, type Measure, type Note, type Rect, type Tick,
-  chipText, findSpot, inkGridFromLuma, layoutOnPage, marksText as qMarksText, questionComment,
-  subpartLine, summaryRows, wrapText,
+  findSpot, inkGridFromLuma, layoutOnPage, marksText as qMarksText, questionComment,
+  summaryRows, wrapText, answerRegions,
 } from "./markedCopyLayout";
+import { ANSWER_UNDERLINE, chooseLines, pickUnderlined, textLines } from "./answerUnderline";
 
 const RED = "#DC2626";
 const RED_LIGHT = "#FCA5A5";
@@ -80,7 +82,7 @@ function inkGridOf(img: HTMLImageElement, cell: number): InkGrid {
   }
 }
 
-/** A teacher's tick / half tick / cross, drawn as pen strokes in a box of height h. */
+/** A teacher's tick (full or part marks) or cross (zero), drawn as pen strokes in a box of height h. */
 function drawTick(ctx: CanvasRenderingContext2D, tick: Tick, x: number, y: number, h: number, s: number, width = 5) {
   if (tick === "none") return;
   ctx.save();
@@ -138,10 +140,44 @@ function notesBand(measure: Measure, notes: Note[], extra: string[], width: numb
   return { height: Math.round(body + footerH), body: Math.round(body), lines, font };
 }
 
+const LINE_W = 800;                  // working width for finding lines of handwriting
+
+/** Light red underlines under a line or two of the chosen answers, skipping anything already written by the marker. */
+function drawUnderlines(ctx: CanvasRenderingContext2D, img: HTMLImageElement, marks: Underline[], taken: Rect[], s: number) {
+  if (!marks.length) return;
+  const w = LINE_W, h = Math.round((img.naturalHeight / img.naturalWidth) * w);
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  const luma = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) luma[i] = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000;
+  c.width = c.height = 0;
+  const k = img.naturalWidth / w;
+  ctx.save();
+  ctx.strokeStyle = "rgba(220,38,38,0.6)"; ctx.lineWidth = 2.4 * s; ctx.lineCap = "round";
+  for (const m of marks) {
+    const lines = textLines(luma, w, h, m.top * h, m.bottom * h);
+    for (const l of chooseLines(m.seed, lines)) {
+      const x0 = l.x0 * k, x1 = l.x1 * k, y = l.baseline * k + 5 * s;
+      if (taken.some(t => x0 < t.x + t.w && t.x < x1 && y > t.y - 4 * s && y < t.y + t.h + 4 * s)) continue;
+      ctx.beginPath();
+      ctx.moveTo(x0, y);
+      ctx.quadraticCurveTo((x0 + x1) / 2, y + 4 * s, x1, y - 1 * s);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+interface Underline { seed: string; top: number; bottom: number }
+
 /** One page: the student's page with the marks written next to each answer, notes band + footer below. */
 function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY: number })[], opts: {
   totalText: string | null; footer: string; sheetNotes: string[]; firstMarker: number; extraNotes: string[];
   assignmentMode?: boolean;
+  underlines?: Underline[];
   /** Which of the hand-drawn rings goes round the total on this page; null = the plain double underline. */
   ovalVariant?: number | null;
 }): { canvas: HTMLCanvasElement; markersUsed: number } {
@@ -188,6 +224,12 @@ function renderPage(img: HTMLImageElement, questions: (GradedQuestion & { prefY:
   ctx.drawImage(img, 0, 0, w, h);
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
+
+  // under the marks, so every number and comment stays on top
+  drawUnderlines(ctx, img, opts.underlines || [], [
+    ...(total ? [total] : []),
+    ...layout.placed.flatMap(p => [p.chip, ...(p.block ? [p.block] : [])]),
+  ], s);
 
   if (total && opts.totalText && ring && opts.ovalVariant != null) {
     // Backing goes under the number only. The ring is drawn over the page like real ink, and wiping the
@@ -372,9 +414,11 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     import("jspdf"), pageUrls(pages, options.urls), loadFont(),
   ]);
 
+  const released = sheet.status === "approved" && !sheet.review_blocked;
+  const questions = (r.graded_questions || []).map(q => ({ ...q, review_released: released }));
   const byPage = new Map<number, GradedQuestion[]>();
   const placeable = (q: GradedQuestion) => q.page_index != null && q.page_index >= 0 && q.page_index < pages.length;
-  for (const q of r.graded_questions || []) {
+  for (const q of questions) {
     if (q.counted === false || !placeable(q)) continue;
     byPage.set(q.page_index!, [...(byPage.get(q.page_index!) || []), q]);
   }
@@ -382,7 +426,7 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
 
   // Older results (before page_index existed) or answers the grader could not place: written in the notes under
   // page 1 (marks + comment, or qualitative status + comment for assignments).
-  const unplacedNotes = (r.graded_questions || [])
+  const unplacedNotes = questions
     .filter(q => q.counted !== false && !placeable(q))
     .map(q => {
       const c = questionComment(q);
@@ -392,7 +436,7 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
   // One final total, like 21/40 (copyTotal.ts), never a split like 19+2* with a footnote. This copy goes to the
   // student and their parent; how the total was made up is the teacher's working and stays in their view.
   const paperMax = session.rubric ? countedTotal(session.rubric) : r.max_marks ?? sheet.max_marks;
-  const totalText = assignmentMode ? null : totalOutOf(sheet, paperMax);
+  const totalText = assignmentMode ? null : sheet.review_blocked ? "Pending" : totalOutOf(sheet, paperMax);
   const summaryTotal = assignmentMode ? null : totalText;
   const notes = sheetNotes(r.sheet_flags);
   let pdf: InstanceType<typeof jsPDF> | null = null;
@@ -416,6 +460,20 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     pdf.addImage(jpeg, "JPEG", 0, 0, pdfW, pdfH);
   };
 
+  // Which written answers get an underline, and the band of the page each one is written in.
+  const typeOf = new Map((session.rubric?.questions || []).map(q => [String(q.q_no), q.answer_type]));
+  const chosen = ANSWER_UNDERLINE && !assignmentMode ? pickUnderlined(String(sheet.id), questions.map(q => ({
+    q_no: q.q_no, max_marks: q.max_marks, answer_type: q.answer_type ?? typeOf.get(String(q.q_no)),
+    marks: q.teacher_marks ?? q.marks_awarded ?? 0, notAttempted: q.not_attempted,
+  }))) : new Set<string>();
+  const underlines = new Map<number, Underline[]>();
+  answerRegions(questions, pages.length).forEach((slices, i) => {
+    const q = questions[i], first = slices[0];
+    if (!first || q.y_start == null || !chosen.has(q.q_no)) return;
+    underlines.set(first.page, [...(underlines.get(first.page) || []),
+      { seed: `${sheet.id}:${q.q_no}`, top: first.top, bottom: first.bottom }]);
+  });
+
   let nextMarker = 1;                          // ①, ② … count on across the whole copy
   await renderInOrder(urls, (img, i) => {
     const qs = (byPage.get(i) || []).map(q => ({ ...q, prefY: ((q.y_start ?? 500) / 1000) * img.naturalHeight }));
@@ -424,6 +482,7 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
       totalText: i === 0 ? totalText : null, footer, sheetNotes: i === 0 ? notes : [], firstMarker: nextMarker,
       extraNotes: i === 0 ? unplacedNotes : [],
       assignmentMode,
+      underlines: underlines.get(i),
       // Page 1 only, and fixed by the copy's id: the same report downloaded twice is identical, and the
       // parent's copy (parentCopy.ts renders through this same builder) gets the same ring as the teacher's.
       ovalVariant: i === 0 && REPORT_OVAL ? variantFor(sheet.id, sheet.session_id) : null,
@@ -431,9 +490,10 @@ export async function buildMarkedCopyPdf(session: CheckSession, sheet: CheckShee
     nextMarker += markersUsed;
     addCanvas(canvas, pages.length - i + 1);
   }, options.signal);
-  const summary = renderSummary(sheet, r.graded_questions || [], summaryTotal, options.blind, session.title, assignmentMode);
+  const summary = renderSummary(sheet, questions, summaryTotal, options.blind, session.title, assignmentMode);
   summary.forEach((c, index) => addCanvas(c, summary.length - index));
 
+  pdf!.setProperties?.({ creator: MARKED_COPY_TAG });
   return pdf!.output("blob");
 }
 

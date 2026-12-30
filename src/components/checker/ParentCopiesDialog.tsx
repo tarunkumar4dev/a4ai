@@ -4,7 +4,7 @@ import { Check, FileText, Loader2, MessageCircle, RefreshCw, Search, X } from "l
 import { indianMobile10, maskParentPhone, WA_WINDOW } from "@/lib/parentNotify";
 import { isPublishable } from "./checkerExport";
 import { countedTotal, type CheckSession, type CheckSheet } from "./copyCheckerApi";
-import { copyScore, hasCopyPages, LINK_DAYS, parentContacts, prepareParentCopy, resendNote, type ParentContact, type PreparedCopy } from "./parentCopy";
+import { copyScore, hasCopyPages, parentContacts, prepareParentCopy, resendNote, type ParentContact, type PreparedCopy } from "./parentCopy";
 import { nameNeedsConfirm } from "./copyChecks";
 import { staleIssue } from "./keyReview";
 import { useParentProgress, type ParentStatus } from "./useParentProgress";
@@ -214,7 +214,7 @@ export default function ParentCopiesDialog({ session, sheets, teacherId, allowMa
             )}
             <Dialog.Description className="text-xs leading-5 text-gray-600">
               {fileMode ? "Prepare one PDF, then tap Share PDF. Choose WhatsApp and verify the parent’s chat before sending."
-                : `Check each chat and press Send in WhatsApp, then mark it sent here. Anyone with the PDF link can open it for ${LINK_DAYS} days.`}
+                : `Check each chat and press Send in WhatsApp, then mark it sent here. Anyone with the PDF link can open it and it doesn’t expire. Changing marks, name or roll no turns it off.`}
             </Dialog.Description>
             <label className="ck-input ck-search flex items-center gap-2 px-3">
               <Search size={16} className="shrink-0 text-gray-500" />

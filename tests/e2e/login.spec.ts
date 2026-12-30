@@ -2,6 +2,8 @@
 // method, and the teacher pages behind it. Supabase (Auth + RPCs) is mocked in the browser: no live DB, no real OTP.
 import { test, expect, type Page, type Route } from "@playwright/test";
 
+if (process.env.PW_CHROMIUM_PATH) test.use({ launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH } });
+
 const MOCK = "http://mock.supabase.local";
 const UID = "5b8f0c1e-2a3d-4e5f-8a9b-0c1d2e3f4a5b";
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*", "access-control-expose-headers": "content-range" };
@@ -10,6 +12,7 @@ const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 type Opts = { staff?: string; role?: string | null; email?: string | null; phone?: string; signedIn?: boolean; accessDown?: boolean; wrongPassword?: boolean };
 
 class Auth {
+  clockOffsetMs = 0;
   calls: { path: string; body: Record<string, unknown> }[] = [];
   role: string | null;
   constructor(public o: Opts = {}) { this.role = o.role === undefined ? "teacher" : o.role; }
@@ -21,7 +24,7 @@ class Auth {
       user_metadata: { full_name: "Asha", ...(this.role ? { role: this.role } : {}) }, app_metadata: {}, created_at: "2026-10-01T00:00:00Z" };
   }
   session() {
-    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const exp = Math.floor((Date.now() + this.clockOffsetMs) / 1000) + 3600;
     return { access_token: `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: UID, role: "authenticated", exp })}.sig`,
       refresh_token: "r1", token_type: "bearer", expires_in: 3600, expires_at: exp, user: this.user() };
   }
@@ -129,6 +132,32 @@ test("teacher password: on the list → dashboard; not on it → signed out with
   expect(a.count("rpc/get_my_access")).toBe(1);
 });
 
+test("a long idle session refreshes, survives a reload and ends on manual logout", async ({ page }) => {
+  const a = new Auth({ staff: "teacher" });
+  await page.clock.install();
+  await a.install(page);
+  await password(page, "teacher");
+  const account = page.getByRole("button", { name: /account menu/i });
+  await expect(account).toBeVisible();
+  const expiry = () => page.evaluate(() => JSON.parse(localStorage.getItem("a4ai.auth.token") ?? "null")?.expires_at);
+  const originalExpiry = await expiry();
+
+  // Move the browser and mock token issuer together, beyond the old two-hour timeout.
+  a.clockOffsetMs = 401 * 24 * 60 * 60 * 1000;
+  await page.clock.fastForward(a.clockOffsetMs);
+  await expect.poll(expiry).toBeGreaterThan(originalExpiry);
+  expect(a.body("auth/token")?.refresh_token).toBe("r1");
+  expect(a.count("auth/logout")).toBe(0);
+  await page.reload();
+  await expect(account).toBeVisible();
+
+  await account.click();
+  await page.getByRole("menuitem", { name: "Log out" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  expect(a.count("auth/logout")).toBe(1);
+  expect(await page.evaluate(() => localStorage.getItem("a4ai.auth.token"))).toBeNull();
+});
+
 for (const [staff, text] of [["none", "asha@school.in is not on the a4ai teacher list"], ["verify", "Confirm that this email is yours first"], ["other_login", "another sign-in method"]] as const) {
   test(`teacher password, server says "${staff}" → signed out, back on the teacher form`, async ({ page }) => {
     const a = new Auth({ staff });
@@ -178,19 +207,18 @@ test("Google as student: a new account becomes a student", async ({ page }) => {
   expect(a.count("auth/logout")).toBe(0);
 });
 
-test("first-time teacher: sign-in link by email, only for listed emails", async ({ page }) => {
-  const a = new Auth();
+test("first-time teacher: after a failed password, a sign-in link by email, only for listed emails", async ({ page }) => {
+  const a = new Auth({ wrongPassword: true });
   await a.install(page);
   await page.goto("/login?as=teacher");
-  await tab(page, "Email").click();
   const link = page.getByRole("button", { name: "Email me a sign-in link" });
-  await link.click();
-  await expect(page.locator("#login-error")).toHaveText("Enter your email above first.");
-  await page.getByLabel("Email", { exact: true }).fill("someone@rival.in");
+  await expect(link).toHaveCount(0);
+  await password(page, "teacher", "someone@rival.in");
+  await expect(page.locator("#login-error")).toHaveText("Wrong email or password. Try again.");
   await link.click();
   await expect(page.locator("#login-error")).toContainText("not on the a4ai teacher list");
   expect(a.count("auth/otp")).toBe(0);
-  await page.getByLabel("Email", { exact: true }).fill("Asha@school.in");
+  await password(page, "teacher", "Asha@school.in");
   await link.click();
   await expect(page.getByText("We sent a sign-in link to")).toBeVisible();
   expect(a.body("auth/otp")).toMatchObject({ email: "asha@school.in", create_user: true });

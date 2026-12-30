@@ -3,6 +3,7 @@
 // Files: private bucket "answer-sheets" under <teacher uid>/<session>/… . AI work: the server queue
 // (check_jobs, migration 46) builds the marking scheme and checks copies, even with this page closed.
 
+import { isMarkedCopy, markedCopyRefusal } from "./markedCopyGuard";
 import { supabase } from "@/lib/supabaseClient";
 import { compressImage, MAX_SIDE, QUALITY } from "@/lib/imageCompress";
 import { compressPhoto } from "@/lib/uploadLink/compressWorker";
@@ -43,6 +44,7 @@ export interface KeyCheck {
   edited?: { from: string | null; to: string };
 }
 interface KeyLeafFields {
+  accepted_options?: string[]; ambiguity?: string;
   answer_type?: string; correct_option?: string; model_answer?: string;
   provenance?: KeyProvenance; key_check?: KeyCheck;
   split_basis?: "teacher_key" | "cbse_convention" | "estimate";
@@ -306,10 +308,10 @@ export async function keyVersions(sessionId: string): Promise<KeyVersion[]> {
   return error ? [] : (data as KeyVersion[]);
 }
 
-export interface KeyEdit { id: string; final_value?: string; final_index?: number; option?: string; points?: { id: string; marks: number }[] }
+export interface KeyEdit { accepted_options?: string[]; id: string; final_value?: string; final_index?: number; option?: string; points?: { id: string; marks: number }[] }
 /** Confirm the generated key, start with it as it is (still pinned for the whole class), or correct it. */
-export const saveAnswerKey = (sessionId: string, action: "confirm" | "skip" | "edit", baseVersion: number, edits: KeyEdit[] = []) =>
-  post(`/sessions/${sessionId}/key`, { action, base_version: baseVersion, edits }) as
+export const saveAnswerKey = (sessionId: string, action: "confirm" | "skip" | "edit" | "restore", baseVersion: number, edits: KeyEdit[] = [], restoreVersion?: number) =>
+  post(`/sessions/${sessionId}/key`, { action, base_version: baseVersion, edits, restore_version: restoreVersion }) as
     Promise<{ full_rubric: Rubric; key_pin: KeyPin; changed_questions: string[] }>;
 
 /** "Upload answer key photo instead": the teacher's key goes in the check's folder and the scheme is built again
@@ -461,6 +463,7 @@ const pdfShrinkGate = createGate(1);
 /** A file ready for the bucket (15 MB limit): photos compressed, a PDF over 15 MB made smaller in the browser
  *  (src/lib/pdfCompress.ts). Throws with a message for the teacher when it can't fit. */
 export async function prepareUpload(file: File, opts: PrepareOptions = {}): Promise<PreparedUpload> {
+  if (await isMarkedCopy(file)) throw new Error(markedCopyRefusal(file.name));
   let { blob, ext, type } = await compressForUpload(file);
   const pdf = type === "application/pdf" || ext === "pdf";
   if (pdf && blob.size > UPLOAD_LIMIT_BYTES) {

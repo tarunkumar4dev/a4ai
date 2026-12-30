@@ -52,7 +52,8 @@ class Db {
   students: { id: string; name: string; parent_phone: string | null; is_active?: boolean }[] = [];
   contactBatches: string[][] = [];
   linkLifetimes: number[] = [];
-  failSign = false;
+  freshLinks: string[] = [];
+  failLink = false;
   failContacts = false;
   /** live DB without migration 46: the RPCs do not exist yet */
   noMigration46 = false;
@@ -112,7 +113,6 @@ class Db {
     }
     if (req.method() === "POST" && p.startsWith("/object/sign/answer-sheets/")) {
       this.linkLifetimes.push(body.expiresIn);
-      if (this.failSign) return this.json(route, { message: "Storage unavailable" }, 503);
       return this.json(route, { signedURL: `/object/file/${p.slice("/object/sign/answer-sheets/".length)}?token=t` });
     }
     if (req.method() === "GET" && p.startsWith("/object/page/")) {
@@ -149,6 +149,14 @@ class Db {
     if (url.pathname.startsWith("/auth/v1/user")) return this.json(route, user);
     if (url.pathname.startsWith("/auth/")) return this.json(route, {});
     if (url.pathname.startsWith("/storage/")) return this.storageCall(route, url);
+    if (url.pathname === "/functions/v1/parent-pdf") {
+      const { token } = JSON.parse(req.postData()!);
+      this.freshLinks.push(token);
+      const item = this.uploads.find(f => token.endsWith(f.path.split("/")[5]));
+      return item
+        ? this.json(route, { url: `${url.origin}/storage/v1/object/sign/answer-sheets/${item.path.split("/answer-sheets/")[1]}?token=fresh&download=checked-answer-sheet.pdf` })
+        : this.json(route, { error: "not_found" }, 404);
+    }
 
     const path = url.pathname.replace("/rest/v1/", "");
     let body: any = null;
@@ -158,10 +166,12 @@ class Db {
     const one = (req.headers()["accept"] || "").includes("vnd.pgrst.object");
     const q = url.searchParams;
 
+    if (path === "rpc/create_parent_pdf_link" && this.failLink) return this.json(route, { message: "Database unavailable" }, 503);
     if (path === "rpc/create_parent_pdf_link") return this.json(route, body.p_sheet.padStart(22, "a"));
     if (path === "rpc/resolve_parent_pdf_link") {
       const item = this.uploads.find(f => body.p_token.endsWith(f.path.split("/")[5]));
-      return this.json(route, item ? { path: item.path.split("/answer-sheets/")[1], signature: "t" } : null);
+      // links carry no signature (migration 75); "o…" tokens stand for one made before it
+      return this.json(route, item ? { path: item.path.split("/answer-sheets/")[1], signature: body.p_token.startsWith("o") ? "t" : null } : null);
     }
     if (path === "rpc/get_my_access") return this.json(route, [access]);
     if (this.noMigration46 && (path === "rpc/enqueue_check_sheets" || path === "rpc/request_check_rubric")) {
@@ -961,7 +971,8 @@ test("parents: individual WhatsApp chats use only that student's marked PDF and 
   expect(message).toContain("http://localhost:4173/p/" + "sh-1".padStart(22, "a"));
   expect(message).not.toMatch(/token=|supabase|rendered/);
   expect(message).not.toMatch(/\.jpg|\/paper\/|\/key\//);
-  expect(db.linkLifetimes).toEqual([604800]);
+  expect(db.linkLifetimes).toEqual([]);          // no signed URL is made or stored for the link
+  expect(db.rpc("create_parent_pdf_link")[0].body).not.toHaveProperty("p_signature");
   expect(db.uploads).toHaveLength(1);
   expect(db.uploads[0].body).toContain("%PDF-");
   await expect(asha).toHaveText("Reopen");
@@ -995,10 +1006,10 @@ test("parents: phone layout, storage retry, blocked popup and changed recipients
   const btn = dialog.getByRole("button", { name: "WhatsApp Asha Verma's parent" });
   await expect(btn).toBeEnabled();
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  db.failSign = true;
+  db.failLink = true;
   await btn.click();
-  await expect(dialog.getByRole("alert")).toContainText("create a PDF link");
-  db.failSign = false;
+  await expect(dialog.getByRole("alert")).toContainText("create a short PDF link");
+  db.failLink = false;
   db.students[0].parent_phone = "9123456789";
   await btn.click();
   await expect(dialog.getByRole("alert")).toContainText("Parent number changed");
@@ -1069,7 +1080,7 @@ test("parents: rapid clicks share once, a change in grace creates a fresh marked
   await expect.poll(() => chats.length).toBe(1);
   await expect(dialog).toContainText("1 chats opened");
   expect(chats[0].searchParams.get("text")).toContain("3/5");
-  expect(db.linkLifetimes).toHaveLength(1);
+  expect(db.rpc("create_parent_pdf_link")).toHaveLength(1);
   await dialog.getByLabel("Close", { exact: true }).click();
   await rowMenu(page, "Asha").click();
   await page.getByRole("menuitem", { name: "Give grace marks" }).click();
@@ -1163,6 +1174,14 @@ test("parents: branded short link downloads one PDF on request and handles expir
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download checked PDF" }).click();
   expect((await download).suggestedFilename()).toBe("checked-answer-sheet.pdf");
+  expect(db.freshLinks).toEqual([url.split("/p/")[1]]);
+  // a link made before 75 still opens with its stored signed URL, without the function
+  const older = url.split("/p/")[1].replace(/^./, "o");
+  await page.goto("/p/" + older);
+  const again = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download checked PDF" }).click();
+  await again;
+  expect(db.freshLinks).toHaveLength(1);
   await page.goto("/p/" + "x".repeat(22));
   await page.getByRole("button").click();
   await expect(page.getByRole("status")).toContainText("invalid or expired");

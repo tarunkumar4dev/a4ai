@@ -39,12 +39,15 @@ import { announceDownload, TeacherDownloads, type Delivery, type DownloadTarget 
 import CheckSessionAnalytics, { percentOf } from "./CheckSessionAnalytics";
 import CheckLeaderboard from "./CheckLeaderboard";
 import StudentPicker from "./StudentPicker";
+import EmptyClassNotice from "./EmptyClassNotice";
+import { classToRecord, emptyClassView, useRosterCounts } from "./classRoster";
 import ParentCopiesDialog from "./ParentCopiesDialog";
 import type { ParentStatus } from "./useParentProgress";
 import CopyChecksPanel from "./CopyChecksPanel";
 import KeyReviewDialog from "./KeyReviewDialog";
 import { affectedOverrides, keyPin, needsKeyConfirm, shouldGate, showKeyButton, staleCopies } from "./keyReview";
 import { isTest } from "./parentCopy";
+import { notQueuedNotice } from "./queueNotice";
 import { RESEND_TOAST, resendNote } from "./parentResend";
 import CheckSteps, { currentStep } from "./CheckSteps";
 import { useConfirm } from "./useConfirm";
@@ -139,6 +142,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   const usePicker = !scope.loading && inInstitute && scope.batches.length > 0;
   /** Institute teacher without any assigned class: no way to add students until an admin / HOD assigns one. */
   const noClassAssigned = !scope.loading && inInstitute && scope.batches.length === 0;
+  const rosterCounts = useRosterCounts(scope.batches.map(b => b.id));
+  const [switchTo, setSwitchTo] = useState("");
+  const [switchBusy, setSwitchBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [showParents, setShowParents] = useState(false);
   const parentProgress = useRef(new Map<string, ParentStatus>());
@@ -295,7 +301,9 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
     const now = new Date().toISOString();   // fresh updated_at: a just-queued copy is never "stuck"
     setSheets(prev => prev.map(s => before.has(s.id) ? { ...s, status: "checking", error: null, updated_at: now } : s));
     try {
-      await enqueueChecks(ids);
+      const { queued } = await enqueueChecks(ids);
+      const notice = notQueuedNotice(ids.length, queued);
+      if (notice) toast.warning(notice, { duration: 10000 });   // the refresh below puts the skipped copies back as they are
       void refresh();
     } catch (e) {
       setSheets(prev => prev.map(s => before.has(s.id) && s.status === "checking" ? before.get(s.id)! : s));
@@ -329,7 +337,13 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       });
     }
     const keep: Record<string, string[]> = {};
-    if (keepOverrides) for (const s of withOverrides) keep[s.id] = affectedOverrides(s, stale.get(s.id)!).map(q => String(q.q_no));
+    if (withOverrides.length && !keepOverrides && !(await ask({
+      title: "Replace your marks on the changed questions?",
+      description: "Use the new grades on these questions. Cancel to leave every copy as it is.",
+      confirmLabel: "Use new grades",
+    }))) return;
+    for (const s of withOverrides) keep[s.id] = keepOverrides
+      ? affectedOverrides(s, stale.get(s.id)!).map(q => String(q.q_no)) : [];
     setRecheckBusy(true);
     try {
       const { queued } = await recheckForKey(session.id, ids, keep);
@@ -796,7 +810,24 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
   /** "Done" on a copy goes to the next student who still has no copy; with nobody left, an individual teacher
    *  gets the "add student" form (add → photograph → Done → add the next one), others go back to this screen. */
   const nextCopy = open ? nextWithoutCopy(openIndex) : undefined;
+  // Adding a student BY NAME stays for individual teachers only: an institute teacher's copies must belong to real
+  // student records (results, parent links, class leaderboard). With an empty class the way on is another class
+  // (below) or an admin / HOD adding the students (EmptyClassNotice says which).
   const canAddByName = !scope.loading && !inInstitute;
+  /** the class the check names has no students (known, not guessed) — or none of the teacher's classes has any */
+  const emptyView = emptyClassView(rosterCounts, scope.batches, session.batch_id, sheets.length);
+  const showEmptyClass = usePicker && emptyView.show;
+  const noClassHasStudents = emptyView.noClassHasStudents;
+  const classesWithStudents = emptyView.withStudents;
+  async function switchClass(batchId: string) {
+    setSwitchBusy(true);
+    const { error } = await supabase.from("check_sessions").update({ batch_id: batchId }).eq("id", session!.id);
+    setSwitchBusy(false);
+    if (error) { toast.error(humanError(error, "Could not change the class")); return; }
+    setSession(s => s && { ...s, batch_id: batchId });
+    setPickAll(true);
+    setPicking(true);
+  }
   const rubricReady = session.rubric_status === "ready" && !!session.rubric;
   /** "building" with no scheme job on the server = left over from the old in-browser way: nothing will finish it */
   const rubricStale = session.rubric_status === "building" && !rubricBusy && !!jobs && !jobs.rubric;
@@ -1021,7 +1052,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
       {dialog}
       {editDialog}
       {keyDialog && session && (
-        <KeyReviewDialog session={session} mode={keyDialog.mode} pendingCount={keyDialog.ids.length}
+        <KeyReviewDialog session={session} versions={versions} mode={keyDialog.mode} pendingCount={keyDialog.ids.length}
           onClose={() => setKeyDialog(null)} onDecided={keyDecided} onUploadKey={keyPhoto}
           onStart={() => void enqueue(keyDialog.ids)} />
       )}
@@ -1185,6 +1216,23 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
             {noClassAssigned && (
               <div className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-5 text-amber-900">
                 <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" /> No class is assigned to you yet. Ask your admin to assign one.
+              </div>
+            )}
+            {showEmptyClass && (
+              <div className="space-y-2">
+                <EmptyClassNotice batchName={scope.batches.find(b => b.id === session.batch_id)?.name ?? null}
+                  canManageStudents={scope.canManageStudents} otherClasses={classesWithStudents.length}
+                  noClassHasStudents={noClassHasStudents} />
+                {classesWithStudents.length > 0 && (
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <label htmlFor="switch-class" className="sr-only">Class with students</label>
+                    <select id="switch-class" value={switchTo} onChange={e => setSwitchTo(e.target.value)} className="ck-input min-w-0 flex-1">
+                      {classesWithStudents.map(b => <option key={b.id} value={b.id}>{b.name} · {rosterCounts?.get(b.id)} students</option>)}
+                    </select>
+                    <button onClick={() => void switchClass(switchTo || classesWithStudents[0].id)} disabled={switchBusy}
+                      className="ck-btn ck-btn-primary min-h-[48px] rounded-xl px-4 text-sm">Use this class</button>
+                  </div>
+                )}
               </div>
             )}
             {usePicker && (
@@ -1367,7 +1415,7 @@ export default function CheckSessionView({ sessionId, startWithPicker, onBack }:
           onClose={() => { setPicking(false); setPickAll(false); }}
           onAdded={(rows, batchId) => {
             setSheets(prev => [...prev, ...rows]);
-            setSession(s => s && { ...s, batch_id: s.batch_id || batchId });
+            setSession(s => s && { ...s, batch_id: classToRecord(s.batch_id, sheets.length, batchId) ?? s.batch_id });
             setPicking(false);
             setPickAll(false);
             toast.success(`${rows.length} student${rows.length > 1 ? "s" : ""} added`);

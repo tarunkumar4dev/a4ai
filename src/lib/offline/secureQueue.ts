@@ -260,15 +260,3 @@ export async function wipeAll(): Promise<number> {
     return 0;
   }
 }
-
-export async function countItems(): Promise<number> {
-  if (!isSupported()) return 0;
-  try {
-    return await tx<number>([RECORDS], "readonly", (t, done) => {
-      const r = t.objectStore(RECORDS).count();
-      r.onsuccess = () => done(r.result);
-    });
-  } catch {
-    return 0;
-  }
-}

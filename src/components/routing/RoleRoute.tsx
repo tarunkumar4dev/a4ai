@@ -4,6 +4,7 @@ import { useAccess } from '../../context/AccessProvider';
 import { useAuth } from '@/providers/AuthProvider';
 import { effectiveRole, isStudentOnly, resolveHomeRoute } from '@/lib/homeRoute';
 import { rememberRedirectAfterLogin } from '@/lib/authHelpers';
+import { isPlatformAdmin } from '@/lib/platformAdmin';
 
 type Role = 'admin' | 'hod' | 'proctor' | 'teacher';
 
@@ -18,9 +19,15 @@ export const RoleRoute: React.FC<{
   allow: Role[];
   /** /institute only: someone who signed up as "institute" and has no institute yet may open the page to create one. */
   allowNewInstituteOwner?: boolean;
-}> = ({ children, allow, allowNewInstituteOwner }) => {
+  /**
+   * a4ai's own pages (/admin/costs). REPLACES the `allow` check rather than adding to it: a platform admin gets in
+   * whatever their institute role is — they may have none — and an institute admin WITHOUT the flag no longer gets in
+   * at all, so they never see a page that would only answer 403. Signing in and the student rules are unchanged.
+   */
+  requirePlatformAdmin?: boolean;
+}> = ({ children, allow, allowNewInstituteOwner, requirePlatformAdmin }) => {
   const { access, loading, error, refresh } = useAccess();
-  const { role: signupRole } = useAuth();
+  const { role: signupRole, user } = useAuth();
   const location = useLocation();
   const wasSignedIn = useRef(false); // signing out here must not send the next person back to this page
   if (access) wasSignedIn.current = true;
@@ -49,7 +56,8 @@ export const RoleRoute: React.FC<{
   // On the teacher list without an institute = independent teacher: the personal teacher dashboard.
   // Everyone who isn't on the list is a student (lib/homeRoute.ts) and goes to the student dashboard.
   const role: Role = access.primary_role === 'none' ? 'teacher' : (access.primary_role as Role);
-  if (isStudentOnly(access, signupRole) || !allow.includes(role)) {
+  const roleDenied = requirePlatformAdmin ? !isPlatformAdmin(user) : !allow.includes(role);
+  if (isStudentOnly(access, signupRole) || roleDenied) {
     const target = resolveHomeRoute(access, signupRole);
     // Never redirect to the page we are already on (that renders a blank screen).
     if (target === location.pathname) {

@@ -11,6 +11,8 @@ import { supabase } from "@/lib/supabaseClient";
 import { useMyScope } from "@/hooks/useMyScope";
 import { humanError } from "./checkerFetch";
 import type { CheckSession, CheckSheet } from "./copyCheckerApi";
+import EmptyClassNotice from "./EmptyClassNotice";
+import { classToRecord, EMPTY_CLASS_LABEL, isEmptyClass, useRosterCounts } from "./classRoster";
 
 type Student = { id: string; name: string; roll_no: string | null };
 
@@ -26,6 +28,7 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
   onClose: () => void;
 }) {
   const scope = useMyScope();
+  const rosterCounts = useRosterCounts(scope.batches.map(b => b.id));
   const [selectedId, setBatchId] = useState(session.batch_id || "");
   // A saved class may no longer be assigned. Query the same option the select displays.
   const batchId = scope.batches.find(b => b.id === selectedId)?.id ?? scope.batches[0]?.id ?? "";
@@ -98,9 +101,11 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
     const { data, error } = await supabase.from("check_sheets")
       .insert(chosen.map(s => ({ session_id: session.id, student_id: s.id, student_name: s.name.slice(0, 120), roll_no: s.roll_no })))
       .select("*");
-    if (!error && !session.batch_id) {
-      // remember the class on the check (links results to the class; migration 17 checks it's the teacher's)
-      await supabase.from("check_sessions").update({ batch_id: batchId }).eq("id", session.id);
+    const record = classToRecord(session.batch_id, existing.length, batchId);
+    if (!error && record) {
+      // remember the class on the check (links results to the class; migration 17 checks it's the teacher's).
+      // It follows the students actually added: a check with no copies yet that switched class gets the new one.
+      await supabase.from("check_sessions").update({ batch_id: record }).eq("id", session.id);
     }
     setSaving(false);
     if (error) {
@@ -142,7 +147,7 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
             <label htmlFor="student-picker-batch" className="text-[13px] font-semibold text-gray-800">Class / section</label>
             <select value={batchId} onChange={e => setBatchId(e.target.value)} disabled={scope.loading || saving}
               id="student-picker-batch" className="ck-input mt-1.5">
-              {scope.batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              {scope.batches.map(b => <option key={b.id} value={b.id}>{isEmptyClass(rosterCounts, b.id) ? `${b.name} — ${EMPTY_CLASS_LABEL}` : b.name}</option>)}
             </select>
           </div>
           <div className="flex items-center gap-2">
@@ -170,7 +175,14 @@ export default function StudentPicker({ session, existing, preselectAll, onAdded
             </div>
           )
             : loadError ? <p className="p-6 text-center text-sm text-red-700" role="alert">{loadError}</p>
-            : visible.length === 0 ? <p className="p-6 text-center text-sm text-gray-600">{students.length ? "No match." : "No students in this class yet."}</p>
+            : students.length === 0 ? (
+              <div className="p-4">
+                <EmptyClassNotice batchName={scope.batches.find(b => b.id === batchId)?.name ?? null}
+                  canManageStudents={!!scope.canManageStudents} switchWhere="above"
+                  otherClasses={scope.batches.filter(b => b.id !== batchId && !isEmptyClass(rosterCounts, b.id)).length} />
+              </div>
+            )
+            : visible.length === 0 ? <p className="p-6 text-center text-sm text-gray-600">No match.</p>
             : <div className="divide-y divide-gray-100">{visible.map(s => {
               const isIn = already.has(s.id);
               const on = isIn || picked.has(s.id);

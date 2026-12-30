@@ -5,7 +5,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { Camera, CheckCircle2, Clock, FileText, Loader2, ShieldAlert } from "lucide-react";
-import { contestApi, ContestApiError, ContestData, ContestInfo, notStartedTiming, startErrorMessage } from "@/lib/contestApi";
+import { contestApi, ContestApiError, ContestData, ContestInfo, isSessionReplaced, notStartedTiming, startContest, startErrorMessage } from "@/lib/contestApi";
+import { prefetchBundle } from "@/lib/contestBundle";
+import { enterFullscreen, exitFullscreen, isFullscreen } from "@/lib/contestFullscreen";
 import ContestAttemptPage from "@/components/contest/ContestAttemptPage";
 import type { AttemptProgress } from "@/lib/contestProgress";
 import { CONTEST_FONT_STACK, CONTEST_NAVY, useContestFont } from "@/lib/contestFont";
@@ -53,8 +55,10 @@ export default function ContestPage() {
   const [blocker, setBlocker] = useState<string | null>(null);   // not started / ended / not found
   /** contest not open yet: when it opens (server time on this device's clock) and when to look again */
   const [notStarted, setNotStarted] = useState<{ opensAt: number | null; nextCheckMs: number } | null>(null);
+  /** contest mode / bundle version, also when /info answered "not started" (they may ride on that 403 body) */
+  const [early, setEarly] = useState<{ contestMode: boolean; bundleVersion: string | null }>({ contestMode: false, bundleVersion: null });
   const [, setTick] = useState(0);
-  const [contestData, setContestData] = useState<(ContestData & { receivedAt: number }) | null>(null);
+  const [contestData, setContestData] = useState<(ContestData & { receivedAt: number; fullscreen?: boolean }) | null>(null);
   const [already, setAlready] = useState<{ score?: number | null; total_marks?: number; percentage?: number | null; attemptId?: string | null } | null>(null);
   const [alreadyBoard, setAlreadyBoard] = useState<LeaderboardResponse | null>(null);
   const [starting, setStarting] = useState(false);
@@ -90,11 +94,13 @@ export default function ContestPage() {
     if (!shortCode) return;
     if (!silent) { setInfoLoading(true); setBlocker(null); }
     contestApi.getContestInfo(shortCode)
-      .then((i) => { setInfo(i); setNotStarted(null); setBlocker(null); })
+      .then((i) => { setInfo(i); setNotStarted(null); setBlocker(null); setEarly({ contestMode: !!i.contest_mode, bundleVersion: i.bundle_version || null }); })
       .catch((err) => {
         if (err instanceof ContestApiError && err.code === "CONTEST_NOT_STARTED") {
           setBlocker(startErrorMessage(err));
           setNotStarted(notStartedTiming(err, Date.now()));
+          const pick = (k: string) => err.body?.[k] ?? err.detail?.[k];
+          setEarly((e) => ({ contestMode: pick("contest_mode") === true || e.contestMode, bundleVersion: (typeof pick("bundle_version") === "string" && pick("bundle_version")) || e.bundleVersion }));
         }
         else if (/not found|ended|paused/i.test(err?.message || "")) setBlocker(err.message);
         // anything else (network, old backend): the lobby still works without /info
@@ -105,12 +111,21 @@ export default function ContestPage() {
 
   // Not open yet: look again right when the server says it opens (and every 15 s anyway); the lobby then
   // appears by itself. The countdown ticks once a second.
+  // Contest mode (thousands of students): ONE check at the opening time plus 0-3 s of random wait, no 15 s polling.
   useEffect(() => {
     if (!notStarted) return;
-    const again = setTimeout(() => loadInfo(true), notStarted.nextCheckMs);
+    const wait = early.contestMode && notStarted.opensAt != null
+      ? Math.max(0, notStarted.opensAt - Date.now()) + 300 + Math.random() * 3000
+      : notStarted.nextCheckMs;
+    const again = setTimeout(() => loadInfo(true), wait);
     const tick = setInterval(() => setTick((n) => n + 1), 1000);
     return () => { clearTimeout(again); clearInterval(tick); };
-  }, [notStarted, loadInfo]);
+  }, [notStarted, early.contestMode, loadInfo]);
+
+  // contest mode: download the encrypted question bundle early (random 0-30 s wait inside); it is opened after /start
+  useEffect(() => {
+    if (shortCode && early.bundleVersion) void prefetchBundle(shortCode, early.bundleVersion);
+  }, [shortCode, early.bundleVersion]);
 
   // lobby camera preview; stopped on leave unless it was handed to the attempt
   useEffect(() => {
@@ -145,8 +160,13 @@ export default function ContestPage() {
   const needCamera = !!info?.enable_camera;
   const canStart = !starting && !blocker && nameChecked && nameOk && (!needCamera || cam === "on");
 
+  const startingRef = useRef(false);   // set synchronously: a second tap in the same frame cannot pass
   const start = async () => {
-    if (!shortCode || !canStart) return;
+    if (!shortCode || !canStart || startingRef.current) return;
+    startingRef.current = true;
+    // contest mode: full screen has to be asked for here, inside the tap (before any await). A device that refuses it
+    // (iPhone Safari, a blocked permission) just goes on without; it is never stopped.
+    const fsTry = info?.contest_mode || early.contestMode ? enterFullscreen() : null;
     setStarting(true);
     setStartError(null);
     try {
@@ -158,13 +178,17 @@ export default function ContestPage() {
           supabase.from("profiles").update({ full_name: studentName }).eq("id", user.id).then(() => {}, () => {});
         }
       }
-      const data = await contestApi.startAttempt(shortCode, studentName, user?.email || undefined);
+      const data = await startContest(shortCode, studentName, user?.email || undefined, early.bundleVersion);
       writeMarker(shortCode, data.attempt_id);
       rememberContestId(shortCode, data.contest_id);
       handedOver.current = !!stream;
-      setContestData({ ...data, receivedAt: Date.now() });
+      // it was asked for at the tap: by now the answer is in (never wait more than 1.5 s for it)
+      const inFs = fsTry ? await Promise.race([fsTry, new Promise<boolean>((r) => setTimeout(() => r(isFullscreen()), 1500))]) : false;
+      if (inFs && !data.contest_mode) void exitFullscreen();
+      setContestData({ ...data, receivedAt: Date.now(), fullscreen: inFs && !!data.contest_mode });
     } catch (err: any) {
-      if (err instanceof ContestApiError && (err.code === "ALREADY_SUBMITTED" || err.status === 409)) {
+      if (fsTry) void fsTry.then((ok) => { if (ok) void exitFullscreen(); });   // the attempt did not start: back to the normal page
+      if (err instanceof ContestApiError && (err.code === "ALREADY_SUBMITTED" || err.status === 409) && !isSessionReplaced(err)) {
         const r = err.body?.result || err.detail?.result || err.body;
         setAlready({ score: r?.score, total_marks: r?.total_marks, percentage: r?.percentage, attemptId: err.body?.attempt_id || readMarker(shortCode) });
         if (err.body?.attempt_id) writeMarker(shortCode, err.body.attempt_id);
@@ -175,6 +199,7 @@ export default function ContestPage() {
         setStartError(startErrorMessage(err, "Could not start the contest. Check your internet and try again."));
       }
     } finally {
+      startingRef.current = false;
       setStarting(false);
     }
   };
@@ -192,6 +217,7 @@ export default function ContestPage() {
           totalQuestions: contestData.questions.length,
           durationMinutes: contestData.duration_minutes,
           teacherName: "",
+          logoBase64: info?.logo_url || info?.logo_base64 || undefined,
           showInstantAnswers: contestData.answer_mode === "instant",
           showAnswersAfterTest: contestData.answer_mode === "after_test",
           showNoAnswers: contestData.answer_mode === "none",
@@ -202,6 +228,13 @@ export default function ContestPage() {
           enableCamera: contestData.enable_camera,
           enableTabDetection: contestData.enable_tab_detection,
           maxWarnings: contestData.max_warnings,
+          contestMode: !!contestData.contest_mode,
+          fullscreen: !!contestData.fullscreen,
+          faceCheck: !!contestData.face_check,
+          sessionToken: contestData.session_token ?? null,
+          saveEveryS: contestData.save_every_s ?? null,
+          questionOrder: contestData.question_order ?? null,
+          optionOrder: contestData.option_order ?? null,
           questions: contestData.questions.map((q) => ({
             ...q,
             questionNumber: q.question_number,
@@ -297,6 +330,18 @@ export default function ContestPage() {
         <p className="font-bold flex items-center gap-1.5"><ShieldAlert size={16} /> Rules</p>
         {(info?.enable_tab_detection ?? true) && <p>• Stay on this page. Leaving it (other app / tab) counts as a tab switch — after {maxWarnings} tab switches the test is submitted automatically.</p>}
         {needCamera && <p>• Keep your camera on for the whole test.</p>}
+        {info?.contest_mode && (
+          <>
+            <p>• This is a proctored contest. You must be logged in.</p>
+            {(info.shuffle_questions || info.shuffle_options) && (
+              <p>• Your {info.shuffle_questions && info.shuffle_options ? "questions and options are" : info.shuffle_questions ? "questions are" : "options are"} in a different order from your classmates'.</p>
+            )}
+            <p>• Copy, paste, right-click and printing are blocked. Each try is noted for your teacher.</p>
+            {info.face_check && <p>• Your camera also checks that your face stays in view. If you look away or another person appears, your teacher is alerted. This is not counted as a tab switch.</p>}
+            <p>• The test opens in full screen. Leaving full screen counts as a tab switch: tap “Return to full screen” to carry on.</p>
+            {info.single_device && <p>• Use one device only. If you open this test on another device, this one stops.</p>}
+          </>
+        )}
         <p>• Don't refresh or close this page. If it happens, open the link again and tap Continue — your answers are kept.</p>
         <p>• The timer keeps running even if you leave.</p>
       </div>

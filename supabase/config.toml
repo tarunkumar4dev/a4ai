@@ -10,3 +10,11 @@ verify_jwt = false
 [functions.send-fee-whatsapp]
 # Called by pg_net / pg_cron with X-Job-Secret (no JWT) and by the app with a user JWT; the function checks both itself.
 verify_jwt = false
+
+[functions.book-demo]
+# Public "Book a demo" form (/contact): visitors have no login. The function validates and limits requests itself.
+verify_jwt = false
+
+[functions.parent-pdf]
+# Parents have no account: the /p/ link token is the credential; the function only signs links that exist.
+verify_jwt = false

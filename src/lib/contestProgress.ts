@@ -6,7 +6,7 @@
 //   • submit:      retried with backoff; never reported as done unless the server said so
 // Pure parts are unit-tested in contestProgress.test.ts.
 
-export type WarningType = "tab_hidden" | "window_blur" | "camera_lost" | "fullscreen_exit";
+export type WarningType = "tab_hidden" | "window_blur" | "camera_lost" | "fullscreen_exit" | "device_switch";
 export interface WarningEntry { type: WarningType; at: string; detail?: string }
 
 export interface ProgressAnswer {
@@ -43,6 +43,18 @@ export function loadLocal(attemptId: string): LocalAttempt | null {
 
 export function saveLocal(attemptId: string, v: LocalAttempt): void {
   try { localStorage.setItem(key(attemptId), JSON.stringify(v)); } catch { /* full / private mode */ }
+}
+
+// The contest-mode session token lives in sessionStorage (this tab only; a refresh keeps it, another device never has it).
+const tokenKey = (contest: string) => `a4_contest_session_${contest}`;
+export function loadSessionToken(contest: string): string | null {
+  try { return sessionStorage.getItem(tokenKey(contest)) || null; } catch { return null; }
+}
+export function saveSessionToken(contest: string, token: string): void {
+  try { sessionStorage.setItem(tokenKey(contest), token); } catch { /* private mode / full */ }
+}
+export function clearSessionToken(contest: string): void {
+  try { sessionStorage.removeItem(tokenKey(contest)); } catch { /* ignore */ }
 }
 
 export function clearLocal(attemptId: string): void {
@@ -123,6 +135,17 @@ export function createAwayTracker(onEpisode: (type: WarningType) => void, now: (
       away = true;
       onEpisode("window_blur");
     },
+    /**
+     * Left full screen (contest mode). Counts like a tab switch: one warning per away episode. Returns false when an
+     * episode is already running (e.g. Chrome leaves full screen when the tab is switched): the caller still reports
+     * the event, but no second warning is added for the same action.
+     */
+    fullscreenExit(): boolean {
+      if (away) return false;
+      away = true;
+      onEpisode("fullscreen_exit");
+      return true;
+    },
     back() { away = false; },
     get away() { return away; },
   };
@@ -131,6 +154,22 @@ export function createAwayTracker(onEpisode: (type: WarningType) => void, now: (
 // ─────────────────────────── server sync ───────────────────────────
 
 export type SyncState = "saved" | "saving" | "offline";
+
+/**
+ * Save timing. Normal contests: 2 s after a change, every 15 s. Contest mode (thousands of students): changes wait
+ * 10 s, and the periodic save runs every save_every_s seconds from the server (kept between 5 and 120 s).
+ */
+export function syncTiming(contestMode: boolean, saveEveryS?: number | null): { debounceMs: number; intervalMs: number } {
+  const every = Number(saveEveryS);
+  const intervalMs = contestMode && isFinite(every) && every > 0 ? Math.min(120, Math.max(5, every)) * 1000 : 15000;
+  return { debounceMs: contestMode ? 10000 : 2000, intervalMs };
+}
+
+/** Contest mode: auto-submit at the deadline waits 0-20 s (random) so thousands of submits don't land in the same second. */
+export const DEADLINE_JITTER_MAX_MS = 20000;
+export function deadlineSubmitDelayMs(contestMode: boolean, rand: () => number = Math.random): number {
+  return contestMode ? Math.floor(Math.min(0.999999, Math.max(0, rand())) * (DEADLINE_JITTER_MAX_MS + 1)) : 0;
+}
 
 /**
  * Sends the latest progress: 2 s after a change, every 15 s, and flush(keepalive) when the page hides.

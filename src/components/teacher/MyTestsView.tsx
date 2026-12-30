@@ -24,6 +24,7 @@ import {
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabaseClient";
 import { ApiError } from "@/lib/api";
+import { insertWithBankLink, savedBankLinkField } from "@/lib/ncert/bankLink";
 import { downloadTestDocument, fetchQuestionsForTest, type TestQuestionData } from "@/utils/testPdfExporter";
 import { type TestLinkInfo, testLinks } from "@/lib/uploadLink/testLink";
 import { saveDraft } from "@/lib/testGenDraft";
@@ -323,8 +324,10 @@ export default function MyTestsView({
           format: q.format || "mcq",
           position: q.position || idx + 1,
           image_url: q.image_url || undefined,
+          // keeps the question-bank link (migration 74) so the copy still counts for real-result difficulty
+          ...savedBankLinkField(q),
         }));
-        await supabase.from("questions").insert(qRows);
+        await insertWithBankLink((rows) => supabase.from("questions").insert(rows), qRows);
       }
       const createdAt = new Date().toISOString();
       const clonedRecord: MyTestRecord = {

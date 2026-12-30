@@ -48,7 +48,7 @@ describe("text helpers", () => {
   });
 
   it("chip text and tick like a teacher writes them", () => {
-    expect(qs.map(chipText)).toEqual(["2/2", "1/3", "2/4", "3/5", "1/3", "3.5/6", "N.A."]);
+    expect(qs.map(q => chipText(q))).toEqual(["2/2", "1/3", "2/4", "3/5", "1/3", "3.5/6", "N.A."]);
     expect(qs.map(tickOf)).toEqual(["full", "partial", "partial", "partial", "partial", "partial", "none"]);
   });
 });
@@ -168,6 +168,16 @@ describe("marks on the page (2-page fixture copy)", () => {
       expect(p.chip.y).toBeLessThan(q.prefY);
       expect(q.prefY - p.chip.y).toBeLessThanOrEqual(90);
     }
+  });
+
+  it("hides a held grade and releases only its score after approval", () => {
+    const pending = { ...qs[0], review_required: true };
+    expect(chipText(pending)).toBe("Pending");
+    expect(summaryRows([pending])[0].marks).toBe("—");
+    expect(marksText(pending)).toContain("Pending");
+    const released = { ...pending, review_released: true };
+    expect(chipText(released)).toBe("2/2");
+    expect(summaryRows([released])[0].marks).toBe("2");
   });
 
   it("a big tick / cross across each long answer; none for a blank answer", () => {

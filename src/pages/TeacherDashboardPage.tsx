@@ -18,6 +18,7 @@ import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
 import { isAssignmentDocument } from "@/lib/documentContract";
 import { effectiveHomeRoute, PROCTOR_UI_ENABLED, feesEnabledFor } from "@/config/features";
 import { getTeacherSidebarNavItems } from "@/lib/teacherNav";
+import { isPlatformAdmin } from "@/lib/platformAdmin";
 import { useSetVoiceAgentObstructed } from "@/lib/voice/surface";
 import { applyAccentToDocument, readAccent, saveAccent, type AccentKey } from "@/lib/teacherAccent";
 import { AccentPicker } from "@/components/teacher/AccentPicker";
@@ -497,7 +498,7 @@ function AssignmentsWithWorksheet({ initialSubTab = 'assignments' }: { initialSu
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          <span>📝 Worksheet Generator</span>
+          <span>🎨 Junior Zone</span>
         </button>
       </div>
       <Suspense fallback={<TabFallback />}>
@@ -680,6 +681,7 @@ export default function TeacherDashboardPage() {
     section: LayoutGrid,
     "ai-tools": Shapes,
     agent: MessagesSquare,
+    costs: IndianRupee,
   };
 
   const finalNavItems = getTeacherSidebarNavItems({
@@ -687,12 +689,13 @@ export default function TeacherDashboardPage() {
     proctorUiEnabled: PROCTOR_UI_ENABLED,
     hasAgentAccess: Boolean(access && access.primary_role !== "none"),
     hasFees: !!access && access.primary_role !== "none" && feesEnabledFor(access.institute_id),
+    isPlatformAdmin: isPlatformAdmin(user),
   }).map((item) => ({ ...item, label: t(item.label), Icon: NAV_ICON_BY_ID[item.id] || LayoutGrid }));
   // Teach = accent, Students = blue, Tools = amber (sidebar icon, Home tile and page header share the group colour)
   const NAV_GROUP: Record<string, NavGroup> = {
     dashboard: "teach", tests: "teach", attendance: "teach", assignments: "teach", calendar: "teach",
     students: "students", analytics: "students", fees: "students", section: "students",
-    modules: "tools", "ai-tools": "tools", agent: "tools",
+    modules: "tools", "ai-tools": "tools", agent: "tools", costs: "tools",
   };
   const shellItems: ShellNavItem[] = finalNavItems.map((i) => ({
     id: i.id, label: i.label, icon: i.Icon, badge: (i as { badge?: string }).badge, group: NAV_GROUP[i.id] ?? "teach",
@@ -700,6 +703,8 @@ export default function TeacherDashboardPage() {
 
   // Sidebar: the dashboard item also resets the URL (drops ?tab=…), as before
   const selectTab = (id: string) => {
+    // Cost is a page of its own, not a tab: leave activeTab alone so coming back lands where they were.
+    if (id === "costs") { navigate("/admin/costs"); return; }
     if (id === "dashboard") navigate("/dashboard");
     setActiveTab(id);
   };
@@ -977,17 +982,17 @@ export default function TeacherDashboardPage() {
                     },
                     {
                       Icon: Icons.Grid,
-                      title: "Worksheet Studio",
-                      tagline: "Custom homework & drill sheets",
-                      desc: "Design structured practice worksheets with diagrams, step spaces, and formulas tailored to your classroom syllabus.",
+                      title: "Junior Zone",
+                      tagline: "Class 1–5 worksheets",
+                      desc: "Chapter PDF upload karo aur bachchon ke liye printable worksheet + teacher answer key paao — fill-ups, match, circle, trace & more.",
                       action: () => {
                         setAssignmentsSubTab("worksheet");
                         setActiveTab("assignments");
                       },
-                      badge: "PRACTICE",
+                      badge: "CLASS 1–5",
                       badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20",
-                      btnLabel: "Open Studio",
-                      highlights: ["Curriculum aligned", "Formatted for A4 print", "Difficulty progression"],
+                      btnLabel: "Open Junior Zone",
+                      highlights: ["Class 1–5 age-appropriate", "A4 printable", "Student + answer-key PDF"],
                       highlight: false,
                     },
                     {

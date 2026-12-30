@@ -15,6 +15,8 @@ import {
 } from "./copyCheckerApi";
 import { DELIVERED_TESTS_FILTER } from "@/lib/paperQuality";
 import FilePicker from "./FilePicker";
+import { EMPTY_CLASS_HELP, EMPTY_CLASS_LABEL, isEmptyClass, useRosterCounts } from "./classRoster";
+import { computeUsability, fetchQuestionRows, sortByUsability, NO_QUESTIONS_TEXT, UNKNOWN_QUESTIONS_TEXT, type Usability } from "./testUsability";
 
 /** A usable check name from a question-paper file, or "" for camera / chat names like IMG_2031.jpg. */
 export function titleFromFile(file?: File): string {
@@ -27,7 +29,7 @@ export function titleFromFile(file?: File): string {
 
 const todayLabel = () => new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
-type SavedTest = { id: string; exam_title: string | null; subject: string | null; class_grade: string | null; total_marks: number | null; created_at: string; usable?: boolean };
+type SavedTest = { id: string; exam_title: string | null; subject: string | null; class_grade: string | null; total_marks: number | null; created_at: string; usability?: Usability };
 
 export default function NewCheckSession({ initialTestId, onCreated, onCancel }: {
   initialTestId?: string | null;
@@ -37,6 +39,7 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
 }) {
   const { user } = useAuth();
   const scope = useMyScope();
+  const rosterCounts = useRosterCounts(scope.batches.map(b => b.id));
   const [source, setSource] = useState<"test" | "upload">("test");
   const [tests, setTests] = useState<SavedTest[]>([]);
   const [testsLoading, setTestsLoading] = useState(true);
@@ -64,22 +67,25 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
       .select("id, exam_title, subject, class_grade, total_marks, created_at")
       .eq("teacher_id", user.id).or(DELIVERED_TESTS_FILTER)
       .order("created_at", { ascending: false }).limit(40)
-      .then(async ({ data }) => {
-        const list: SavedTest[] = data || [];
+      .then(async ({ data, error }) => {
+        let list: SavedTest[] = error ? [] : data || [];
         // Some tests (mostly old drafts) have no saved questions → no answers to build a scheme from.
+        // A failed or empty lookup is "unknown", never "usable" (see testUsability.ts).
         if (list.length) {
-          const { data: qs } = await supabase.from("questions").select("test_id").in("test_id", list.map(t => t.id));
-          const withQs = new Set((qs || []).map(q => q.test_id));
-          // If RLS hid every row we can't tell — leave all usable and let the backend decide
-          list.forEach(t => { t.usable = withQs.size === 0 ? true : withQs.has(t.id); });
+          const ids = list.map(t => t.id);
+          const { rows, failed } = await fetchQuestionRows((from, to) =>
+            supabase.from("questions").select("test_id").in("test_id", ids).order("test_id").range(from, to));
+          const usability = computeUsability(ids, rows, failed);
+          list.forEach(t => { t.usability = usability.get(t.id); });
+          list = sortByUsability(list);
         }
         setTests(list);
         setTestsLoading(false);
-        if (initialTestId && list.find(t => t.id === initialTestId)?.usable === false) {
+        if (initialTestId && list.find(t => t.id === initialTestId)?.usability === "no") {
           setTestId("");
           setSource("upload");
           toast.info("This test's questions weren't saved — take a photo of the paper instead.");
-        } else if (!list.some(t => t.usable) && !initialTestId) setSource("upload");
+        } else if (!list.some(t => t.usability !== "no") && !initialTestId) setSource("upload");
       });
   }, [user, initialTestId]);
 
@@ -99,6 +105,20 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
   async function create() {
     if (!user || !canCreate) return;
     try {
+      // A test that turned out to have no questions never gets a session (it could only fail on the next screen).
+      // The lookup itself failing is not a reason to block: the picker already said it could not check.
+      if (source === "test") {
+        setBusy("Checking the test…");
+        const { count, error: cErr } = await supabase.from("questions").select("test_id", { count: "exact", head: true }).eq("test_id", testId);
+        if (!cErr && count === 0) {
+          setTests(prev => sortByUsability(prev.map(t => t.id === testId ? { ...t, usability: "no" as Usability } : t)));
+          setTestId("");
+          setPickingTest(true);
+          setBusy(null);
+          toast.error(`${NO_QUESTIONS_TEXT}.`);
+          return;
+        }
+      }
       // Files first (photos compressed, a PDF over 15 MB compressed in the browser): a file that can't be
       // uploaded stops here, before a half-made check exists.
       const qpReady: PreparedUpload[] = [];
@@ -149,8 +169,21 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
       setBusy("Starting the marking scheme…");
       try {
         await requestRubric(s.id);
-      } catch {
-        // the session view shows the scheme as not ready, with a Prepare button — no toast here
+      } catch (e) {
+        // The request never reached the server, so nothing will ever finish the scheme by itself. Say so, with a
+        // retry that outlives this screen (the session view also has a Prepare button).
+        const sessionId = s.id;
+        toast.error(`The marking scheme could not be started. ${humanError(e)}`, {
+          duration: 30000,
+          action: {
+            label: "Try again",
+            onClick: () => {
+              requestRubric(sessionId)
+                .then(() => toast.success("Preparing the marking scheme…"))
+                .catch(err => toast.error(`Still could not start the marking scheme. ${humanError(err)}`));
+            },
+          },
+        });
       }
       // Students are added in the session view: the picker opens for this class with everyone ticked,
       // so the teacher can untick absentees instead of every student being added silently.
@@ -233,23 +266,24 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
               : tests.length === 0 ? <p className="p-5 text-sm leading-6 text-gray-600">No saved tests yet. Generate one, or use "Photo of paper".</p>
               : tests.map(t => (
                 <button key={t.id} onClick={() => {
-                  if (t.usable === false) return;
+                  if (t.usability === "no") return;
                   setTestId(t.id);
                   setPickingTest(false);
                   requestAnimationFrame(() => changeBtn.current?.focus({ preventScroll: true }));
-                }} disabled={t.usable === false}
+                }} disabled={t.usability === "no"}
                   aria-pressed={testId === t.id}
-                  className={`ck-option flex min-h-[64px] w-full items-center gap-3 px-4 py-3.5 text-left ${t.usable === false ? "cursor-not-allowed" : ""}`}>
-                  <span aria-hidden="true" className={`ck-radio ${t.usable === false ? "opacity-40" : ""}`}>{testId === t.id && <Check size={13} strokeWidth={3.5} />}</span>
-                  <span className={`min-w-0 flex-1 ${t.usable === false ? "opacity-60" : ""}`}>
+                  className={`ck-option flex min-h-[64px] w-full items-center gap-3 px-4 py-3.5 text-left ${t.usability === "no" ? "cursor-not-allowed" : ""}`}>
+                  <span aria-hidden="true" className={`ck-radio ${t.usability === "no" ? "opacity-40" : ""}`}>{testId === t.id && <Check size={13} strokeWidth={3.5} />}</span>
+                  <span className={`min-w-0 flex-1 ${t.usability === "no" ? "opacity-60" : ""}`}>
                     <span className="line-clamp-2 break-words text-sm font-bold leading-5 text-gray-900" title={t.exam_title || undefined}>{t.exam_title || `${t.subject || "Test"} test`}</span>
                     <span className="mt-0.5 block text-xs text-gray-600">
                       {[t.subject, t.class_grade && `Class ${t.class_grade}`, t.total_marks && `${t.total_marks} marks`].filter(Boolean).join(" · ")}
                       {" · "}{new Date(t.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
                     </span>
-                    {t.usable === false && <span className="mt-1 block text-[11px] font-bold leading-4 text-amber-800 sm:hidden">Questions not saved — use "Photo of paper"</span>}
+                    {t.usability === "no" && <span data-testid="test-reason" className="mt-1 block text-[11px] font-bold leading-4 text-amber-800 sm:hidden">{NO_QUESTIONS_TEXT}</span>}
+                    {t.usability === "unknown" && <span data-testid="test-unknown" className="mt-1 block text-[11px] font-semibold leading-4 text-gray-600">{UNKNOWN_QUESTIONS_TEXT}</span>}
                   </span>
-                  {t.usable === false && <span className="hidden max-w-[9.5rem] shrink-0 text-right text-[11px] font-bold leading-4 text-amber-800 sm:block">Questions not saved — use "Photo of paper"</span>}
+                  {t.usability === "no" && <span className="hidden max-w-[9.5rem] shrink-0 text-right text-[11px] font-bold leading-4 text-amber-800 sm:block">{NO_QUESTIONS_TEXT}</span>}
                 </button>
               ))}
           </div>
@@ -299,9 +333,16 @@ export default function NewCheckSession({ initialTestId, onCreated, onCancel }: 
               <select value={batchId} onChange={e => setBatchId(e.target.value)}
                 id="check-batch" aria-describedby="check-batch-help" className="ck-input mt-1.5">
                 <option value="">Choose later</option>
-                {scope.batches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                {scope.batches.map(b => isEmptyClass(rosterCounts, b.id)
+                  ? <option key={b.id} value={b.id} disabled>{b.name} — {EMPTY_CLASS_LABEL}</option>
+                  : <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
               <p id="check-batch-help" className="mt-1.5 text-xs leading-5 text-gray-600">Next you'll see its students, all ticked — untick anyone absent.</p>
+              {scope.batches.some(b => isEmptyClass(rosterCounts, b.id)) && (
+                <p data-testid="empty-class-note" className="mt-1 text-xs font-semibold leading-5 text-amber-800">
+                  {EMPTY_CLASS_HELP} Ask your admin to add students to it, or choose another class.
+                </p>
+              )}
             </div>
           )}
           <div>

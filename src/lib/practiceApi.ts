@@ -524,13 +524,17 @@ export async function statsFromDb(
     }
   };
 
-  let q0 = applyLanguageFilter(
-    supabase.from("ncert_questions").select("chapter, question_type", { count: "exact" })
-      .eq("class_grade", cls).in("subject", spellings(subject)).or(VISIBLE),
-    lang,
-  ).order("id").range(0, 999);
-  if (signal) q0 = q0.abortSignal(signal);
-  const first = await q0;
+  const first = await textbookOnly((onlyNcert) => {
+    let q = applyLanguageFilter(
+      supabase.from("ncert_questions").select("chapter, question_type", { count: "exact" })
+        .eq("class_grade", cls).in("subject", spellings(subject)).or(VISIBLE),
+      lang,
+    );
+    if (onlyNcert) q = q.eq("source", "ncert");
+    let r = q.order("id").range(0, 999);
+    if (signal) r = r.abortSignal(signal);
+    return r;
+  });
   if (first.error) dbFail(first.error);
   addRows(first.data);
 
@@ -542,13 +546,17 @@ export async function statsFromDb(
       const slice = offsets.slice(i, i + 4);
       const batch = await Promise.all(
         slice.map(async (from) => {
-          let q = applyLanguageFilter(
-            supabase.from("ncert_questions").select("chapter, question_type")
-              .eq("class_grade", cls).in("subject", spellings(subject)).or(VISIBLE),
-            lang,
-          ).order("id").range(from, from + 999);
-          if (signal) q = q.abortSignal(signal);
-          const { data, error } = await q;
+          const { data, error } = await textbookOnly((onlyNcert) => {
+            let q = applyLanguageFilter(
+              supabase.from("ncert_questions").select("chapter, question_type")
+                .eq("class_grade", cls).in("subject", spellings(subject)).or(VISIBLE),
+              lang,
+            );
+            if (onlyNcert) q = q.eq("source", "ncert");
+            let r = q.order("id").range(from, from + 999);
+            if (signal) r = r.abortSignal(signal);
+            return r;
+          });
           if (error) dbFail(error);
           return data ?? [];
         }),

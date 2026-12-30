@@ -10,6 +10,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, lazy } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/providers/AuthProvider";
+import { isPlatformAdmin } from "@/lib/platformAdmin";
 import { supabase } from "@/lib/supabaseClient";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
 import { FONT_SIZE_OPTIONS, useFontSize } from "@/context/FontSizeContext";
@@ -935,7 +936,14 @@ export default function InstituteDashboardPage() {
 
   // Fees: per pilot institute (VITE_FEES_INSTITUTES) while it is proven on real data
   const feesOn = feesEnabledFor(institute?.id);
-  const navItems = CLASS_SUBJECT_BATCH_ENABLED ? [
+  // a4ai's own cost page: not a tab here, a route of its own. app_metadata only (lib/platformAdmin.ts), so no
+  // institute admin can turn it on for themselves, and the endpoint checks the same flag again.
+  // The type is spelled out so adding a badge-less item keeps `item.badge` readable on the whole list.
+  type InstituteNavItem = { id: string; icon: () => JSX.Element; label: string; badge?: number };
+  const costNav: InstituteNavItem[] = isPlatformAdmin(user)
+    ? [{ id: "costs", icon: RupeeIcon, label: "Cost" }]
+    : [];
+  const navItems: InstituteNavItem[] = CLASS_SUBJECT_BATCH_ENABLED ? [
     { id: "overview", icon: Icons.Grid, label: "Dashboard" },
     { id: "classes", icon: Icons.Layers, label: "Classes", badge: totalDepartments || undefined },
     { id: "teachers", icon: Icons.Users, label: "Teachers", badge: totalTeachersAll || undefined },
@@ -943,6 +951,7 @@ export default function InstituteDashboardPage() {
     { id: "attendance", icon: Icons.Calendar, label: "Attendance & Marks" },
     ...(isHod || !feesOn ? [] : [{ id: "fees", icon: RupeeIcon, label: "Fees" }]),
     { id: "analytics", icon: Icons.Chart, label: "Analytics" },
+    ...costNav,
   ] : [
     { id: "overview", icon: Icons.Grid, label: "Dashboard" },
     { id: "departments", icon: Icons.Building, label: "Departments", badge: totalDepartments || undefined },
@@ -952,6 +961,7 @@ export default function InstituteDashboardPage() {
     { id: "attendance", icon: Icons.Calendar, label: "Attendance & Marks" },
     ...(isHod || !feesOn ? [] : [{ id: "fees", icon: RupeeIcon, label: "Fees" }]),
     { id: "analytics", icon: Icons.Chart, label: "Analytics" },
+    ...costNav,
   ];
 
   const rootClass = `dashboard-root ${isDarkMode ? "dark-mode" : ""}`;
@@ -1091,7 +1101,11 @@ export default function InstituteDashboardPage() {
             {navItems.map(item => (
               <button
                 key={item.id}
-                onClick={() => { setActiveTab(item.id, { replace: mobileMenuOpen }); setMobileMenuOpen(false); }}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  if (item.id === "costs") { navigate("/admin/costs"); return; }  // a route, not a tab
+                  setActiveTab(item.id, { replace: mobileMenuOpen });
+                }}
                 onPointerEnter={PRELOAD[item.id]}
                 onFocus={PRELOAD[item.id]}
                 className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl text-[14px] transition-colors ${activeTab === item.id ? "active-nav-item" : "text-slate-500 hover:bg-slate-50 font-medium"}`}

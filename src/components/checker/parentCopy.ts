@@ -9,7 +9,6 @@ import { BUCKET, countedTotal, type CheckSession, type CheckSheet } from "./copy
 import { buildMarkedCopyPdf, markedCopyFileName, markedCopyPages } from "./markedCopyExport";
 export { resendNote } from "./parentResend";
 
-export const LINK_DAYS = 7;
 /** Part of the stored parent PDF's name. Bump it whenever what the PDF draws changes, or an old file with the same
  *  marks is handed out again: "parent-v1" files from 14-16 Dec still print grace as "19+2*" (fixed 16 Dec, 86f7a4a). */
 export const PARENT_PDF_VERSION = "parent-v2";
@@ -71,7 +70,7 @@ export function parentMessage(session: CheckSession, sheet: CheckSheet, score: C
     "Dear Parent/Guardian,", "", `*${who}*`, test,
     `Score *${score.total}/${score.max}* (${score.percent}%)`,
     "",
-    link ? `Checked answer sheet with feedback (PDF, valid for ${LINK_DAYS} days)\n${link}\nPlease keep this link private.`
+    link ? `Checked answer sheet with feedback (PDF)\n${link}\nPlease keep this link private.`
       : "The checked answer sheet with feedback is attached.",
   ].join("\n");
 }
@@ -135,11 +134,9 @@ async function pdfLink(session: CheckSession, sheet: CheckSheet, teacherId: stri
     if (error && !(await exists())) throw new Error("Couldn't upload the checked PDF. Check your connection and retry.");
   }
   signal.throwIfAborted();
-  const { data, error } = await store.createSignedUrl(path, LINK_DAYS * 86400, { download: "checked-answer-sheet.pdf" });
-  if (error || !data?.signedUrl) throw new Error("Couldn't create a PDF link. Please retry.");
-  const signature = new URL(data.signedUrl).searchParams.get("token");
+  // No signed URL here: the link does not expire, and /p/ gets a short-lived one on each tap (migration 75).
   const { data: token, error: linkError } = await supabase.rpc("create_parent_pdf_link", {
-    p_sheet: sheet.id, p_name: name, p_signature: signature,
+    p_sheet: sheet.id, p_name: name,
   }).abortSignal(signal);
   if (linkError || !/^[\w-]{22}$/.test(token || "")) throw new Error("Couldn't create a short PDF link. Please retry.");
   return new URL("/p/" + token, window.location.origin).href;

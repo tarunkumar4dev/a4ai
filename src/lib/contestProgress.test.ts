@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  answersFor, clearLocal, clientDeadline, createAwayTracker, createProgressSync, loadLocal, mergeProgress, saveLocal,
-  secondsLeft, submitWithRetry, type AttemptProgress, type WarningType,
+  answersFor, clearLocal, clearSessionToken, loadSessionToken, saveSessionToken, clientDeadline, createAwayTracker, createProgressSync, deadlineSubmitDelayMs, loadLocal, mergeProgress, saveLocal,
+  secondsLeft, submitWithRetry, syncTiming, DEADLINE_JITTER_MAX_MS, type AttemptProgress, type WarningType,
 } from "./contestProgress";
 import { isContestActive, setContestActive } from "./contestGuard";
 
@@ -132,6 +132,88 @@ describe("progress sync", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(send).toHaveBeenCalledWith(expect.anything(), true);
     sync.stop();
+  });
+});
+
+describe("contest mode timing", () => {
+  afterEach(() => vi.useRealTimers());
+  it("normal contests keep 2 s / 15 s; contest mode waits 10 s after a change and saves every save_every_s", () => {
+    expect(syncTiming(false, 30)).toEqual({ debounceMs: 2000, intervalMs: 15000 });
+    expect(syncTiming(true, 30)).toEqual({ debounceMs: 10000, intervalMs: 30000 });
+    expect(syncTiming(true)).toEqual({ debounceMs: 10000, intervalMs: 15000 });
+    expect(syncTiming(true, 1).intervalMs).toBe(5000);       // never faster than 5 s
+    expect(syncTiming(true, 9999).intervalMs).toBe(120000);  // never slower than 2 min
+    expect(syncTiming(true, "x" as any).intervalMs).toBe(15000);
+  });
+  it("a change in contest mode is sent 10 s later, not 2 s", async () => {
+    vi.useFakeTimers();
+    const send = vi.fn(async () => ({ ok: true }));
+    const t = syncTiming(true, 30);
+    const sync = createProgressSync({ send, snapshot: () => prog([]), onState: () => {}, ...t });
+    sync.changed();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(send).toHaveBeenCalledTimes(1);
+    sync.stop();
+  });
+  it("deadline submit: 0-20 s of jitter in contest mode, none otherwise", () => {
+    expect(deadlineSubmitDelayMs(false, () => 0.9)).toBe(0);
+    expect(deadlineSubmitDelayMs(true, () => 0)).toBe(0);
+    expect(deadlineSubmitDelayMs(true, () => 0.5)).toBe(10000);
+    expect(deadlineSubmitDelayMs(true, () => 1)).toBeLessThanOrEqual(DEADLINE_JITTER_MAX_MS);
+    for (let i = 0; i < 50; i++) expect(deadlineSubmitDelayMs(true)).toBeLessThanOrEqual(DEADLINE_JITTER_MAX_MS);
+  });
+  it("device_switch is a warning type and survives a merge", () => {
+    const w: WarningType = "device_switch";
+    const log = [{ type: w, at: "t" }];
+    const merged = mergeProgress({ ...prog([ans("q1", null)], 1), warning_log: log }, null);
+    expect(merged?.warning_log[0].type).toBe("device_switch");
+  });
+});
+
+describe("away tracker: leaving full screen", () => {
+  it("counts one episode, like a tab switch, and ignores the blur-suppression window", () => {
+    const seen: string[] = [];
+    let t = 1000;
+    const tr = createAwayTracker((type) => seen.push(type), () => t);
+    tr.suppress(5000);
+    expect(tr.fullscreenExit()).toBe(true);
+    expect(seen).toEqual(["fullscreen_exit"]);
+    expect(tr.away).toBe(true);
+    expect(tr.fullscreenExit()).toBe(false);   // still the same episode
+    expect(seen).toHaveLength(1);
+  });
+  it("is the same episode as a tab switch in either order (no second warning), and counts again after back()", () => {
+    const seen: string[] = [];
+    const tr = createAwayTracker((type) => seen.push(type));
+    tr.hidden();
+    expect(tr.fullscreenExit()).toBe(false);   // Chrome leaves full screen when the tab is hidden
+    tr.back();
+    expect(tr.fullscreenExit()).toBe(true);
+    tr.hidden();                               // swallowed: the exit episode is running
+    tr.back();
+    tr.blur();
+    expect(seen).toEqual(["tab_hidden", "fullscreen_exit", "window_blur"]);
+  });
+});
+
+describe("session token storage", () => {
+  it("keeps the token per contest, clears it, and never throws when storage is blocked", () => {
+    expect(loadSessionToken("c1")).toBeNull();
+    saveSessionToken("c1", "tok-1");
+    saveSessionToken("c2", "tok-2");
+    expect(loadSessionToken("c1")).toBe("tok-1");
+    expect(loadSessionToken("c2")).toBe("tok-2");
+    saveSessionToken("c1", "tok-3");
+    expect(loadSessionToken("c1")).toBe("tok-3");
+    clearSessionToken("c1");
+    expect(loadSessionToken("c1")).toBeNull();
+    const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    const spy2 = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    expect(loadSessionToken("c2")).toBeNull();
+    expect(() => saveSessionToken("c2", "x")).not.toThrow();
+    spy.mockRestore(); spy2.mockRestore();
   });
 });
 

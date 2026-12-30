@@ -54,6 +54,9 @@ export function savedQuestionToGenerated(q: Row, index: number): GeneratedQuesti
   if (q.common_mistakes ?? q.commonMistakes) out.commonMistakes = q.common_mistakes ?? q.commonMistakes;
   if (q.sub_parts ?? q.subParts) out.subParts = q.sub_parts ?? q.subParts;
   if (q.is_or ?? q.isOr ?? q._is_or) out._is_or = true;
+  // the question-bank link survives edit and re-save (the backend reads bankQuestionId); only a safe positive integer
+  const bankId = q.bank_question_id ?? q.bankQuestionId;
+  if (typeof bankId === "number" && Number.isSafeInteger(bankId) && bankId > 0) (out as any).bankQuestionId = bankId;
   return out;
 }
 

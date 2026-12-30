@@ -4,12 +4,23 @@
 // ──────────────────────────────────────────────────────────
 
 import { getBackendApiBase } from "@/lib/apiBase";
+import { getPrefetchedBundle, openBundle } from "@/lib/contestBundle";
+import { loadSessionToken, saveSessionToken } from "@/lib/contestProgress";
 
 const API_V1 = `${getBackendApiBase()}/v1`;
 
 // ── Types ──
 
-export interface CreateContestPayload {
+/** Contest mode (large class, proctored) fields of the POST /contests body; all default to false. */
+export interface ContestModeFields {
+  contest_mode: boolean;
+  shuffle_questions: boolean;
+  shuffle_options: boolean;
+  single_device: boolean;
+  face_check: boolean;
+}
+
+export interface CreateContestPayload extends Partial<ContestModeFields> {
   title: string;
   subject: string;
   class_grade: string;
@@ -60,6 +71,10 @@ export interface MyContest {
   scheduled_at?: string | null;
   expires_at?: string | null;
   results_published_at?: string | null;
+  /** contest mode (proctored large class): the teacher gets the live proctor view */
+  contest_mode?: boolean;
+  single_device?: boolean;
+  face_check?: boolean;
 }
 
 /** One leaderboard row. Students get only names / scores / time; the contest's teacher also gets the rest. */
@@ -115,6 +130,8 @@ export interface ContestInfo {
   class_grade: string;
   board: string;
   logo_base64?: string;
+  /** contest mode: edge-cached logo URL (GET /contests/{id}/logo?v=hash); replaces logo_base64 */
+  logo_url?: string | null;
   duration_minutes: number;
   total_questions: number;
   total_marks: number;
@@ -125,6 +142,15 @@ export interface ContestInfo {
   status: string;
   teacher_name?: string;
   institute_name?: string;
+  // ── contest mode (all optional: an old backend sends none of them) ──
+  contest_mode?: boolean;
+  face_check?: boolean;
+  single_device?: boolean;
+  /** contest mode: this student's questions / options are shuffled */
+  shuffle_questions?: boolean;
+  shuffle_options?: boolean;
+  /** version of the encrypted question bundle the lobby can download early */
+  bundle_version?: string | null;
 }
 
 export interface ContestQuestion {
@@ -167,6 +193,19 @@ export interface ContestData {
   snapshots_enabled?: boolean;
   /** a NEW attempt the backend opened because the previous one ended on a technical issue */
   retry_of?: string | null;
+  // ── contest mode (all optional) ──
+  contest_mode?: boolean;
+  face_check?: boolean;
+  /** question ids in this student's order */
+  question_order?: string[] | null;
+  /** {question id: [original option labels in this student's order]} */
+  option_order?: Record<string, string[]> | null;
+  /** base64 AES-256 key for the prefetched bundle; when set, `questions` is [] */
+  bundle_key?: string | null;
+  /** identifies this device's session; sent with progress, submit and proctor events */
+  session_token?: string | null;
+  /** how often to save progress (seconds) */
+  save_every_s?: number | null;
 }
 
 export interface ProgressPayload {
@@ -174,6 +213,7 @@ export interface ProgressPayload {
   current_index: number;
   warning_count: number;
   warning_log: { type: string; at: string; detail?: string }[];
+  session_token?: string | null;
 }
 
 /** PUT progress → {ok} or, when the server already closed the attempt (deadline), the submit result */
@@ -192,6 +232,7 @@ export interface SubmitPayload {
   warning_count: number;
   warning_log: { type?: string; reason?: string; at: string; detail?: string }[];
   time_taken_seconds: number;
+  session_token?: string | null;
 }
 
 export interface SubmitResponse {
@@ -260,6 +301,11 @@ export async function errorFromResponse(res: Response, fallback: string): Promis
   return new ContestApiError(detailMessage(body) || `${fallback} (${res.status})`, res.status, code, body, obj);
 }
 
+/** 409 {code: "SESSION_REPLACED"}: the same attempt was opened on another device (contest mode). */
+export function isSessionReplaced(err: unknown): boolean {
+  return err instanceof ContestApiError && err.status === 409 && err.code === "SESSION_REPLACED";
+}
+
 /** "25 Oct 2026, 10:00 am IST". A timestamp without an offset ("2026-10-25T04:30:00") is read as UTC. */
 export function formatIst(iso: string): string {
   const t = iso.trim();
@@ -293,6 +339,9 @@ export function startErrorMessage(err: unknown, fallback = "Could not start the 
     const at = [err.body.scheduled_at, err.detail.scheduled_at, ...keys.slice(1).flatMap((k) => [err.body[k], err.detail[k]])]
       .find((v) => typeof v === "string" && v.trim());
     return at ? `This contest opens on ${formatIst(String(at))}. Please come back then.` : "This contest hasn't started yet. Please come back later.";
+  }
+  if (err instanceof ContestApiError && err.code === "LOGIN_REQUIRED") {
+    return "This contest needs you to be logged in. Log in, then open the contest link again.";
   }
   return (err as any)?.message || fallback;
 }
@@ -362,6 +411,10 @@ export const contestApi = {
     shortCode: string,
     studentName?: string,
     studentEmail?: string,
+    /** contest mode: the version of the bundle already downloaded; the reply then has bundle_key instead of questions */
+    bundleVersion?: string | null,
+    /** contest mode: this tab's token for the attempt; without it the server treats /start as a device takeover */
+    sessionToken?: string | null,
   ): Promise<ContestData> {
     const res = await fetch(`${API_V1}/contests/${shortCode}/start`, {
       method: "POST",
@@ -369,6 +422,8 @@ export const contestApi = {
       body: JSON.stringify({
         student_name: studentName,
         student_email: studentEmail,
+        ...(bundleVersion ? { bundle_version: bundleVersion } : {}),
+        ...(sessionToken ? { session_token: sessionToken } : {}),
       }),
     });
     if (!res.ok) throw await errorFromResponse(res, "Failed to start contest");
@@ -449,5 +504,48 @@ export const contestApi = {
     return res.json().catch(() => ({ ok: true }));
   },
 };
+
+/**
+ * /start for the lobby. With a prefetched bundle the version goes along; if the server answers with bundle_key the
+ * questions are decrypted here. Any problem opening it (no bundle, wrong key, damaged data) → /start again WITHOUT
+ * bundle_version, which returns the questions in full.
+ */
+const startInFlight = new Map<string, Promise<ContestData>>();
+
+/** One /start in flight per contest: a second tap or a re-render gets the same promise. */
+export function startContest(
+  shortCode: string,
+  studentName?: string,
+  studentEmail?: string,
+  bundleVersion?: string | null,
+): Promise<ContestData> {
+  const running = startInFlight.get(shortCode);
+  if (running) return running;
+  const p = startContestOnce(shortCode, studentName, studentEmail, bundleVersion);
+  startInFlight.set(shortCode, p);
+  const clear = () => { if (startInFlight.get(shortCode) === p) startInFlight.delete(shortCode); };
+  p.then(clear, clear);
+  return p;
+}
+
+async function startContestOnce(
+  shortCode: string,
+  studentName?: string,
+  studentEmail?: string,
+  bundleVersion?: string | null,
+): Promise<ContestData> {
+  const bundle = bundleVersion ? getPrefetchedBundle(shortCode, bundleVersion) : null;
+  // a refresh / resume sends this tab's token, so the server does not count it as another device
+  const token = loadSessionToken(shortCode);
+  const data = await contestApi.startAttempt(shortCode, studentName, studentEmail, bundle ? bundleVersion : null, token);
+  if (data.session_token) saveSessionToken(shortCode, data.session_token);
+  if (!data.bundle_key || (data.questions && data.questions.length > 0)) return data;
+  const questions = bundle ? await openBundle<ContestQuestion>(bundle, data.bundle_key, bundleVersion ?? undefined) : null;
+  if (questions && questions.length > 0) return { ...data, questions, bundle_key: null };
+  const full = await contestApi.startAttempt(shortCode, studentName, studentEmail, null, data.session_token ?? token);
+  if (full.session_token) saveSessionToken(shortCode, full.session_token);
+  if (!full.questions || full.questions.length === 0) throw new Error("Could not load the questions. Check your internet and try again.");
+  return full;
+}
 
 export default contestApi;

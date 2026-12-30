@@ -44,6 +44,7 @@ export function wrapText(text: string, maxW: number, measure: Measure, font: str
 
 /** "(i) 1/1 · (ii) 1.5/3 · (iii) 1/2 = 3.5/6" — in Assignment mode uses qualitative ticks only. */
 export function subpartLine(q: GradedQuestion, assignmentMode = false): string | null {
+  if (q.review_required || q.teacher_marks != null && q.teacher_marks !== q.marks_awarded) return null;
   const subs = (q.has_subparts ? q.subpart_grades || [] : []).filter(s => s.counted !== false);
   if (subs.length < 2) return null;
   const label = (id: string) => {
@@ -62,7 +63,7 @@ export function subpartLine(q: GradedQuestion, assignmentMode = false): string |
 /** The teacher's note, else the reason marks were lost, else the question's feedback — in full. */
 export function questionComment(q: GradedQuestion): string | null {
   if (q.teacher_note?.trim()) return q.teacher_note.trim();
-  if (q.not_attempted || effectiveMarks(q) >= q.max_marks) return null;
+  if (q.teacher_marks != null || q.not_attempted || q.review_required || effectiveMarks(q) >= q.max_marks) return null;
   const counted = q.has_subparts ? (q.subpart_grades || []).filter(s => s.counted !== false) : [];
   const points = q.has_subparts ? counted.flatMap(s => s.points || []) : q.points || [];
   // The model's words, written on a copy the parent reads: each reason is checked on its own (reportLanguage.ts)
@@ -75,7 +76,10 @@ export function questionComment(q: GradedQuestion): string | null {
   return text && text !== "See sub-part feedback" ? text : null;
 }
 
+const pending = (q: GradedQuestion) => q.review_required && !q.review_released && q.teacher_marks == null;
+
 export function marksText(q: GradedQuestion, assignmentMode = false): string {
+  if (pending(q)) return "Q" + q.q_no + " Pending";
   if (q.not_attempted) return `Q${q.q_no} —`;
   const got = effectiveMarks(q);
   if (assignmentMode === true) {
@@ -261,6 +265,7 @@ export const tickOf = (q: GradedQuestion): Tick => {
 };
 /** What the teacher writes next to an answer: "3/4" (or qualitative tick / "N.A." in Assignment mode). */
 export const chipText = (q: GradedQuestion, assignmentMode = false) => {
+  if (pending(q)) return "Pending";
   if (q.not_attempted) return "N.A.";
   if (assignmentMode === true) {
     const got = effectiveMarks(q);
@@ -318,10 +323,9 @@ export function layoutOnPage(questions: (GradedQuestion & { prefY: number })[], 
       pageW: o.pageW, pad: o.pad, taken, gap: 0,
     }) ?? { x: o.pageW - o.pad - size.w, y: Math.min(Math.max(o.top, q.prefY), o.bottom - size.h), w: size.w, h: size.h, ink: 1 };
     taken.push(chip);
-    const tick = tickOf(q);
+    const tick: Tick = pending(q) ? "none" : tickOf(q);
     const stroke = tick === "none" ? null : strokeSpot(o.grid, q.prefY, nextY, size.h, o.pageW, taken);
     if (stroke) taken.push(stroke);
-
     let block: OnPage["block"] = null;
     const body = [sub, comment].filter(Boolean) as string[];
     if (body.length) {
@@ -432,10 +436,10 @@ export function summaryRows(questions: GradedQuestion[], assignmentMode = false)
     const statusStr = q.not_attempted ? "—" : got >= q.max_marks ? "Correct" : got > 0 ? "Partial" : "Revise";
     return {
       q_no: q.q_no,
-      marks: isAsg ? statusStr : (q.not_attempted ? "—" : fmt(got)),
+      marks: pending(q) ? "—" : isAsg ? statusStr : (q.not_attempted ? "—" : fmt(got)),
       max: isAsg ? "" : fmt(q.max_marks),
       sub: subpartLine(q, isAsg),
-      comment: q.not_attempted ? "Not attempted" : questionComment(q) || (got >= q.max_marks ? "Correct" : ""),
+      comment: pending(q) ? "Pending" : q.not_attempted ? "Not attempted" : questionComment(q) || (got >= q.max_marks ? "Correct" : ""),
     };
   });
 }

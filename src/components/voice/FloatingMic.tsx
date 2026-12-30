@@ -1,11 +1,11 @@
 // src/components/voice/FloatingMic.tsx
-// Floating voice button for the a4ai agent (staff dashboards, phones only).
+// Floating voice button for the a4ai agent (staff dashboards, all screen sizes).
 // Features:
 // - Design tokens: ink circle with an accent ring at rest (the colour picker reaches it); no glow, halo or ripples.
 //   Each state has its own icon AND a text label (not colour alone): listening, thinking, speaking, voice
 //   unavailable, mic blocked.
-// - 56px circle. Institute / HOD: docked at the centre of their bottom nav. Teacher and other routes: bottom-right,
-//   left of the help bubble. z-45: below every modal, menu, drawer and bottom action bar (z-50+).
+// - 56px circle, shown on every screen size. Institute, HOD and teacher dashboards: docked at the centre of their
+//   bottom nav. Other routes: bottom-right, left of the help bubble. z-45: below every modal, menu, drawer and bottom action bar (z-50+).
 // - Long-press (380ms) to pick up and drag; a plain tap always opens the agent sheet
 // - Magnetic snapping to the nearest screen edge or back to the bottom dock on release
 // - Audio-reactive animation rings and state indicators (idle, listening, processing, speaking)
@@ -54,7 +54,7 @@ const DOCK_BOTTOM_PX = 32;
 export default function FloatingMic({ uid, onOpen, onHover, dockVariant: dockProp = "center" }: FloatingMicProps) {
   const { pathname } = useLocation();
   // centre only where there is a bottom nav to sit on; elsewhere a centred mic covered page buttons (teacher Home)
-  const dockVariant = dockProp === "center" && BOTTOM_NAV_ROUTES.test(pathname) ? "center" : "right";
+  const dockVariant = dockProp === "center" && BOTTOM_NAV_ROUTES.test(pathname) && !ACTION_BAR_ROUTES.test(pathname) ? "center" : "right";
   const dockBottomPx = ACTION_BAR_ROUTES.test(pathname) ? ACTION_BAR_CLEARANCE_PX : 12;
   const canRecord = recordingSupported();
   const config = useVoiceConfig(canRecord ? uid : null);

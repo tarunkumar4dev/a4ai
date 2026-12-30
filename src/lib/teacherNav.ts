@@ -10,6 +10,8 @@ export function getTeacherSidebarNavItems(opts: {
   hasAgentAccess: boolean;
   /** fee recording + own classes' dues (feesEnabledFor the teacher's institute) */
   hasFees?: boolean;
+  /** a4ai's own cost page. Comes from app_metadata, which a teacher cannot write (lib/platformAdmin.ts). */
+  isPlatformAdmin?: boolean;
 }): TeacherSidebarNavItem[] {
   return [
     { id: "dashboard", label: "Home", color: "text-blue-500" },
@@ -27,6 +29,10 @@ export function getTeacherSidebarNavItems(opts: {
     { id: "ai-tools", label: "AI Tools", color: "text-amber-500" },
     ...(opts.hasAgentAccess
       ? [{ id: "agent", label: "a4ai Agent", color: "text-violet-500" }]
+      : []),
+    // Last on purpose: it is not a teaching tool, and it must not push the teacher's own items down.
+    ...(opts.isPlatformAdmin
+      ? [{ id: "costs", label: "Cost", color: "text-slate-500" }]
       : []),
   ];
 }
