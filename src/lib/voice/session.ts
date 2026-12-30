@@ -67,6 +67,13 @@ export function sessionReducer(s: VoiceSession, a: SessionAction): VoiceSession 
   }
 }
 
+/** What to tell the teacher when the server refused a voice request: its own reason ("voice limit used up", "30 second
+ *  se chhota boliye"); `fallback` only when it sent none (a bare "HTTP 503" from a proxy). Pure. */
+export function noticeText(message: string | null | undefined, fallback: string): string {
+  const m = (message ?? "").trim();
+  return !m || /^HTTP \d+$/.test(m) ? fallback : m;
+}
+
 /** Text for the one aria-live transcript region (also the caption for speech). Pure. */
 export function liveText(s: VoiceSession, speech: string | null): string {
   if (s.state === "speaking" && speech) return speech;

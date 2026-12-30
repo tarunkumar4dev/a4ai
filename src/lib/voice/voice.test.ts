@@ -7,7 +7,7 @@ import type { AgentEvent } from "@/lib/agent/types";
 import { DEFAULT_PREFS, hasConsent, loadPrefs, parsePrefs, savePrefs, withConsent } from "./prefs";
 import { AUTO_SEND_PAUSE_MS } from "./ptt";
 import { synthLang } from "./player";
-import { initialSession, liveText, sessionReducer, type VoiceSession } from "./session";
+import { initialSession, liveText, noticeText, sessionReducer, type VoiceSession } from "./session";
 import { _resetVoiceSurface, onVoiceStartRequest, requestVoiceStart } from "./surface";
 import { _listenerCount, emitUiAction, onUiAction } from "./uiActions";
 
@@ -154,5 +154,14 @@ describe("ui_action bus + voice start requests", () => {
     expect(synthLang("en")).toBe("en-IN");
     expect(synthLang("hi")).toBe("hi-IN");
     expect(synthLang("hi-en")).toBe("hi-IN");
+  });
+});
+
+describe("why voice was refused", () => {
+  it("shows the reason the server sent, not a generic line", () => {
+    expect(noticeText("30 second se chhota boliye.", "fallback")).toBe("30 second se chhota boliye.");
+  });
+  it("falls back when the server sent no reason", () => {
+    for (const m of [null, undefined, "  ", "HTTP 503"]) expect(noticeText(m, "fallback")).toBe("fallback");
   });
 });

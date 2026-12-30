@@ -4,7 +4,9 @@
 //   mic stops (the recorder calls `stop` synchronously before the upload starts).
 export type VoiceState = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
 
-export const MAX_MS = 30_000;            // backend rejects longer audio (Sarvam REST limit)
+// The backend rejects anything over 30.000 s (Sarvam REST limit). A timer fires late and the container rounds up, so
+// stopping at exactly 30 s made a full-length clip come out "too long": keep a margin.
+export const MAX_MS = 29_000;
 export const MAX_BYTES = 1_048_576;
 export const MIN_SPEECH_MS = 400;        // shorter than this = a tap, not speech
 export const SILENCE_AFTER_SPEECH_MS = 2500; // quiet this long after speech → stop (people pause mid-sentence to think)

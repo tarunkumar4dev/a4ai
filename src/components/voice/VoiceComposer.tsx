@@ -10,6 +10,7 @@ import { AgentComposer } from "@/components/agent/AgentComposer";
 import { agentStore } from "@/lib/agent/store";
 import { speechLang, useAgentT } from "@/lib/agent/i18n";
 import { useVoice } from "@/lib/voice/useVoice";
+import { noticeText } from "@/lib/voice/session";
 import { dictationSupported, useDictation } from "@/lib/voice/webSpeech";
 import { usePreviewVoice } from "@/lib/voice/preview";
 import { LevelMeter } from "./MicButton";
@@ -69,8 +70,8 @@ export default function VoiceComposer(props: Props) {
       if (n?.kind === "unsupported") return { phase: "error", message: t("voice.unsupported"), icon: "denied" };
       if (n?.kind === "repeat") return { phase: "error", message: t("voice.noSpeech") };
       if (n?.kind === "network") return { phase: "error", message: t("voice.network"), icon: "network" };
-      if (n?.kind === "limit") return { phase: "error", message: t("error.rate", { s: n.retryAt ? Math.max(1, Math.ceil((n.retryAt - Date.now()) / 1000)) : 30 }) };
-      if (n?.kind === "down") return { phase: "error", message: t("error.unavailable") };
+      if (n?.kind === "limit") return { phase: "error", message: noticeText(n.message, t("error.rate", { s: n.retryAt ? Math.max(1, Math.ceil((n.retryAt - Date.now()) / 1000)) : 30 })) };
+      if (n?.kind === "down") return { phase: "error", message: noticeText(n.message, t("error.unavailable")) };
     }
     return { phase: "idle" };
   })();
