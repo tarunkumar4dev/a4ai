@@ -27,7 +27,7 @@ import { fitPages } from "./reportSize";
 import type { Delivery, TeacherDownloads } from "./reportDownload";
 import { safeList, safeText } from "./reportLanguage";
 import { classAverage, observations, topicsToFocus, type ClassAverage } from "./reportSummary";
-import { markedCopyPages } from "./markedCopyExport";
+import { checkedFileName, markedCopyPages } from "./markedCopyExport";
 import { type Measure, type Slice, answerInkExtent, answerRegions, inkGridFromLuma, wrapText } from "./markedCopyLayout";
 
 const W = 1240, H = 1754;             // A4 at 150 dpi
@@ -911,9 +911,7 @@ export async function buildAdvancedReportPdf(
 }
 
 export function advancedReportFileName(session: CheckSession, sheet: CheckSheet, blind: boolean): string {
-  const clean = (t: string) => t.replace(/[\\/:*?"<>|]+/g, "_").trim().slice(0, 50);
-  const who = blind ? "student" : clean(sheet.student_name) || "student";
-  return `${clean(session.title) || "check"}_${who}_report.pdf`;
+  return checkedFileName(session, sheet, blind, "report");
 }
 
 export function downloadAdvancedReport(

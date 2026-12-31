@@ -13,6 +13,8 @@ import {
 } from "@/components/ui/ds";
 
 const InstituteTeacherPanel = lazy(() => import("@/components/institute/InstituteTeacherPanel"));
+// its own chunk: it brings the analytics reads and maths with it
+const ClassNumbers = lazy(() => import("./ClassNumbers"));
 
 export interface HomeTest {
   id: string;
@@ -168,6 +170,10 @@ export default function TeacherHome(p: TeacherHomeProps) {
           <span className="sr-only">Today's thought: </span>{p.quote}
         </p>
       </div>
+
+      <Suspense fallback={null}>
+        <ClassNumbers userId={p.userId} lang={p.lang} onOpen={() => p.onOpenTab("analytics")} />
+      </Suspense>
 
       <section aria-label="Start a task">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
