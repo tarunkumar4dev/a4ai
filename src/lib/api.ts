@@ -148,6 +148,19 @@ export class ApiError extends Error {
 
 // ── Core Fetch Helper ──────────────────────────────────────────────────
 
+/** Content-Type + Bearer token for calls that use fetch directly (exports return a Blob, not JSON). */
+export async function authJsonHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  try {
+    const { supabase } = await import("@/lib/supabaseClient");
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
+  } catch {
+    // No auth — the backend answers 401
+  }
+  return headers;
+}
+
 async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
@@ -420,7 +433,7 @@ export const api = {
     const url = backendUrl("/api/v1/test-generator/export");
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await authJsonHeaders(),
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
@@ -468,7 +481,7 @@ export const api = {
     const url = backendUrl("/api/v1/test-generator/export-answer-key");
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await authJsonHeaders(),
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
