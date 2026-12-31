@@ -397,10 +397,32 @@ export function markedCopyPages(sheet: CheckSheet): string[] {
   return sheet.pages.filter(p => !p.endsWith(".pdf"));
 }
 
-export function markedCopyFileName(session: CheckSession, sheet: CheckSheet, blind: boolean): string {
+/** The day the copy was checked as "31-Dec-2026", for the file name. Empty string when there is no usable
+ *  date, so the name simply drops the date rather than printing "Invalid Date". */
+export function checkedDateLabel(sheet: CheckSheet): string {
+  const raw = sheet.checked_at || sheet.updated_at || sheet.created_at;
+  if (!raw) return "";
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return "";
+  const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+  return `${String(d.getDate()).padStart(2, "0")}-${mon}-${d.getFullYear()}`;
+}
+
+/** File name for a downloaded or parent-shared checked copy: student first, then the test, then the date it
+ *  was checked — so a teacher can find and forward it ("Aman_Economics Simple_31-Dec-2026_marked.pdf").
+ *  Blind mode keeps the student's name out. Always ends "_marked.pdf" / "_report.pdf" so markedCopyGuard
+ *  still recognises a re-uploaded copy by its name. */
+export function checkedFileName(session: CheckSession, sheet: CheckSheet, blind: boolean,
+                                kind: "marked" | "report"): string {
   const clean = (t: string) => t.replace(/[\\/:*?"<>|]+/g, "_").trim().slice(0, 50);
   const who = blind ? "student" : clean(sheet.student_name) || "student";
-  return `${clean(session.title) || "check"}_${who}_marked.pdf`;
+  const title = clean(session.title) || "check";
+  const parts = [who, title, checkedDateLabel(sheet)].filter(Boolean);
+  return `${parts.join("_")}_${kind}.pdf`;
+}
+
+export function markedCopyFileName(session: CheckSession, sheet: CheckSheet, blind: boolean): string {
+  return checkedFileName(session, sheet, blind, "marked");
 }
 
 /** Builds the marked copy for one checked sheet (no upload). */
