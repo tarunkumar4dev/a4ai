@@ -6,6 +6,7 @@
 
 import React, { useState, useRef } from 'react';
 import { supabase } from '@/lib/supabaseClient';
+import { authJsonHeaders } from '@/lib/api';
 import { LimitCard } from '@/components/LimitCard';
 import { backendError, planLimitOf, usageChanged, type PlanLimit } from '@/lib/quota';
 import { useAuth } from '@/providers/AuthProvider';
@@ -262,7 +263,7 @@ export const WorksheetGenerator: React.FC = () => {
   const fetchPdf = async (docType: DocType, worksheet: any, logoB64: string | null): Promise<Blob> => {
     const res = await fetch(backendUrl('/v1/worksheet/download'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/pdf' },
+      headers: { ...(await authJsonHeaders()), Accept: 'application/pdf' },
       body: JSON.stringify({
         worksheet_data: worksheet,
         doc_type: docType,

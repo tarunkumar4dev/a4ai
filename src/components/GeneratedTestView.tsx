@@ -29,7 +29,7 @@ import {
 
 const LazyPaperPreviewModal = lazy(() => import("./preview/PaperPreviewModal"));
 import MathText from "./MathText";
-import { api } from "@/lib/api";
+import { api, authJsonHeaders } from "@/lib/api";
 import type { GenerateTestResponse, GeneratedQuestion } from "@/lib/api";
 import { CreateContestModal } from "./contest/CreateContestModal";
 import { CheckingLinkButton } from "./teacher/copySubmissions/CheckingLink";
@@ -929,7 +929,7 @@ async function downloadFile(
 
   const res = await fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: await authJsonHeaders(),
     body: JSON.stringify(payload),
   });
 
