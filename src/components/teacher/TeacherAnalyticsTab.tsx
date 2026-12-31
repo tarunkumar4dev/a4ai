@@ -10,7 +10,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom";
 import { BarChart3, CalendarCheck, Download, LayoutDashboard, RefreshCw, Users } from "lucide-react";
 import { useMyScope } from "@/hooks/useMyScope";
-import { ASSESSMENT_KIND_LABEL, type TimeRange } from "@/lib/teacherAnalytics";
+import { ANALYTICS_DEFAULTS, ASSESSMENT_KIND_LABEL, type TimeRange } from "@/lib/teacherAnalytics";
 import { loadAttendance, loadMarks, loadRoster } from "@/lib/teacherAnalyticsData";
 import { ErrorBox } from "./analytics/kit";
 import { useIsDark } from "./analytics/theme";
@@ -48,9 +48,9 @@ export default function TeacherAnalyticsTab({ user, onNavigateTab }: TeacherAnal
 
   const [view, setView] = useState<AnalyticsView>("overview");
   const [selectedBatchId, setSelectedBatchId] = useState<string>("all");
-  const [timeRange, setTimeRange] = useState<TimeRange>("30");
-  const [target, setTarget] = useState<number>(75);
-  const [pass, setPass] = useState<number>(33);
+  const [timeRange, setTimeRange] = useState<TimeRange>(ANALYTICS_DEFAULTS.range);
+  const [target, setTarget] = useState<number>(ANALYTICS_DEFAULTS.target);
+  const [pass, setPass] = useState<number>(ANALYTICS_DEFAULTS.pass);
 
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState<Loaded | null>(null);

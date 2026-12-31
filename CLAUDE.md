@@ -974,6 +974,13 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
   offline replay asks before reviving such a class. Calendar tab shows `src/data/indianHolidays.json`
   (yearly: `node scripts/update-holidays.mjs`, Google's public feed), information only; event times now saved with zone.
 - [ ] Run 76 + `notify pgrst, 'reload schema';` + VERIFY at the end of the file.
+- [x] Class numbers on teacher Home (31 Dec, branch feat/home-class-numbers, uncommitted; frontend only, no migration).
+  `components/teacher/home/ClassNumbers.tsx` + `hooks/useClassNumbers.ts`: attendance / class average / passing rate, all
+  classes, last 30 days, from the Analytics tab's own loaders + `buildModel` (`ANALYTICS_DEFAULTS`). Colours:
+  `lib/performanceBand.ts` (< 60 red, 60 to < 80 amber, ≥ 80 green). Re-read on every Home open, window focus and each
+  minute while visible; hidden without an institute / batch. e2e in teacher-analytics.spec.ts.
+- Known: teacher-feature-ledger.spec.ts is stale (still expects the "Dashboard" nav label, `home-accent-picker` and
+  "Worksheet studio"); reportLanguage.test.ts fails for markedCopyExport.ts. Neither comes from this change.
 
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.

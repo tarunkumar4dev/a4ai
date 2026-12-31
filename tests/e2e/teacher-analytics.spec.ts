@@ -269,3 +269,34 @@ test("question-wise: weakest question and missed concepts of a copy check", asyn
   await expect(qa).toContainText("Ohm's law2"); // missed by both (case-insensitive merge)
   expect(db.urls.some((u) => u.startsWith("/rest/v1/check_sheets") && u.includes("per_question") && u.includes("session_id=eq.cs1") && u.includes("status=eq.approved"))).toBe(true);
 });
+
+test("Home: the same numbers as Analytics, coloured by band, and re-read every time Home opens", async ({ page }) => {
+  const db = new Db();
+  await db.install(page);
+  await page.goto("/dashboard");
+
+  const reading = (id: string) => page.getByTestId(`home-number-${id}`);
+  await expect(reading("attendance")).toContainText("55.6%", { timeout: 30_000 });
+  await expect(reading("attendance")).toHaveAttribute("data-band", "low");
+  await expect(reading("attendance")).toContainText("Under the 75% target");
+  await expect(reading("average")).toContainText("63.3%");
+  await expect(reading("average")).toHaveAttribute("data-band", "fair");
+  await expect(reading("passing")).toContainText("66.7%");
+
+  const reads = () => db.urls.filter((u) => u.startsWith("/rest/v1/attendance_records")).length;
+  const before = reads();
+  await page.getByTestId("home-class-numbers").getByRole("button", { name: "Details" }).click();
+  await expect(modeBtn(page, "Overview")).toBeVisible();
+  const afterAnalytics = reads();
+  await page.getByRole("button", { name: "Home", exact: true }).first().click();
+  await expect(reading("attendance")).toContainText("55.6%");
+  await expect.poll(reads).toBeGreaterThan(afterAnalytics);
+  expect(before).toBeGreaterThan(0);
+});
+
+test("Home: nothing marked yet shows dashes, not zeros", async ({ page }) => {
+  await new Db({ empty: true }).install(page);
+  await page.goto("/dashboard");
+  await expect(page.getByTestId("home-number-attendance")).toContainText("Nothing marked yet", { timeout: 30_000 });
+  await expect(page.getByTestId("home-number-average")).toHaveAttribute("data-band", "none");
+});

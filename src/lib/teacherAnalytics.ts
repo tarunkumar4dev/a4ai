@@ -17,6 +17,9 @@ import { isoDate } from "@/lib/localDate";
 export type TimeRange = "7" | "30" | "90" | "all";
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
+/** What Analytics opens with; the teacher Home shows these numbers (hooks/useClassNumbers.ts). */
+export const ANALYTICS_DEFAULTS = { range: "30" as TimeRange, target: 75, pass: 33 };
+
 const clampPct = (n: number) => Math.min(100, Math.max(0, n));
 
 /** First day (YYYY-MM-DD, local calendar) of "last N days", today included. null = all time. For `date` columns.
