@@ -1,4 +1,5 @@
 import React, { memo } from "react";
+import { Helmet } from "react-helmet";
 import Navbar from "@/components/Navbar";
 import LandingHero from "@/components/LandingHero";
 import Footer from "@/components/Footer";
@@ -274,6 +275,26 @@ const FAQ_ITEMS = [
 export default function LandingPage() {
   return (
     <div className="flex min-h-screen flex-col bg-white text-ink">
+      <Helmet>
+        <title>a4ai | Tests, attendance and reports for schools and institutes</title>
+        <meta
+          name="description"
+          content="For teachers, coaching institutes and schools. Make test papers, check answer copies, mark attendance and see class reports."
+        />
+        <link rel="canonical" href="https://a4ai.in/" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="a4ai | Tests, attendance and reports for schools and institutes" />
+        <meta
+          property="og:description"
+          content="For teachers, coaching institutes and schools. Make test papers, check answer copies, mark attendance and see class reports."
+        />
+        <meta property="og:url" content="https://a4ai.in/" />
+        <meta name="twitter:title" content="a4ai | Tests, attendance and reports for schools and institutes" />
+        <meta
+          name="twitter:description"
+          content="For teachers, coaching institutes and schools. Make test papers, check answer copies, mark attendance and see class reports."
+        />
+      </Helmet>
       <Navbar />
 
       <main id="main-content" className="flex-grow bg-white">
