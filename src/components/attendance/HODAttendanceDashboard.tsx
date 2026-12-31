@@ -22,6 +22,7 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import * as XLSX from "xlsx";
 import { HOD_ENABLED } from "@/config/features";
+import { asVoid } from "@/lib/classStatus";
 import {
   Calendar as CalendarIcon,
   CalendarDays,
@@ -374,6 +375,12 @@ export default function HODAttendanceDashboard({
 
       // A) Process sessions from class_sessions (Marked classes)
       (sessions || []).forEach((sess: any) => {
+        // holiday / cancelled: not taken and not pending, so it is left out of the day
+        if (asVoid(sess.status)) {
+          handledKeys.add(`${sess.teacher_id}_${sess.batch_id}_${sess.subject_id || ""}`);
+          handledKeys.add(`${sess.teacher_id}_${sess.batch_id}`);
+          return;
+        }
         const tInfo = teacherMap.get(sess.teacher_id) || {
           name: "Teacher",
           email: "",
@@ -661,6 +668,7 @@ export default function HODAttendanceDashboard({
       // 9. Assemble Monthly Items
       const items: TeacherAttendanceItem[] = [];
       (mSessions || []).forEach((sess: any) => {
+        if (asVoid(sess.status)) return; // holiday / cancelled: not a class that was taken
         const tInfo = teacherMap.get(sess.teacher_id) || {
           name: "Teacher",
           email: "",

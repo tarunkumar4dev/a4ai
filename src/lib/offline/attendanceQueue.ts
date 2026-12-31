@@ -4,6 +4,7 @@
 //   server == what I'm sending     → an earlier send got through and only the reply was lost: nothing to send
 //   server == what I started from  → nobody else touched it: send
 //   anything else                  → a proctor / HOD changed it meanwhile: never overwrite, ask the teacher
+//   the class is now a holiday / cancelled (migration 76) → ask the teacher too
 // save_class_attendance is last-write-wins, so this check is what stops a late sync erasing a correction. It runs in
 // the browser: a change in the moments between the read and the send isn't caught (attendance_edit_log still records it).
 //
@@ -12,6 +13,7 @@
 // belongs to.
 
 import { supabase } from "@/lib/supabaseClient";
+import { asVoid, pickSession, type ClassSessionRow, type VoidStatus } from "@/lib/classStatus";
 import { getItem, listItems, putItem, removeItem, updateItem, type QueueItem } from "./secureQueue";
 
 export type AttStatus = "present" | "absent" | "leave";
@@ -35,6 +37,10 @@ export type AttendanceSave = {
   note?: string;
   /** conflict: the server's marks at the time */
   serverMarks?: Marks;
+  /** conflict: the class was marked holiday / cancelled after the teacher marked it */
+  voided?: VoidStatus;
+  /** the teacher chose their marks over that: send even though the class is holiday / cancelled */
+  revive?: boolean;
 };
 
 export type SendResult = { kind: "ok"; sessionId: string } | { kind: "retry"; message: string } | { kind: "reject"; message: string };
@@ -124,37 +130,29 @@ export async function sendAttendance(s: Pick<AttendanceSave, "instituteId" | "ba
 class RetryLater extends Error {}
 
 /** Finds the session the way save_class_attendance does, so the compare looks at the row the save would change. */
-async function findSessionId(s: AttendanceSave, userId: string, signal: AbortSignal): Promise<string | null> {
-  if (s.sessionId) return s.sessionId;
-  if (s.slotId) {
-    const { data, error, status } = await supabase.from("class_sessions").select("id")
-      .eq("timetable_slot_id", s.slotId).eq("session_date", s.date).abortSignal(signal).maybeSingle();
-    if (error) throw readFailure(status, error);
-    if (data?.id) return data.id;
-  }
-  const { data, error, status } = await supabase.from("class_sessions").select("id, teacher_id, status, created_at")
+async function findSession(s: AttendanceSave, userId: string, signal: AbortSignal): Promise<ClassSessionRow | null> {
+  const { data, error, status } = await supabase.from("class_sessions").select("id, teacher_id, status, created_at, timetable_slot_id")
     .eq("batch_id", s.batchId).eq("subject_id", s.subjectId).eq("session_date", s.date).abortSignal(signal);
   if (error) throw readFailure(status, error);
-  const rows = (data || [])
-    .filter(r => r.status !== "cancelled")
-    .sort((a, b) => Number(b.teacher_id === userId) - Number(a.teacher_id === userId) || String(a.created_at).localeCompare(String(b.created_at)));
-  return rows[0]?.id ?? null;
+  return pickSession((data || []) as ClassSessionRow[], { sessionId: s.sessionId, slotId: s.slotId, userId });
 }
 
 const readFailure = (status: number, error: { code?: string; message: string }) =>
   classifyFailure(status, error.code) === "retry" ? new RetryLater(error.message) : new Error(error.message);
 
-async function readServerMarks(s: AttendanceSave, userId: string): Promise<Marks> {
+async function readServer(s: AttendanceSave, userId: string): Promise<{ marks: Marks; voided: VoidStatus | null }> {
   const t = withTimeout();
   try {
-    const sid = await findSessionId(s, userId, t.signal);
-    if (!sid) return {};
-    const { data, error, status } = await supabase.from("attendance_records").select("student_id, status")
-      .eq("session_id", sid).abortSignal(t.signal);
-    if (error) throw readFailure(status, error);
+    const session = await findSession(s, userId, t.signal);
     const marks: Marks = {};
+    if (!session) return { marks, voided: null };
+    const voided = asVoid(session.status);
+    if (voided) return { marks, voided };
+    const { data, error, status } = await supabase.from("attendance_records").select("student_id, status")
+      .eq("session_id", session.id).abortSignal(t.signal);
+    if (error) throw readFailure(status, error);
     (data || []).forEach(r => { marks[r.student_id as string] = r.status as AttStatus; });
-    return marks;
+    return { marks, voided };
   } finally {
     t.done();
   }
@@ -189,8 +187,8 @@ export const discardQueuedSave = (id: string) => removeItem(id);
 
 /** "Keep mine" on a conflict: the server's current marks become the new starting point, so the send goes ahead. */
 export const keepMyMarks = (userId: string, item: QueueItem<AttendanceSave>) => {
-  const { serverMarks, note: _note, ...rest } = item.body;
-  return updateItem<AttendanceSave>(userId, item, { ...rest, base: serverMarks ?? item.body.base, state: "pending" });
+  const { serverMarks, note: _note, voided, ...rest } = item.body;
+  return updateItem<AttendanceSave>(userId, item, { ...rest, base: serverMarks ?? item.body.base, state: "pending", revive: !!voided });
 };
 
 /* ───── replay ───── */
@@ -227,8 +225,14 @@ async function replay(userId: string): Promise<FlushResult> {
     const item = pending[i];
     const save = item.body;
     try {
-      const server = await readServerMarks(save, userId);
-      const decision = decideSync(server, save.base, save.marks);
+      const { marks: server, voided } = await readServer(save, userId);
+      if (voided && !save.revive) {
+        await updateItem<AttendanceSave>(userId, item, { ...save, state: "conflict", voided, serverMarks: {} });
+        result.conflicts++;
+        continue;
+      }
+      // a revived class has no marks on the server: the teacher already chose to send theirs
+      const decision = voided ? "send" : decideSync(server, save.base, save.marks);
 
       if (decision === "conflict") {
         await updateItem<AttendanceSave>(userId, item, { ...save, state: "conflict", serverMarks: server });
