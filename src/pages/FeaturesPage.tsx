@@ -238,9 +238,9 @@ export default function FeaturesPage() {
   return (
     <PageShell
       meta={{
-        title: "Features — a4ai",
+        title: "For Teachers — a4ai",
         description:
-          "Test papers from the NCERT question library, AI copy checking, assignment upload links, attendance, analytics, live contests and institute management.",
+          "Make test papers, check handwritten copies, share assignments and track your classes.",
         path: "/features",
         jsonLd: {
           "@context": "https://schema.org",

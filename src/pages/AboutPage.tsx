@@ -89,7 +89,7 @@ export default function AboutPage() {
   return (
     <PageShell
       meta={{
-        title: "About a4ai — Building better tools for education",
+        title: "About us and our team — a4ai",
         description:
           "a4ai helps teachers and institutes create test papers, check answers, run attendance and prepare reports in one workspace. Meet the team.",
         path: "/about",

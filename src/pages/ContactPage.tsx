@@ -136,8 +136,8 @@ export default function ContactPage() {
   const pass = { topics, slot, flexible, name: form.name, organization: form.organization };
 
   const meta = {
-    title: "Book a demo | a4ai",
-    description: "Pick what you want to see and a time that suits you. A live 30-minute a4ai demo for teachers, schools and coaching institutes.",
+    title: "For Schools & Institutes — a4ai",
+    description: "Attendance, tests and reports for your institute. Book a 30-minute demo.",
     path: "/contact",
   };
 

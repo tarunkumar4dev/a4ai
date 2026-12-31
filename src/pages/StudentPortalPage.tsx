@@ -5,6 +5,7 @@
 // bottom nav on phones. No animation (lite mode), no web fonts.
 
 import React, { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
+import { Helmet } from "react-helmet";
 import { Link } from "react-router-dom";
 import { FontSizeMenu } from "@/components/FontSizeMenu";
 import {
@@ -442,6 +443,17 @@ export default function StudentPortalPage() {
   ══════════════════════════════════════════ */
   if (view === "login") return (
     <div className="flex min-h-screen flex-col bg-[#F7F8FA] text-[#1B1B1B]">
+      <Helmet>
+        <title>For Students — a4ai</title>
+        <meta name="description" content="Open your a4ai student portal with your access code." />
+        <link rel="canonical" href="https://a4ai.in/student" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="For Students — a4ai" />
+        <meta property="og:description" content="Open your a4ai student portal with your access code." />
+        <meta property="og:url" content="https://a4ai.in/student" />
+        <meta name="twitter:title" content="For Students — a4ai" />
+        <meta name="twitter:description" content="Open your a4ai student portal with your access code." />
+      </Helmet>
       <header className="flex h-16 items-center border-b border-[#E5E7EB] bg-white px-4 sm:px-6">
         <Link to="/" className="flex items-center gap-2.5">
           <img src="/ICON.ico" alt="" width={32} height={32} className="h-8 w-8" />
@@ -542,6 +554,17 @@ export default function StudentPortalPage() {
   ══════════════════════════════════════════ */
   const shell = (content: ReactNode) => (
     <div className="min-h-screen bg-[#F7F8FA] text-[#1B1B1B]">
+      <Helmet>
+        <title>For Students — a4ai</title>
+        <meta name="description" content="Open your a4ai student portal with your access code." />
+        <link rel="canonical" href="https://a4ai.in/student" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="For Students — a4ai" />
+        <meta property="og:description" content="Open your a4ai student portal with your access code." />
+        <meta property="og:url" content="https://a4ai.in/student" />
+        <meta name="twitter:title" content="For Students — a4ai" />
+        <meta name="twitter:description" content="Open your a4ai student portal with your access code." />
+      </Helmet>
       {/* Sidebar (desktop) */}
       <aside className="fixed inset-y-0 left-0 z-20 hidden w-[240px] flex-col border-r border-[#E5E7EB] bg-white p-5 lg:flex">
         <Link to="/" className="mb-8 flex items-center gap-2.5 px-2">

@@ -368,7 +368,7 @@ export default function PricingPage() {
     <PageShell
       meta={{
         title: "Pricing — a4ai",
-        description: "a4ai plans for teachers, coaching institutes and colleges. Start free with 1 test paper a month, pick a plan from ₹199/month, or build a custom plan and see its price.",
+        description: "a4ai plans for teachers, coaching institutes and colleges, starting at ₹199/month.",
         path: "/pricing",
       }}
     >
