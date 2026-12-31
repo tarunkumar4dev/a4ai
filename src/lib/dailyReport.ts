@@ -40,6 +40,8 @@ function studentNames(records: RawRecord[]) {
 export function buildDailyReport(input: {
   sessions: RawSession[]; records: RawRecord[]; assignments: RawAssignment[];
   batches: NamedBatch[]; subjects: Map<string, string>; teachers: Map<string, string>;
+  /** the day's holiday / cancelled classes: not taken, and not waiting to be taken either */
+  voided?: Pick<RawSession, "teacher_id" | "batch_id">[];
 }): DailyReport {
   const batch = new Map(input.batches.map((b) => [b.id, b]));
   const bySession = new Map<string, RawRecord[]>();
@@ -66,7 +68,7 @@ export function buildDailyReport(input: {
     };
   }).sort((a, b) => byText(a.department, b.department) || byText(a.batch, b.batch) || byText(a.teacher, b.teacher));
 
-  const done = new Set(input.sessions.map((s) => `${s.teacher_id}|${s.batch_id}`));
+  const done = new Set([...input.sessions, ...(input.voided ?? [])].map((s) => `${s.teacher_id}|${s.batch_id}`));
   const pending: PendingClass[] = [];
   input.assignments.forEach((a) => {
     const key = `${a.teacher_id}|${a.batch_id}`;

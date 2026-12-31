@@ -1,12 +1,16 @@
 // src/components/teacher/TeacherCalendarTab.tsx
 // Modern responsive calendar for teachers with Month, Week, and Mobile-first Agenda views
 // Auto-syncs assignment deadlines & calendar events from Supabase
+// Indian holidays (lib/holidays.ts) are shown with them: information only, nothing is switched off.
 
 import React, { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/providers/AuthProvider";
 import { toast } from "sonner";
 import { useMyScope } from "@/hooks/useMyScope";
+import {
+  loadHolidayFilter, nextPublicHolidays, saveHolidayFilter, visibleHolidays, type HolidayFilter,
+} from "@/lib/holidays";
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -37,6 +41,7 @@ type CalendarEvent = {
   batch_id?: string;
   batch_name?: string;
   is_assignment?: boolean;
+  is_holiday?: boolean;
 };
 
 type Batch = { id: string; name: string };
@@ -49,6 +54,13 @@ const EVENT_TYPES = [
   { id: "holiday",  label: "Holiday",  color: "#22C55E", icon: "🎉" },
   { id: "exam",     label: "Exam",     color: "#EF4444", icon: "📝" },
   { id: "class",    label: "Class",    color: "#8B5CF6", icon: "🏫" },
+];
+
+const HOLIDAY_COLOR = "#16A34A";
+const OBSERVANCE_COLOR = "#0D9488";
+const HOLIDAY_TOGGLES: { key: keyof HolidayFilter; label: string; color: string }[] = [
+  { key: "publicHolidays", label: "Public holidays", color: HOLIDAY_COLOR },
+  { key: "observances", label: "Festivals & observances", color: OBSERVANCE_COLOR },
 ];
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -87,7 +99,8 @@ export default function TeacherCalendarTab() {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [viewMode, setViewMode] = useState<"month" | "week" | "agenda">("month");
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [ownEvents, setEvents] = useState<CalendarEvent[]>([]);
+  const [showHolidays, setShowHolidays] = useState<HolidayFilter>(loadHolidayFilter);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [loading, setLoading] = useState(true);
   const [instituteId, setInstituteId] = useState<string | null>(null);
@@ -109,6 +122,31 @@ export default function TeacherCalendarTab() {
 
   // Detail view
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
+
+  // Holidays sit beside the institute's own events; local midnight keeps them on their own date
+  const holidayEvents = useMemo<CalendarEvent[]>(
+    () => visibleHolidays(showHolidays).map((h) => ({
+      id: `holiday-${h.date}-${h.name}`,
+      title: h.name,
+      description: `${h.isPublic ? "Public holiday" : "Festival / observance"} (Indian calendar). For information only: classes and attendance are not changed.`,
+      event_type: h.isPublic ? "holiday" : "observance",
+      start_time: `${h.date}T00:00:00`,
+      all_day: true,
+      color: h.isPublic ? HOLIDAY_COLOR : OBSERVANCE_COLOR,
+      is_holiday: true,
+    })),
+    [showHolidays],
+  );
+  const events = useMemo(
+    () => [...ownEvents, ...holidayEvents].sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime()),
+    [ownEvents, holidayEvents],
+  );
+
+  function toggleHolidays(key: keyof HolidayFilter) {
+    const next = { ...showHolidays, [key]: !showHolidays[key] };
+    setShowHolidays(next);
+    saveHolidayFilter(next);
+  }
 
   // Institute + batches from useMyScope (teaching + proctor sections; admin: all). Never teacher_batches.
   const scope = useMyScope();
@@ -226,6 +264,10 @@ export default function TeacherCalendarTab() {
 
   /* ── Create Event ── */
   function openCreate(date?: Date) {
+    if (!instituteId) {
+      toast.info("Join an institute to add your own events. Holidays show without one.");
+      return;
+    }
     const d = date || selectedDate || new Date();
     const iso = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
       .toISOString()
@@ -260,8 +302,9 @@ export default function TeacherCalendarTab() {
         title: form.title.trim(),
         description: form.description.trim() || null,
         event_type: form.event_type,
-        start_time: form.start_time,
-        end_time: form.end_time || null,
+        // the inputs give local time without a zone; sent as is, the server would read it as UTC
+        start_time: new Date(form.start_time).toISOString(),
+        end_time: form.end_time ? new Date(form.end_time).toISOString() : null,
         all_day: form.all_day,
         meeting_link: form.meeting_link.trim() || null,
         color: form.color,
@@ -369,13 +412,18 @@ export default function TeacherCalendarTab() {
     return getEventsForDay(selectedDate);
   }, [selectedDate, events]);
 
-  /* ── Upcoming events ── */
+  /* ── Upcoming events ── (holidays have their own box, else they would fill this one) */
   const upcoming = useMemo(() => {
     const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    return events
+    return ownEvents
       .filter((e) => new Date(e.start_time) >= startOfToday)
       .slice(0, 10);
-  }, [events, today]);
+  }, [ownEvents, today]);
+
+  const nextHolidays = useMemo(() => {
+    const two = (n: number) => String(n).padStart(2, "0");
+    return nextPublicHolidays(`${today.getFullYear()}-${two(today.getMonth() + 1)}-${two(today.getDate())}`, 5);
+  }, [today]);
 
   /* ── Agenda Grouping (for Agenda View) ── */
   const agendaGroups = useMemo(() => {
@@ -384,6 +432,8 @@ export default function TeacherCalendarTab() {
 
     events.forEach((ev) => {
       const d = new Date(ev.start_time);
+      // years of holidays would bury the list: the month in the header only
+      if (ev.is_holiday && (d.getMonth() !== currentDate.getMonth() || d.getFullYear() !== currentDate.getFullYear())) return;
       const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
       if (!dateMap.has(key)) dateMap.set(key, []);
       dateMap.get(key)!.push(ev);
@@ -406,7 +456,7 @@ export default function TeacherCalendarTab() {
 
     groups.sort((a, b) => a.date.getTime() - b.date.getTime());
     return groups;
-  }, [events]);
+  }, [events, currentDate]);
 
   return (
     <div className="tc-root space-y-6 w-full max-w-7xl mx-auto pb-12">
@@ -693,7 +743,9 @@ export default function TeacherCalendarTab() {
             </div>
 
             <div className="flex items-center justify-between pt-4 border-t border-slate-100 dark:border-white/10">
-              {!selectedEvent.is_assignment ? (
+              {selectedEvent.is_holiday ? (
+                <span className="text-[11px] text-slate-400 italic">Indian calendar</span>
+              ) : !selectedEvent.is_assignment ? (
                 <button
                   onClick={() => deleteEvent(selectedEvent.id)}
                   className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
@@ -1040,7 +1092,7 @@ export default function TeacherCalendarTab() {
                                     borderLeftColor: e.color,
                                   }}
                                 >
-                                  {fmtTime(e.start_time)} {e.title}
+                                  {e.all_day ? "" : `${fmtTime(e.start_time)} `}{e.title}
                                 </div>
                               ))}
                             </div>
@@ -1120,7 +1172,7 @@ export default function TeacherCalendarTab() {
                                   className="w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 group-hover:scale-105 transition-transform"
                                   style={{ backgroundColor: `${e.color}20` }}
                                 >
-                                  {EVENT_TYPES.find((t) => t.id === e.event_type)?.icon || "📅"}
+                                  {EVENT_TYPES.find((t) => t.id === (e.event_type === "observance" ? "holiday" : e.event_type))?.icon || "📅"}
                                 </div>
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
@@ -1160,7 +1212,7 @@ export default function TeacherCalendarTab() {
                                     <span>Join</span>
                                   </a>
                                 )}
-                                {!e.is_assignment && (
+                                {!e.is_assignment && !e.is_holiday && (
                                   <button
                                     onClick={(ev) => {
                                       ev.stopPropagation();
@@ -1215,7 +1267,7 @@ export default function TeacherCalendarTab() {
                   {d[0]}
                 </div>
               ))}
-              {monthGrid.slice(0, 35).map((cell, i) => {
+              {monthGrid.slice(0, monthGrid[35].isCurrentMonth ? 42 : 35).map((cell, i) => {
                 const isToday = sameDay(cell.date, today);
                 const isSelected = sameDay(cell.date, selectedDate);
                 const hasEvents = getEventsForDay(cell.date).length > 0;
@@ -1287,6 +1339,45 @@ export default function TeacherCalendarTab() {
             )}
           </div>
 
+          {/* Indian holidays: next ones + what the calendar shows */}
+          <div className="bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-white/10 rounded-[28px] p-5 shadow-xs">
+            <h4 className="text-sm font-black text-slate-900 dark:text-white mb-3">Upcoming holidays</h4>
+            <ul className="space-y-2 mb-4">
+              {nextHolidays.map((h) => (
+                <li key={`${h.date}-${h.name}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = new Date(`${h.date}T00:00:00`);
+                      setSelectedDate(d);
+                      setCurrentDate(d);
+                    }}
+                    className="w-full flex items-center justify-between gap-3 text-left text-xs font-bold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                  >
+                    <span className="truncate">{h.name}</span>
+                    <span className="shrink-0 text-slate-400 font-medium">
+                      {new Date(`${h.date}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-white/10">
+              {HOLIDAY_TOGGLES.map((t) => (
+                <label key={t.key} className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={showHolidays[t.key]}
+                    onChange={() => toggleHolidays(t.key)}
+                    className="w-4 h-4 cursor-pointer"
+                    style={{ accentColor: t.color }}
+                  />
+                  {t.label}
+                </label>
+              ))}
+            </div>
+          </div>
+
           {/* Categories Legend */}
           <div className="bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-white/10 rounded-[28px] p-5 shadow-xs">
             <h4 className="text-xs font-black uppercase tracking-wider text-slate-400 mb-3">
@@ -1311,6 +1402,12 @@ export default function TeacherCalendarTab() {
           </div>
         </div>
       </div>
+
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        Holidays shown are from the Indian calendar (Google Calendar's "Holidays in India"). They are for information
+        only: nothing is switched off, and classes, attendance and tests work as usual. Dates marked tentative can
+        move, and your institute's own holidays may differ.
+      </p>
     </div>
   );
 }

@@ -966,6 +966,15 @@ Existing attendance RPCs (keep, already scoped server-side): get_my_proctor_sect
 - Known: changing the Google password deletes the App Password → mails stop (bookings are still saved, mail_error says why). The joining link
   is sent by hand: the team mail has a one-tap "Add to Google Calendar and invite them".
 
+- [x] Holiday / Cancelled class + Indian holidays (31 Dec, branch feat/holiday-cancelled-calendar, uncommitted).
+  `76_class_holiday_cancelled.sql` (+ rollback, NOT applied): class_sessions status 'holiday' + status_note / voided_marks;
+  `set_class_status` (holiday | cancelled | held = Undo; same writer rule + edit window as attendance). Marks move OUT of
+  attendance_records into voided_marks, so every report drops the class from the total. Test
+  `supabase/tests/76_class_holiday_cancelled_test.py` ALL PASS. Sheet control `ClassStatusControl` (hidden until 76),
+  offline replay asks before reviving such a class. Calendar tab shows `src/data/indianHolidays.json`
+  (yearly: `node scripts/update-holidays.mjs`, Google's public feed), information only; event times now saved with zone.
+- [ ] Run 76 + `notify pgrst, 'reload schema';` + VERIFY at the end of the file.
+
 ## Test matrix (after every step)
 5 logins: admin · HOD ECE · proctor ECE-2 · subject teacher (ECE-2 only) · subject teacher of another dept · + 1 student access code.
 Each must see only its row of the access matrix. Also try direct Supabase queries from browser console (`supabase.from('students').select('*')`) — RLS must return only scoped rows.

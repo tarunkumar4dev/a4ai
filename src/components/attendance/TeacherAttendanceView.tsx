@@ -21,6 +21,9 @@
 //   Blank + Absent/Leave = absent for the test. Marks need a connection (they are not kept offline). Before 49 is
 //   on the database the tick is hidden and the sheet works as before. A failed marks load blocks the sheet too
 //   (a save would wipe the saved marks).
+//
+// HOLIDAY / CANCELLED (lib/classStatus.ts, migration 76): the class then counts for nobody and there is nothing to
+//   mark; "Class held" undoes it. Needs a connection. Before 76 is on the database the control is hidden.
 
 import React, { useState, useMemo, useCallback, useEffect, memo, useRef } from "react";
 import { Link } from "react-router-dom";
@@ -38,6 +41,11 @@ import {
   classTestErrorText, deleteClassTest, formatMarks, loadClassTest, markStats, marksRow, parseMarks, parseMaxMarks,
   saveClassTest, savedInput, DEFAULT_TEST_TITLE, type MarksRow,
 } from "@/lib/classTests";
+import {
+  asVoid, loadClassSession, loadVoidSessions, setClassStatus, VOID_LABEL, type VoidStatus,
+} from "@/lib/classStatus";
+import { holidaysInMonth, type Holiday } from "@/lib/holidays";
+import ClassStatusControl from "./ClassStatusControl";
 import NotifyParentsModal, { type NotifyAttendanceRecord } from "./NotifyParentsModal";
 import TestMarksNotifyModal from "./TestMarksNotifyModal";
 import {
@@ -250,7 +258,20 @@ export default function TeacherAttendanceView() {
   const [original, setOriginal] = useState<Student[]>([]);
   const [date, setDate] = useState(() => new Date());
 
-  const [confirm, setConfirm] = useState<{ title: string; msg: string; ok: string; fn: () => void } | null>(null);
+  const [confirm, setConfirm] = useState<{
+    title: string; msg: string; ok: string; askReason?: boolean;
+    /** holiday only: the Indian calendar's holidays of this month, to pick from */
+    suggest?: Holiday[];
+    fn: (reason?: string) => void;
+  } | null>(null);
+  const [reasonDraft, setReasonDraft] = useState("");
+  /** migration 76 is on the database (else no Holiday / Cancelled) */
+  const [statusAvail, setStatusAvail] = useState(false);
+  /** the open class is a holiday / cancelled */
+  const [voided, setVoided] = useState<{ status: VoidStatus; note: string } | null>(null);
+  const [statusBusy, setStatusBusy] = useState(false);
+  /** session id → holiday / cancelled, for the day's class list */
+  const [voidDay, setVoidDay] = useState<Record<string, VoidStatus>>({});
   const [dirty, setDirty] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Status | "all">("all");
@@ -338,14 +359,16 @@ export default function TeacherAttendanceView() {
         .then(({ data }) => setInstName(data?.name || ""));
       const ds = toDateStr(date);
 
-      const [sessRes, tgtRes, ctRes] = await Promise.all([
+      const [sessRes, tgtRes, ctRes, voids] = await Promise.all([
         // 1. My timetable sessions for the selected date (server auto-generates them)
         supabase.rpc("get_teacher_day_sessions", { p_institute_id: targetInstId, p_date: ds }),
         // 2. Classes I'm allowed to mark (manual pick)
         supabase.rpc("get_my_teaching_targets", { p_institute_id: targetInstId }),
         // 3. Who is the class teacher (proctor) of each of my classes — proctor_dashboard.sql
         supabase.rpc("get_my_class_teachers", { p_institute_id: targetInstId }),
+        loadVoidSessions(targetInstId, ds),
       ]);
+      setVoidDay(voids);
       // An empty list after a failed call would read as "no classes assigned"; show the failure instead.
       if (sessRes.error) throw sessRes.error;
       if (tgtRes.error) throw tgtRes.error;
@@ -410,6 +433,7 @@ export default function TeacherAttendanceView() {
     setLastSaved(null); setSaveError(null); setSheetError(null); setHasSaved(false);
     setSavedSheet(null); setNotifyOpen(false); setMarksNotifyOpen(false); setLoadingSheet(true);
     setQueuedLocal(false); seenQueued.current = false; baseMarks.current = {};
+    setStatusAvail(false); setVoided(null);
     setTestAvail(false); setTestOn(false); setTestTitle(""); setTestMax(""); setMarksIn({});
     setTestSaved({ id: null, title: "", max: "", marks: {}, absent: {} });
     try {
@@ -423,14 +447,11 @@ export default function TeacherAttendanceView() {
       const stu = (stuRows || []).map(({ student_batches: _sb, ...s }) => s);
       if (!stu?.length) { setLoadingSheet(false); return; }
 
-      let sid = t.sessionId ?? null;
-      if (!sid) {
-        const { data: s, error: sErr } = await supabase.from("class_sessions").select("id")
-          .eq("batch_id", t.batchId).eq("subject_id", t.subjectId).eq("session_date", ds)
-          .order("created_at", { ascending: false }).limit(1).maybeSingle();
-        if (sErr) throw sErr;
-        sid = s?.id ?? null;
-      }
+      const cs = await loadClassSession(t.batchId, t.subjectId, ds, { sessionId: t.sessionId, slotId: t.timetableSlotId, userId: user?.id });
+      const sid = cs.session?.id ?? t.sessionId ?? null;
+      const off = asVoid(cs.session?.status);
+      setStatusAvail(cs.available);
+      setVoided(off ? { status: off, note: cs.session?.status_note || "" } : null);
       const saved: Record<string, Status> = {};
       if (sid) {
         // must succeed: without the saved marks everyone would show as Present, and a save would overwrite them
@@ -466,7 +487,7 @@ export default function TeacherAttendanceView() {
 
       // marks still waiting on this device win over the server's, and keep the starting point they were made from
       const local = user?.id ? await getQueuedSave(user.id, attendanceKey(t.batchId, t.subjectId, ds, t.timetableSlotId)) : null;
-      const waiting = local?.body.state === "pending" ? local.body : null;
+      const waiting = !off && local?.body.state === "pending" ? local.body : null;
 
       const loaded: Student[] = stu.map((s: any) => ({
         id: s.id, name: s.name, rollNo: s.roll_no || undefined,
@@ -510,7 +531,7 @@ export default function TeacherAttendanceView() {
     : null;
   const stats = useMemo(() => (testOn ? markStats(students, marksIn, maxValue) : null), [testOn, students, marksIn, maxValue]);
 
-  const attUnsaved = dirty || (!hasSaved && !queuedLocal && students.length > 0 && !sheetError);
+  const attUnsaved = !voided && (dirty || (!hasSaved && !queuedLocal && students.length > 0 && !sheetError));
   const unsaved = attUnsaved || testDirty;
   const back = useCallback(() => {
     if (unsaved && !isFuture) {
@@ -558,7 +579,7 @@ export default function TeacherAttendanceView() {
     setTestOn(!!testSaved.id); setTestTitle(testSaved.title); setTestMax(testSaved.max); setMarksIn(testSaved.marks);
   }, [original, testSaved]);
 
-  const canSave = !!selected && students.length > 0 && !saving && !isFuture && !sheetError && !testProblem
+  const canSave = !!selected && students.length > 0 && !saving && !isFuture && !sheetError && !testProblem && !voided && !statusBusy
     && (dirty || (!hasSaved && !queuedLocal) || testDirty);
 
   const save = useCallback(async () => {
@@ -662,6 +683,50 @@ export default function TeacherAttendanceView() {
   }, [students, selected, instId, date, isFuture, classTeachers, user?.id, dirty, hasSaved, queuedLocal,
       testProblem, testDirty, testAvail, testOn, maxValue, marksIn, testTitle, testSaved.id]);
 
+  // ── Holiday / Cancelled / back to "Class held" ──
+  const applyStatus = useCallback(async (status: VoidStatus | "held", reason?: string) => {
+    if (!selected || !instId || !user?.id) return;
+    if (!navigator.onLine) { toast.error("Holiday and Cancelled need an internet connection."); return; }
+    const ds = toDateStr(date);
+    setStatusBusy(true);
+    setSaveError(null);
+    try {
+      await waitForFlush();
+      const sid = await setClassStatus({
+        instituteId: instId, batchId: selected.batchId, subjectId: selected.subjectId, date: ds, status,
+        slotId: selected.timetableSlotId, sessionId: selected.sessionId, note: reason,
+      });
+      if (status !== "held") {
+        // a save still waiting on this device would turn it back into a held class when it syncs
+        const old = await getQueuedSave(user.id, attendanceKey(selected.batchId, selected.subjectId, ds, selected.timetableSlotId)).catch(() => null);
+        if (old) await discardQueuedSave(old.id);
+      }
+      toast.success(status === "held" ? "Class is counted again" : `Marked as ${VOID_LABEL[status].toLowerCase()}`);
+      await open({ ...selected, sessionId: sid ?? selected.sessionId });
+    } catch (e: any) {
+      console.error("class status:", e);
+      toast.error(`Not changed: ${e?.message || "try again"}`);
+    }
+    setStatusBusy(false);
+  }, [selected, instId, user?.id, date, open]);
+
+  const askVoid = useCallback((status: VoidStatus) => {
+    if (!selected) return;
+    const label = VOID_LABEL[status];
+    const msg = [
+      `${selected.subjectName} · ${classLabel(selected)} will not count in anyone's attendance.`,
+      !voided && hasSaved ? "The saved marks are set aside; choosing \"Class held\" brings them back." : "",
+      queuedLocal ? "The marks waiting on this device will be removed." : dirty ? "Your unsaved changes will be dropped." : "",
+      testSaved.id ? "The test saved on this day stays." : "",
+    ].filter(Boolean).join(" ");
+    // the day's holiday (if the calendar has one) is pre-filled; the teacher can pick another or type their own
+    const ds = toDateStr(date);
+    setReasonDraft(status === "holiday" ? (holidaysInMonth(ds).find(h => h.date === ds)?.name ?? "") : "");
+    setConfirm({ title: `Mark as ${label.toLowerCase()}?`, msg, ok: `Mark as ${label.toLowerCase()}`, askReason: true,
+      suggest: status === "holiday" ? holidaysInMonth(ds) : undefined,
+      fn: reason => { applyStatus(status, reason); } });
+  }, [selected, voided, hasSaved, queuedLocal, dirty, testSaved.id, applyStatus]);
+
   // The save waiting for the open class has reached the server.
   useEffect(() => {
     if (!queuedLocal || !selected) return;
@@ -748,10 +813,30 @@ export default function TeacherAttendanceView() {
           <AlertDialogTitle>{confirm?.title}</AlertDialogTitle>
           <AlertDialogDescription>{confirm?.msg}</AlertDialogDescription>
         </AlertDialogHeader>
+        {confirm?.askReason && (
+          <div className="space-y-2">
+            {confirm.suggest && (
+              <select aria-label="Indian calendar holiday"
+                value={confirm.suggest.some(h => h.name === reasonDraft) ? reasonDraft : ""}
+                onChange={e => { if (e.target.value) setReasonDraft(e.target.value); }}
+                className={`min-h-[44px] w-full rounded-xl border border-gray-200 bg-white px-3 text-sm dark:border-white/10 dark:bg-slate-900 ${FOCUS}`}>
+                <option value="">Pick a holiday from the Indian calendar…</option>
+                {confirm.suggest.map(h => (
+                  <option key={`${h.date}-${h.name}`} value={h.name}>
+                    {new Date(`${h.date}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })} · {h.name}{h.isPublic ? "" : " (festival)"}
+                  </option>
+                ))}
+              </select>
+            )}
+            <input type="text" maxLength={120} aria-label="Reason" value={reasonDraft} onChange={e => setReasonDraft(e.target.value)}
+              placeholder={confirm.suggest ? "Or type your own, e.g. Diwali break" : "Reason (optional), e.g. Diwali"}
+              className={`min-h-[44px] w-full rounded-xl border border-gray-200 bg-white px-3 text-sm dark:border-white/10 dark:bg-slate-900 ${FOCUS}`} />
+          </div>
+        )}
         <AlertDialogFooter className="gap-2">
           <AlertDialogCancel className="min-h-[44px] rounded-xl">Cancel</AlertDialogCancel>
           <AlertDialogAction className="min-h-[44px] rounded-xl bg-[#111111] text-white hover:bg-[#222222]"
-            onClick={() => { const fn = confirm?.fn; setConfirm(null); fn?.(); }}>
+            onClick={() => { const fn = confirm?.fn; setConfirm(null); fn?.(reasonDraft.trim() || undefined); }}>
             {confirm?.ok}
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -818,7 +903,9 @@ export default function TeacherAttendanceView() {
                             {PROCTOR_UI_ENABLED && classTeachers[s.batchId] ? ` · Class teacher: ${classTeachers[s.batchId]}` : ""}
                           </span>
                         </span>
-                        {queued.some(q => q.body.key === attendanceKey(s.batchId, s.subjectId, toDateStr(date), s.timetableSlotId))
+                        {s.sessionId && voidDay[s.sessionId]
+                          ? <span className="shrink-0 rounded-full bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-600 dark:bg-slate-800 dark:text-slate-300">{VOID_LABEL[voidDay[s.sessionId]]}</span>
+                          : queued.some(q => q.body.key === attendanceKey(s.batchId, s.subjectId, toDateStr(date), s.timetableSlotId))
                           ? <span className="shrink-0 rounded-full bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">On this device</span>
                           : s.isMarked
                           ? <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"><Icon.Check />Marked</span>
@@ -946,7 +1033,11 @@ export default function TeacherAttendanceView() {
               </p>
             </div>
           </div>
-          {students.length > 0 && (
+          {students.length > 0 && statusAvail && !isFuture && !sheetError && (
+            <ClassStatusControl current={voided?.status ?? null} note={voided?.note ?? ""} busy={statusBusy || saving}
+              onPick={askVoid} onUndo={() => applyStatus("held")} />
+          )}
+          {students.length > 0 && !voided && (
             <>
               <div className="mt-2 sm:flex sm:items-center sm:gap-2">
                 <p className="text-sm tabular-nums sm:mr-auto" aria-label={`${pCount} present, ${aCount} absent, ${lCount} on leave, ${pct} percent present`}>
@@ -1040,7 +1131,7 @@ export default function TeacherAttendanceView() {
               <p className="text-sm font-semibold">This batch has no students yet. Ask your admin to add them.</p>
             )}
           </div>
-        ) : (
+        ) : voided ? null : (
           <>
             {/* Search + filter */}
             <div className="flex flex-col gap-2 sm:flex-row">

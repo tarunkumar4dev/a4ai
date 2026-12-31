@@ -22,7 +22,7 @@ export async function loadDailyReport(instituteId: string, date: string): Promis
   type Batch = { id: string; name: string; department_id: string | null };
   type Named = { id: string; name: string };
 
-  const [sessions, records, assignments, batches, departments, subjects, members] = await Promise.all([
+  const [sessions, records, assignments, batches, departments, subjects, members, voided] = await Promise.all([
     allPages<RawSession>("classes", (from, to) => supabase.from("class_sessions")
       .select("id, batch_id, subject_id, teacher_id, marked_at, created_at")
       .eq("institute_id", instituteId).eq("session_date", date).eq("status", "conducted")
@@ -42,6 +42,10 @@ export async function loadDailyReport(instituteId: string, date: string): Promis
       .select("id, name").eq("institute_id", instituteId).order("id").range(from, to)),
     allPages<Member>("teachers", (from, to) => supabase.from("institute_members")
       .select("id, user_id, user_name, user_email, status").eq("institute_id", instituteId).order("id").range(from, to)),
+    allPages<RawSession>("holiday classes", (from, to) => supabase.from("class_sessions")
+      .select("id, batch_id, teacher_id")
+      .eq("institute_id", instituteId).eq("session_date", date).in("status", ["holiday", "cancelled"])
+      .order("id").range(from, to)),
   ]);
 
   const names = new Map<string, string>();
@@ -67,7 +71,7 @@ export async function loadDailyReport(instituteId: string, date: string): Promis
 
   const dept = new Map(departments.map((d) => [d.id, d.name]));
   return buildDailyReport({
-    sessions, records, assignments,
+    sessions, records, assignments, voided,
     batches: batches.map((b) => ({ id: b.id, name: b.name, department: (b.department_id && dept.get(b.department_id)) || "" })),
     subjects: new Map(subjects.map((s) => [s.id, s.name])),
     teachers: names,

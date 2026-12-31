@@ -31,6 +31,8 @@ function recordWindowOpen() {
 type Opts = { savedTest?: boolean; noTables?: boolean; testError?: string; attendanceSaved?: boolean };
 class Db {
   calls: { name: string; body: any }[] = [];
+  /** set_class_status: holiday / cancelled keeps the class (and drops its marks) until "held" */
+  voided: { status: string; note: string | null } | null = null;
   constructor(private o: Opts = {}) {}
 
   async install(page: Page) {
@@ -63,6 +65,10 @@ class Db {
       if (name === "get_teacher_day_sessions") return this.json(route, []);
       if (name === "get_my_teaching_targets") return this.json(route, [{ batch_id: BATCH, batch_name: "ECE-2", section_name: "ECE-2", subject_id: SUBJECT, subject_name: "Physics", subject_code: "PHY", is_mine: true, student_count: 3 }]);
       if (name === "save_class_attendance") return this.json(route, SID);
+      if (name === "set_class_status") {
+        this.voided = body.p_status === "held" ? null : { status: body.p_status, note: body.p_note };
+        return this.json(route, SID);
+      }
       if (name === "save_class_test") {
         if (this.o.testError) return this.json(route, { code: "P0001", message: this.o.testError }, 400);
         return this.json(route, TEST_ID);
@@ -87,11 +93,13 @@ class Db {
     }
     if (path === "batches") return this.json(route, one ? { name: "ECE-2", class_level: "10" } : []);
     if (path === "class_sessions") {
-      const row = this.o.attendanceSaved ? { id: SID, teacher_id: USER, status: "conducted", created_at: "2026-12-01T00:00:00Z" } : null;
+      const row = this.o.attendanceSaved || this.voided
+        ? { id: SID, teacher_id: USER, status: this.voided?.status ?? "conducted", status_note: this.voided?.note ?? null, created_at: "2026-12-01T00:00:00Z" }
+        : null;
       return this.json(route, one ? row : row ? [row] : []);
     }
     if (path === "attendance_records") {
-      return this.json(route, this.o.attendanceSaved ? STUDENTS.map((s) => ({ student_id: s.id, status: s.id === "s3" ? "absent" : "present" })) : []);
+      return this.json(route, this.o.attendanceSaved && !this.voided ? STUDENTS.map((s) => ({ student_id: s.id, status: s.id === "s3" ? "absent" : "present" })) : []);
     }
     if (path === "class_tests") {
       if (this.o.noTables) return this.json(route, { code: "PGRST205", message: "Could not find the table 'public.class_tests' in the schema cache" }, 404);
@@ -442,4 +450,42 @@ test.describe("portal on a 360 px phone", () => {
     const clipped = await bar.getByRole("button").evaluateAll((bs) => bs.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent));
     expect(clipped).toEqual([]);
   });
+});
+
+test("holiday: asks with a reason, hides the list, and \"Class held\" undoes it", async ({ page }) => {
+  const db = new Db({ attendanceSaved: true });
+  await openClass(page, db);
+
+  const group = sheet(page).getByRole("group", { name: "Class status" });
+  await group.getByRole("button", { name: "Holiday" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("will not count in anyone's attendance");
+  await page.getByLabel("Reason").fill("Diwali");
+  await page.getByRole("button", { name: "Mark as holiday" }).click();
+
+  await expect(sheet(page)).toContainText("Marked as holiday · Diwali");
+  await expect(page.getByRole("list", { name: "Students" })).toHaveCount(0);
+  await expect(sheet(page).getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  expect(db.rpc("set_class_status")[0].body).toMatchObject({ p_batch_id: BATCH, p_subject_id: SUBJECT, p_status: "holiday", p_note: "Diwali", p_session_id: SID });
+  expect(db.rpc("save_class_attendance")).toHaveLength(0);
+
+  await group.getByRole("button", { name: "Class held" }).click();
+  await expect(page.getByRole("list", { name: "Students" })).toBeVisible();
+  expect(db.rpc("set_class_status")[1].body).toMatchObject({ p_status: "held", p_session_id: SID });
+});
+
+test("holiday on 25 Dec: the Indian calendar offers Christmas; a typed reason still works", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-25T10:00:00+05:30"));
+  const db = new Db({ attendanceSaved: true });
+  await openClass(page, db);
+
+  await sheet(page).getByRole("group", { name: "Class status" }).getByRole("button", { name: "Holiday" }).click();
+  const pick = page.getByLabel("Indian calendar holiday");
+  await expect(pick).toHaveValue("Christmas");                  // the day's holiday is pre-filled
+  await expect(page.getByLabel("Reason")).toHaveValue("Christmas");
+  await pick.selectOption("Christmas Eve");
+  await expect(page.getByLabel("Reason")).toHaveValue("Christmas Eve");
+  await page.getByLabel("Reason").fill("Christmas break");
+  await page.getByRole("button", { name: "Mark as holiday" }).click();
+  await expect(sheet(page)).toContainText("Marked as holiday · Christmas break");
+  expect(db.rpc("set_class_status")[0].body).toMatchObject({ p_status: "holiday", p_note: "Christmas break" });
 });
