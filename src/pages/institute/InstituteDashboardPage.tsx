@@ -1039,7 +1039,7 @@ export default function InstituteDashboardPage() {
       )}
 
       {/* ═══════════ LEFT SIDEBAR ═══════════ */}
-      <aside className={`fixed lg:relative top-0 left-0 w-[260px] h-full bg-white border-r border-slate-200 flex flex-col shrink-0 z-[100] lg:z-20 transition-transform duration-300 ${mobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}`}>
+      <aside className={`fixed lg:relative top-0 left-0 w-[260px] h-full overflow-y-auto bg-white border-r border-slate-200 flex flex-col shrink-0 z-[100] lg:z-20 transition-transform duration-300 ${mobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}`}>
         <div className="flex items-center gap-2.5 px-5 pt-5 pb-4">
           <button onClick={goHome} title="Back to home" aria-label="Back to home" className="w-9 h-9 rounded-xl bg-[#FFF5F2] text-[#FF7043] flex items-center justify-center hover:bg-[#FF7043] hover:text-white transition-all shrink-0">
             <Icons.Home />
@@ -1095,7 +1095,8 @@ export default function InstituteDashboardPage() {
           </button>
         </div>
 
-        <div className="px-4 py-2 flex-1 overflow-y-auto">
+        {/* the whole sidebar scrolls: a nav-only scroll area left ~4 items visible on phones and short windows */}
+        <div className="px-4 py-2 flex-1 shrink-0">
           <p className="text-[11px] font-bold text-slate-400 px-2 mb-2 mt-2">Menu</p>
           <nav className="space-y-1">
             {navItems.map(item => (

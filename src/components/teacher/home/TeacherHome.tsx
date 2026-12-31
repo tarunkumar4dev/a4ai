@@ -87,7 +87,7 @@ const HI_HOME: Record<string, string> = {
   "All tools": "सभी टूल्स",
   "Video to quiz": "वीडियो से क्विज़",
   "Host a contest": "कॉन्टेस्ट होस्ट करें",
-  "Worksheet studio": "वर्कशीट स्टूडियो",
+  "Junior Zone": "जूनियर ज़ोन",
   "Flashcards": "फ्लैशकार्ड",
   "Question bank": "प्रश्न बैंक",
   "Join an institute": "संस्थान से जुड़ें",
@@ -114,7 +114,7 @@ export default function TeacherHome(p: TeacherHomeProps) {
   const tools: { label: string; icon: LucideIcon; onClick: () => void }[] = [
     { label: t("Video to quiz"), icon: Video, onClick: () => p.onNavigate("/teacher/community-quiz/new") },
     { label: t("Host a contest"), icon: Trophy, onClick: () => p.onNavigate("/contests") },
-    { label: t("Worksheet studio"), icon: LayoutGrid, onClick: p.onOpenWorksheet },
+    { label: t("Junior Zone"), icon: LayoutGrid, onClick: p.onOpenWorksheet },
     { label: t("Flashcards"), icon: Layers, onClick: () => p.onNavigate("/dashboard/flashcards") },
     { label: t("Question bank"), icon: Search, onClick: () => p.onNavigate("/practice") },
     { label: t("Join an institute"), icon: UserPlus, onClick: () => p.onNavigate("/join-institute") },
