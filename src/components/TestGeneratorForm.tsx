@@ -461,7 +461,7 @@ function GeneratorForm({
               <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Document Mode</p>
               <p className="text-[11px] text-gray-400">
                 {isAssignment
-                  ? "Assignment mode removes marks, duration, sections and exam instructions."
+                  ? "Assignment mode shows marks against each question, with no time limit, exam sections or board-style instructions."
                   : "Test mode includes marks, sections, duration and board/custom pattern."}
               </p>
             </div>

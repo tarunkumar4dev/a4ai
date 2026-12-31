@@ -78,9 +78,9 @@ vi.mock("jspdf", () => {
 describe("Document presentation contract & filename sanitizer", () => {
   it("strips test fields in Assignment mode and preserves them in Test mode", () => {
     const asgMulti = getDocumentPresentationConfig("assignment", 3);
-    expect(asgMulti.showMarks).toBe(false);
+    expect(asgMulti.showMarks).toBe(true);   // printed only when the paper carries marks
     expect(asgMulti.showTimeAllowed).toBe(false);
-    expect(asgMulti.showGeneralInstructions).toBe(false);
+    expect(asgMulti.showGeneralInstructions).toBe(true);   // the short Instructions line, not CBSE boilerplate
     expect(asgMulti.showSectionHeadings).toBe(false);
     expect(asgMulti.showMarkingScheme).toBe(false);
     expect(asgMulti.showTypeSubheadings).toBe(ASSIGNMENT_TYPE_SUBHEADINGS_ENABLED);
@@ -350,9 +350,13 @@ describe("Client jsPDF Assignment & Watermark parity", () => {
     for (let i = 1; i <= 10; i++) {
       expect(allText).toContain(`Q${i}.`);
     }
-    for (const forbidden of ["Max Marks", "Time Allowed", "General Instructions", "Section A", "SECTION A", "[1 Mark", "[5 Marks", "[2 Marks"]) {
+    for (const forbidden of ["Max Marks", "Time Allowed", "General Instructions", "Section A", "SECTION A"]) {
       expect(allText).not.toContain(forbidden);
     }
+    // assignments now state their marks: total in the header, marks against each question
+    expect(allText).toMatch(/Total Marks: \d+/);
+    expect(allText).toContain("[5 Marks]");
+    expect(allText).toContain("Marks are shown against each question.");
 
     recordedPdfTexts.length = 0;
     await generateAnswerKeyPdf(
@@ -371,7 +375,7 @@ describe("Client jsPDF Assignment & Watermark parity", () => {
     const akText = recordedPdfTexts.map((r) => r.text).join("\n");
     expect(akText).toContain("ASSIGNMENT");
     expect(akText).not.toContain("MARKING SCHEME");
-    expect(akText).not.toContain("Total Marks");
+    expect(akText).toMatch(/Total Marks: \d+/);
     expect(akText).not.toContain("[Marks:");
   });
 });

@@ -10,6 +10,16 @@ import {
 } from "@/lib/documentContract";
 
 import { normalizePdfFont, type PdfFontOption } from "@/lib/paperBranding";
+import {
+  assignmentInstructions,
+  assignmentPiValue,
+  assignmentTotalMarks,
+  headingWithMarks,
+  latexToPdfText,
+  marksLabel,
+  marksOf,
+  stripPiNote,
+} from "@/utils/pdfMath";
 
 export interface TestQuestionData {
   id?: string;
@@ -76,25 +86,8 @@ function resolveJsPdfFont(meta: TestPaperMeta): "helvetica" | "times" {
  * Clean text from raw markdown or latex wrappers for clean PDF rendering
  */
 function cleanTextForPdf(str?: string): string {
-  if (!str) return "";
-  return str
-    .replace(/\$\$(.*?)\$\$/g, "$1")
-    .replace(/\$(.*?)\$/g, "$1")
-    .replace(/\*\*(.*?)\*\*/g, "$1")
-    .replace(/\*(.*?)\*/g, "$1")
-    .replace(/\\times/g, "×")
-    .replace(/\\div/g, "÷")
-    .replace(/\\pm/g, "±")
-    .replace(/\\leq/g, "≤")
-    .replace(/\\geq/g, "≥")
-    .replace(/\\approx/g, "≈")
-    .replace(/\\neq/g, "≠")
-    .replace(/\\infty/g, "∞")
-    .replace(/\\circ/g, "°")
-    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, "$1/$2")
-    .replace(/\\sqrt\{([^}]+)\}/g, "√($1)")
-    .replace(/\\[a-zA-Z]+/g, "")
-    .trim();
+  // brace-balanced (nested \sqrt{r^{2}+h^{2}} used to break), shared with the marks helpers in pdfMath.ts
+  return latexToPdfText(str);
 }
 
 /**
@@ -232,6 +225,10 @@ export async function generateTestPaperPdf(
     docType,
     organized ? organized.groups.length : 1,
   );
+  const asgQuestions = organized ? organized.ordered : [];
+  const asgTotalMarks = docType === "assignment" ? assignmentTotalMarks(asgQuestions) : null;
+  const asgInstructions = docType === "assignment" ? assignmentInstructions(asgQuestions) : [];
+  const asgPi = docType === "assignment" ? assignmentPiValue(asgQuestions) : null;
   const dateStr = meta.paper_date || new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
   if (cfg.documentType === "assignment") {
@@ -301,9 +298,27 @@ export async function generateTestPaperPdf(
     }
     headerOffset += 6;
 
+    if (asgTotalMarks !== null) {
+      doc.setFont(jsFont, "bold");
+      doc.text(`Total Marks: ${Number.isInteger(asgTotalMarks) ? asgTotalMarks : +asgTotalMarks.toFixed(2)}`, marginX + 4, headerOffset);
+      doc.setFont(jsFont, "normal");
+      headerOffset += 5.5;
+    }
+
     doc.setFontSize(8.5);
     doc.text("Name: ________________________   Class/Sec: _________   Roll No.: _______", marginX + 4, headerOffset);
     headerOffset += 4;
+
+    if (asgInstructions.length) {
+      const instLines = doc.splitTextToSize(
+        `Instructions: ${asgInstructions.map((t, i) => `(${i + 1}) ${t}`).join(" ")}`,
+        contentWidth - 8,
+      );
+      headerOffset += 1.5;
+      doc.setFontSize(8);
+      doc.text(instLines, marginX + 4, headerOffset);
+      headerOffset += instLines.length * 3.8;
+    }
 
     doc.setDrawColor(30, 41, 59);
     doc.setLineWidth(0.5);
@@ -410,9 +425,10 @@ export async function generateTestPaperPdf(
       : Array.isArray((q as any).subParts)
       ? (q as any).subParts
       : [];
-    const qMarks = q.marks || 1;
-    const marksLabel = `[${qMarks} Mark${qMarks > 1 ? "s" : ""}]`;
-    const rawText = cleanTextForPdf(q.text || q.question_text || q.questionText || "Question text not available.");
+    const qMarks = (docType === "assignment" ? marksOf(q) : null) ?? (q.marks || 1);
+    const marksTag = `[${marksLabel(qMarks)}]`;
+    const stem = q.text || q.question_text || q.questionText || "Question text not available.";
+    const rawText = cleanTextForPdf(asgPi ? stripPiNote(stem) : stem);   // "Take π" is said once, in the instructions
     doc.setFont(jsFont, "normal");
     doc.setFontSize(isCompact ? 9 : 9.5);
     const stemRightReserve = showMarks ? (isCompact ? 18 : 25) : (isCompact ? 10 : 14);
@@ -436,7 +452,7 @@ export async function generateTestPaperPdf(
       doc.setFont(jsFont, "bold");
       doc.setFontSize(isCompact ? 8 : 9);
       doc.setTextColor(79, 70, 229);
-      doc.text(marksLabel, colStartX + colWidth, curY, { align: "right" });
+      doc.text(marksTag, colStartX + colWidth, curY, { align: "right" });
     }
 
     doc.setFont(jsFont, "normal");
@@ -478,7 +494,7 @@ export async function generateTestPaperPdf(
     if (subParts.length > 0) {
       subParts.forEach((sp, spIdx) => {
         const lbl = sp.label || `(${["i", "ii", "iii", "iv", "v"][spIdx] || spIdx + 1})`;
-        const spText = `${lbl} ${cleanTextForPdf(sp.text || "")}`;
+        const spText = `${lbl} ${cleanTextForPdf(asgPi ? stripPiNote(String(sp.text || "")) : sp.text || "")}`;
         doc.setFont(jsFont, "normal");
         doc.setFontSize(isCompact ? 8.5 : 9);
         doc.setTextColor(30, 41, 59);
@@ -509,11 +525,15 @@ export async function generateTestPaperPdf(
         doc.setFont(jsFont, "bold");
         doc.setFontSize(isCompact ? 9.5 : 10.5);
         doc.setTextColor(30, 41, 59);
-        doc.text(grp.label, colStartX, curY);
+        doc.text(
+          asgTotalMarks !== null ? headingWithMarks(grp.label, grp.items.map((i) => i.question)) : grp.label,
+          colStartX,
+          curY,
+        );
         curY += 5.5;
       }
       for (const { question: q, displayNumber: qNum } of grp.items) {
-        drawQuestionBlock(q, qNum, false);
+        drawQuestionBlock(q, qNum, asgTotalMarks !== null);
       }
     }
   } else {
@@ -583,6 +603,7 @@ export async function generateAnswerKeyPdf(
   const organized = docType === "assignment" ? organizeAssignmentQuestions(questions) : null;
   const cfg = getDocumentPresentationConfig(docType, organized ? organized.groups.length : 1);
   const orderedQuestions = organized ? organized.ordered : questions;
+  const asgKeyMarks = cfg.documentType === "assignment" ? assignmentTotalMarks(orderedQuestions) : null;
 
   doc.setFillColor(240, 253, 244);
   doc.rect(marginX, curY, contentWidth, 34, "F");
@@ -621,7 +642,7 @@ export async function generateAnswerKeyPdf(
   doc.text(
     cfg.showMarkingScheme
       ? `Class: ${meta.class_grade || "10"} | Subject: ${meta.subject || "General"} | Total Marks: ${meta.total_marks || (orderedQuestions.length * 2)}`
-      : `Class: ${meta.class_grade || "10"} | Subject: ${meta.subject || "General"}`,
+      : `Class: ${meta.class_grade || "10"} | Subject: ${meta.subject || "General"}${asgKeyMarks !== null ? ` | Total Marks: ${Number.isInteger(asgKeyMarks) ? asgKeyMarks : +asgKeyMarks.toFixed(2)}` : ""}`,
     marginX + 4,
     curY + 25,
   );
@@ -672,11 +693,16 @@ export async function generateAnswerKeyPdf(
     doc.setTextColor(5, 150, 105);
     doc.text(`Correct Answer: ${cleanTextForPdf(correctAnswer)}`, marginX + 13, curY + 4.8);
 
-    if (cfg.showMarkingScheme) {
+    if (cfg.showMarkingScheme || asgKeyMarks !== null) {
       doc.setFont(jsFont, "normal");
       doc.setFontSize(8);
       doc.setTextColor(100, 116, 139);
-      doc.text(`[Marks: ${qMarks}]`, marginX + contentWidth - 4, curY + 4.8, { align: "right" });
+      doc.text(
+        cfg.showMarkingScheme ? `[Marks: ${qMarks}]` : `[${marksLabel(marksOf(q) ?? qMarks)}]`,
+        marginX + contentWidth - 4,
+        curY + 4.8,
+        { align: "right" },
+      );
     }
 
     curY += 10;
