@@ -5,7 +5,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, test/site-guardrails]   # second name: temporary, to make the first baselines
+    branches: [main]
 
 permissions:
   contents: read
