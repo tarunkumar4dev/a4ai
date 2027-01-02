@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -42,7 +42,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.head_ref || github.ref_name }}
       - id: missing
@@ -50,7 +50,7 @@ jobs:
           n=$(ls tests/site/__screenshots__/*.png 2>/dev/null | wc -l)
           echo "need=$([ "$n" -lt 12 ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
       - if: steps.missing.outputs.need == 'yes'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -58,7 +58,8 @@ jobs:
         run: npm ci && npx playwright install --with-deps chromium
       - if: steps.missing.outputs.need == 'yes'
         run: |
-          npx playwright test -c playwright.site.config.ts visual --update-snapshots=missing || true
+          # Playwright writes only the missing baselines by default, and reports those tests as failed.
+          npx playwright test -c playwright.site.config.ts visual --reporter=list || true
           test "$(ls tests/site/__screenshots__/*.png | wc -l)" -eq 12
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -72,10 +73,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.head_ref || github.ref }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: npm
