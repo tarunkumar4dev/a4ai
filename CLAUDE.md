@@ -989,3 +989,7 @@ Each must see only its row of the access matrix. Also try direct Supabase querie
 ## Rules for Claude
 - Plan first, show the diff, then edit. Never run destructive SQL on the live DB — write migration files, the human runs them.
 - Hinglish replies, direct and honest.
+- Branch from a freshly fetched origin/main (`git fetch origin` then branch off `origin/main`), never from local main or another feature branch.
+- Touch only the files the task needs. No drive-by edits, no reformatting, no removing things that were not asked for.
+- List every visible change in the PR description: sections, text, buttons, links, routes, animations, colours (added, changed, removed). The commit message must say what was removed.
+- Public pages (/, /features, /pricing, /about, /contact, /login) are covered by `npm run test:site` (tests/site). If you change them on purpose, update the test and delete the affected screenshot baselines so CI remakes them; list that in the PR.

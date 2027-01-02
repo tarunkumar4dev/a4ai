@@ -95,6 +95,8 @@ describe("report language", () => {
   it.each(REPORT_FACING)("%s prints no hedge", file => {
     const src = readFileSync(join(DIR, file), "utf8");
     const bad = literals(src)
+      // "May" on its own is the month in a date label (checkedDateLabel), not a hedge.
+      .filter(l => l.text !== "May")
       .map(l => ({ ...l, found: hits(l.text, HEDGING) }))
       .filter(l => l.found.length);
     expect(bad.map(b => `${file}:${b.line} ${b.found.join(",")} → ${b.text.slice(0, 90)}`)).toEqual([]);

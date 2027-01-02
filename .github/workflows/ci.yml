@@ -1,0 +1,92 @@
+# Build, unit tests and public website tests on every pull request (and on main, so a direct push is caught too).
+# No secrets: the app is built against a mock Supabase URL and a dummy key.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VITE_SUPABASE_URL: http://mock.supabase.local
+  VITE_SUPABASE_ANON_KEY: test-anon-key
+  TZ: Asia/Kolkata   # the app and its date tests are written for India
+
+jobs:
+  build-and-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  # Makes the screenshot baselines that are missing and commits them to the pull request's branch.
+  # It only ever adds files: an existing baseline is never overwritten.
+  baselines:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+      - id: missing
+        run: |
+          n=$(ls tests/site/__screenshots__/*.png 2>/dev/null | wc -l)
+          echo "need=$([ "$n" -lt 12 ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+      - if: steps.missing.outputs.need == 'yes'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: steps.missing.outputs.need == 'yes'
+        run: npm ci && npx playwright install --with-deps chromium
+      - if: steps.missing.outputs.need == 'yes'
+        run: |
+          npx playwright test -c playwright.site.config.ts visual --update-snapshots=missing || true
+          test "$(ls tests/site/__screenshots__/*.png | wc -l)" -eq 12
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tests/site/__screenshots__
+          git commit -m "test(site): add screenshot baselines made on CI"
+          git push
+
+  site:
+    needs: baselines
+    if: ${{ !cancelled() && needs.baselines.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:site
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-report
+          path: |
+            playwright-report-site/
+            test-results/
+          retention-days: 7

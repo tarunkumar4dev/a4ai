@@ -69,6 +69,8 @@ coverage/
 test-results/
 playwright-report/
 dist-e2e/
+dist-e2e-site/
+playwright-report-site/
 dist-e2e-agent/
 dist-perf/
 

@@ -14,6 +14,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "e2e": "playwright test",
+    "test:site": "playwright test -c playwright.site.config.ts",
     "agent:contract": "node scripts/agent-contract.mjs",
     "agent:routes": "node scripts/agent-routes.mjs"
   },
