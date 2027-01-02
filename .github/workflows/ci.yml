@@ -5,7 +5,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, test/site-guardrails]   # second name: temporary, to make the first baselines
 
 permissions:
   contents: read
@@ -33,10 +33,10 @@ jobs:
       - run: npm run build
       - run: npm test
 
-  # Makes the screenshot baselines that are missing and commits them to the pull request's branch.
+  # Makes the screenshot baselines that are missing and commits them to the branch (never to main).
   # It only ever adds files: an existing baseline is never overwritten.
   baselines:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.ref != 'refs/heads/main' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.head_ref }}
+          ref: ${{ github.head_ref || github.ref_name }}
       - id: missing
         run: |
           n=$(ls tests/site/__screenshots__/*.png 2>/dev/null | wc -l)
