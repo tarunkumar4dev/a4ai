@@ -189,7 +189,7 @@ export default function ContestLandingPage() {
 
   const joinCta = isStudent
     ? <button type="button" onClick={focusJoin} className={DARK_BTN}><KeyRound size={14} aria-hidden /> Enter a code</button>
-    : <Link to="/dashboard/test-generator?tab=contest-pdf" className={DARK_BTN}>Create from PDF</Link>;
+    : undefined;
   const card = (c: FeedContest) => <li key={c.id} className="list-none"><ContestCard c={c} onZero={onZero} /></li>;
 
   return (

@@ -80,15 +80,13 @@ export function FeaturedBanner({ next, loading, isStudent, onZero, onJoin }: {
           </h2>
           <p className="mt-1.5 max-w-[36ch] text-[13px] text-[#FBE3E5]">
             {isStudent ? "Register with your teacher's code and you'll get a live countdown to the start."
-              : "Upload a question paper with its key. Students join with one link."}
+              : "Share a generated test as a contest. Students join with one link."}
           </p>
-          <div className="mt-auto">
-            {isStudent ? (
+          {isStudent && (
+            <div className="mt-auto">
               <button type="button" onClick={onJoin} className={ON_DARK_BTN}><KeyRound size={14} aria-hidden /> Enter a code</button>
-            ) : (
-              <Link to="/dashboard/test-generator?tab=contest-pdf" className={ON_DARK_BTN}>Create from PDF <ArrowRight size={14} aria-hidden /></Link>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -105,18 +103,13 @@ export function PracticeCreateBanner({ isStudent }: { isStudent: boolean }) {
           {isStudent ? "Warm up for the next one" : "Create a contest"}
         </h2>
         <p className="mt-1.5 max-w-[34ch] text-[13px] text-[#4A3500]">
-          {isStudent ? "Chapter-wise practice between contests keeps you sharp." : "Turn a question paper PDF into a timed contest with one share link."}
+          {isStudent ? "Chapter-wise practice between contests keeps you sharp." : "Share a generated test as a timed contest with one link."}
         </p>
         <div className="mt-auto flex flex-wrap gap-2">
           {isStudent ? (
             <Link to="/practice" className={NAVY_BTN}>Open practice <ArrowRight size={14} aria-hidden /></Link>
           ) : (
-            <>
-              <Link to="/dashboard/test-generator?tab=contest-pdf" className={NAVY_BTN}>From PDF</Link>
-              <Link to="/contests/mine" className="inline-flex h-10 items-center rounded-lg border border-[#1B1B1B]/40 px-4 text-[13px] font-semibold text-[#1B1B1B] hover:bg-[#1B1B1B]/[0.06] outline-none focus-visible:ring-2 focus-visible:ring-[#14243A]">
-                My contests
-              </Link>
-            </>
+            <Link to="/contests/mine" className={NAVY_BTN}>My contests <ArrowRight size={14} aria-hidden /></Link>
           )}
         </div>
       </div>
