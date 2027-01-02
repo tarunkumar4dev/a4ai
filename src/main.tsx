@@ -4,7 +4,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./styles/tokens.css"; // design tokens (docs/design-system.md), before every stylesheet that reads them
 import "./index.css";
-import "./styles/lite.css"; // no animations / blur (Play Store WebView speed)
+import { installLiteMode } from "./lib/liteMode";
 import { installChunkReload } from "./lib/chunkReload";
 import { installNewVersionNotice } from "./lib/newVersion";
 
@@ -16,6 +16,7 @@ if (import.meta.env.PROD) {
 }
 
 // After a deploy, stale tabs reload once instead of showing a blank page (shared with the /s/:token entry).
+installLiteMode(); // no animations / blur, Play Store app only
 installChunkReload();
 installNewVersionNotice();
 

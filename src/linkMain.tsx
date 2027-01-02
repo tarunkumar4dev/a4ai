@@ -8,8 +8,9 @@ import NetworkBanner from "./components/NetworkBanner";
 import { installChunkReload } from "./lib/chunkReload";
 import "./styles/tokens.css"; // variables only (no font files): Tailwind token classes resolve here too
 import "./index.css";
-import "./styles/lite.css";
+import { installLiteMode } from "./lib/liteMode";
 
+installLiteMode(); // Play Store app only
 installChunkReload();
 
 const token = decodeURIComponent(window.location.pathname.replace(/^\/s\//, "").replace(/\/.*$/, ""));

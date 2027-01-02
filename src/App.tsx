@@ -27,6 +27,8 @@ import FinishLogin from "@/components/auth/FinishLogin";
 import { RoleRoute } from "@/components/routing/RoleRoute";
 import { toast } from "sonner";
 import { MotionConfig } from "framer-motion";
+import { motionSettings } from "./lib/liteMode";
+import { isPlayStoreApp } from "./lib/playStoreApp";
 const HODDashboardPage = lazy(() => import("@/pages/hod/HODDashboardPage")); // pulls xlsx; keep it out of the main bundle
 import ProtectedRoute from "@/components/ProtectedRoute";
 import NetworkBanner from "@/components/NetworkBanner";
@@ -287,8 +289,8 @@ const App = () => {
   }, []);
 
   return (
-    // Lite mode: framer-motion skips transform/layout animations everywhere (see src/styles/lite.css)
-    <MotionConfig reducedMotion="always" transition={{ duration: 0 }}>
+    // Framer Motion is off only inside the Play Store app (lite mode, src/lib/liteMode.ts)
+    <MotionConfig {...motionSettings(isPlayStoreApp())}>
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <AccessProvider>
